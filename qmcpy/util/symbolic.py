@@ -118,8 +118,7 @@ class SymbolicProxy:
             values = []
             for index in indices:
                 element_args = [
-                    arg[index] if isinstance(arg, sp.NDimArray) else arg
-                    for arg in args
+                    arg[index] if isinstance(arg, sp.NDimArray) else arg for arg in args
                 ]
                 values.append(function(*element_args))
             result = sp.ImmutableDenseNDimArray(values, shape)
@@ -201,8 +200,7 @@ class SymbolicProxy:
                 else:
                     entries = [expression]
                 conditions = [
-                    entry if entry in (sp.S.true, sp.S.false)
-                    else sp.Ne(entry, 0)
+                    entry if entry in (sp.S.true, sp.S.false) else sp.Ne(entry, 0)
                     for entry in entries
                 ]
                 result = sp.simplify(sp.And(*conditions))
@@ -222,9 +220,12 @@ class SymbolicProxy:
             if isinstance(mask, SymbolicProxy):
                 expression = mask.expression
                 if isinstance(expression, sp.NDimArray):
-                    entries = [expression[index] for index in itertools.product(
-                        *(range(length) for length in expression.shape)
-                    )]
+                    entries = [
+                        expression[index]
+                        for index in itertools.product(
+                            *(range(length) for length in expression.shape)
+                        )
+                    ]
                 else:
                     entries = [expression]
                 concrete_mask = []
@@ -241,20 +242,23 @@ class SymbolicProxy:
                         )
                 if isinstance(values, SymbolicProxy):
                     values = values.expression
-                    
+
                     if isinstance(values, sp.NDimArray):
                         values = np.array(values.tolist(), dtype=object)
                     else:
                         values = np.asarray(values, dtype=object)
 
-                np.place(array, np.asarray(concrete_mask, dtype=np.bool_).reshape(mask.shape), values)
+                np.place(
+                    array,
+                    np.asarray(concrete_mask, dtype=np.bool_).reshape(mask.shape),
+                    values,
+                )
                 return None
-        
+
         if func is np.broadcast_arrays:
             arrays = args
             shapes = [
-                value.shape if isinstance(value, SymbolicProxy)
-                else np.shape(value)
+                value.shape if isinstance(value, SymbolicProxy) else np.shape(value)
                 for value in arrays
             ]
             broadcast_shape = np.broadcast_shapes(*shapes)
@@ -277,23 +281,16 @@ class SymbolicProxy:
                             )
                             values.append(expression[source_index])
 
-                        expression = sp.ImmutableDenseNDimArray(
-                            values, broadcast_shape
-                        )
+                        expression = sp.ImmutableDenseNDimArray(values, broadcast_shape)
 
-                    results.append(
-                        SymbolicProxy(expression, shape=broadcast_shape)
-                    )
+                    results.append(SymbolicProxy(expression, shape=broadcast_shape))
                 else:
-                    results.append(
-                        np.broadcast_to(value, broadcast_shape)
-                    )
+                    results.append(np.broadcast_to(value, broadcast_shape))
 
             return results
         if func is np.atleast_1d:
             values = tuple(
-                value if isinstance(value, SymbolicProxy)
-                else np.atleast_1d(value)
+                value if isinstance(value, SymbolicProxy) else np.atleast_1d(value)
                 for value in args
             )
             return values[0] if len(values) == 1 else list(values)
@@ -307,9 +304,7 @@ class SymbolicProxy:
     def ravel(self, order="C"):
         """Return a flattened symbolic proxy."""
         if isinstance(self.expression, sp.NDimArray):
-            expression = sp.ImmutableDenseNDimArray(
-                list(self.expression), (self.size,)
-            )
+            expression = sp.ImmutableDenseNDimArray(list(self.expression), (self.size,))
         else:
             expression = self.expression
 
@@ -324,16 +319,13 @@ class SymbolicProxy:
         which is incompatible with Python versions whose constructor requires
         a sized sequence.
         """
-        indices = itertools.product(
-            *(range(length) for length in array.shape)
-        )
+        indices = itertools.product(*(range(length) for length in array.shape))
         values = [function(array[index]) for index in indices]
         return sp.ImmutableDenseNDimArray(values, array.shape)
 
     def _binary(self, other, op):
         other_expression = (
-            other.expression if isinstance(other, SymbolicProxy)
-            else sp.sympify(other)
+            other.expression if isinstance(other, SymbolicProxy) else sp.sympify(other)
         )
         left_is_array = isinstance(self.expression, sp.NDimArray)
         right_is_array = isinstance(other_expression, sp.NDimArray)
@@ -374,8 +366,7 @@ class SymbolicProxy:
 
     def _condition(self, other, cond):
         other_expression = (
-            other.expression if isinstance(other, SymbolicProxy)
-            else sp.sympify(other)
+            other.expression if isinstance(other, SymbolicProxy) else sp.sympify(other)
         )
         left_is_array = isinstance(self.expression, sp.NDimArray)
         right_is_array = isinstance(other_expression, sp.NDimArray)
@@ -416,6 +407,7 @@ class SymbolicProxy:
 
     def _logical(self, other, operator):
         """Combine symbolic Boolean/indicator expressions elementwise."""
+
         def as_boolean(value):
             # Comparisons are represented as 0/1 Piecewise expressions.
             # Convert them back to SymPy Boolean expressions for And/Or.
@@ -544,6 +536,7 @@ def monkeypatch_for_symbolic():
     """Monkeypatch out functions that don't work well with the symbolic conversion."""
 
     original_asarray = np.asarray
+
     def asarray_to_symbolic(value, dtype=None, copy=None):
         # scipy.stats calls np.asarray on its input before evaluating the
         # distribution. Preserve symbolic proxies instead of coercing them
