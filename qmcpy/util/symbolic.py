@@ -740,6 +740,7 @@ def max_norm(psi_function, dimensions):
     psi, x = to_symbolic(psi_function, dimensions)
     maximum = symbolic_to_maximum(psi, x)
     # TODO: Extract calculating area to own function.
+    # TODO: If this fails, perform Numeric Integration.  (Generate a test that needs this.)
     pre_norm_area = sp.integrate(psi, *[(symbol, 0, 1) for symbol in x.symbols])
     if pre_norm_area.is_real is None:
         pre_norm_area = pre_norm_area.evalf(30)
