@@ -658,6 +658,10 @@ class PyMCWrapper(AbstractTrueMeasure):
         We simply reuse the original ``model`` argument so the
         behavior matches the parent.
         """
+        if dimension != self.dimension:
+            raise DimensionError(
+                f"sampler dimension {dimension} must match the model joint samples dimension {self.dimension}."
+            )
         # TODO: check if we can reuse the compiled functions and only change sampler
         # this will involve adding a constructor
         # avoid rv reorderings, only change the sampler
