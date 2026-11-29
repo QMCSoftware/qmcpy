@@ -219,6 +219,16 @@ class TestPyMC(unittest.TestCase):
                     all(spawn.transform != tm.transform for spawn in spawns)
                 )
 
+    def test_spawn_dimension(self):
+        """spawn at another dimension raises DimensionError."""
+        for model_dict in self.models:
+            with self.subTest(name=model_dict["name"]):
+                tm = self._make_pymcwrapper(model_dict)
+                with self.assertRaises(DimensionError):
+                    tm.spawn(s=1, dimensions=[model_dict["dims"] + 1])
+                child = tm.spawn(s=1, dimensions=[model_dict["dims"]])[0]
+                self.assertEqual(child(4).shape, (4, model_dict["dims"]))
+
     def test_range_shape(self):
         for model_dict in self.models:
             with self.subTest(name=model_dict["name"]):
