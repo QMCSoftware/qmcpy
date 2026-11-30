@@ -1,1 +1,1 @@
-Over 7,778 downloads from 2026-05-26 to 2026-11-22 (PyPI, including automated installs)
+Over 8,388 downloads from 2026-06-02 to 2026-11-29 (PyPI, including automated installs)
