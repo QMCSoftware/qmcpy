@@ -229,6 +229,35 @@ class TestPyMC(unittest.TestCase):
                 child = tm.spawn(s=1, dimensions=[model_dict["dims"]])[0]
                 self.assertEqual(child(4).shape, (4, model_dict["dims"]))
 
+    def test_mlqmc_dimension(self):
+        """MLQMC evaluates the scalar level and rejects the two-coordinate refinement."""
+        import pymc
+        from qmcpy import CubMLQMC, CustomFun, PyMCWrapper
+
+        evaluated = set()
+
+        class LevelSum(CustomFun):
+            def dimension_at_level(self, level):
+                return 2**level
+
+            def _spawn(self, level, measure):
+                def payoffs(x):
+                    evaluated.add(level)
+                    coarse = x[..., :measure.d // 2].sum(axis=-1)
+                    return np.stack((coarse, x.sum(axis=-1)))
+
+                child = CustomFun(measure, payoffs, dimension_indv=(2,))
+                child.cost = measure.d
+                return child
+
+        with pymc.Model() as model:
+            pymc.Normal("x")
+        prior = PyMCWrapper(DigitalNetB2(1, seed=self.seed, replications=4), model)
+        rule = CubMLQMC(LevelSum(prior, lambda x: x.sum(axis=-1)), n_init=4)
+        with self.assertRaisesRegex(DimensionError, r"dimension 2\b.*dimension 1\b"):
+            rule.integrate()
+        self.assertEqual(evaluated, {0})
+
     def test_range_shape(self):
         for model_dict in self.models:
             with self.subTest(name=model_dict["name"]):
