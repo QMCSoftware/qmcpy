@@ -17,6 +17,7 @@ from qmcpy import (
     Sin1d,
     stopping_criterion,
     Uniform,
+    CubQMCNetG
 )
 from qmcpy.util import ParameterError
 import numpy as np
@@ -357,6 +358,12 @@ class TestCustomVector(unittest.TestCase):
         self.comb_func = partial(comb_func, False) 
         self.bad_comb_func = partial(comb_func, True)
 
+        def uniform():
+            return Uniform(DigitalNetB2(1, seed=7))
+        self.uniform = uniform
+        self.seeded_net = partial(DigitalNetB2, seed=7)
+        self.inner = "qmcpy.integrand.custom_fun.DigitalNetB2"
+
         # compute bounds on combinations
         def bound_fun(ymin,ymax):
             mean0_ub = ymax[0]
@@ -457,6 +464,21 @@ class TestCustomVector(unittest.TestCase):
         integrands_ub = mean + err
         with self.assertRaisesRegex(ValueError, ".*output shape.*"):
             _, _ = integrand_approx_bounds.bound_fun(integrands_lb, integrands_ub)
+
+    def test_dependency_fun_default(self):
+        """
+        Regression test: the default dependency fun gives the correct result even in the
+        case of `d_ind==d_comb` which previously was an edge case
+        """
+        g = lambda t: np.stack([np.exp(t[..., 0]), np.ones_like(t[..., 0])])
+        for dep in (None, lambda flags: flags[::-1]):
+            f = CustomFun(self.uniform(), g, dimension_indv=(2,), dimension_comb=(2,),
+                            bound_fun=lambda lo, hi: (lo[::-1], hi[::-1]), dependency=dep)
+
+        with self.subTest(dep=dep):
+            result, _ = CubQMCNetG(f, abs_tol=1e-6, n_limit=2**17).integrate()
+            np.testing.assert_allclose(result, np.array([1.0, np.exp(1)-1]))
+
 
     def test_results_e2e(self):
         """ tests to verify integration results against analytical integrals"""

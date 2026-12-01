@@ -224,6 +224,9 @@ class CustomFun(AbstractIntegrand):
             np.ndarray: Flags of shape `integrand.d_indv` indicating True where the individual
                 integrands are converged.
         """
+        is_combined_integrals = self._bound_fun is not None or self._comb_func is not None
+        if is_combined_integrals and self._dependency_fun is None and self.d_comb == self.d_indv:
+            return np.tile(is_converged.all(), self.d_indv)
         if self._dependency_fun is not None:
             return self._dependency_fun(is_converged)
         return super().dependency(is_converged)
