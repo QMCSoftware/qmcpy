@@ -193,6 +193,9 @@ class CustomFun(AbstractIntegrand):
             uniform_samples: np.ndarray = uniform_sampler(self.comb_fun_n_samples, return_weights=False)
             # uniform_samples.shape == [num_samples, dimension_indv]
             comb_samples = self._comb_func(uniform_samples) # [num_samples, dimension_comb]
+            expected_shape = (self.comb_fun_n_samples,)+(*self.d_comb,)
+            if comb_samples.shape != expected_shape:
+                raise ValueError(f"CustomFun.bound_fun: expected `comb_fun` output shape of {expected_shape}, but got {comb_samples.shape}")
             # take min and max
             approx_min, approx_max = np.min(comb_samples, axis=0), np.max(comb_samples, axis=0)
             return approx_min, approx_max

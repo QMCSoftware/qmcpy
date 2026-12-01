@@ -20,6 +20,7 @@ from qmcpy import (
 )
 from qmcpy.util import ParameterError
 import numpy as np
+from functools import partial
 import sys
 import types
 import unittest
@@ -344,15 +345,17 @@ class TestCustomVector(unittest.TestCase):
                                               x[...,0]*x[...,1],
                                               ])
         # compute correlation matrix and means
-        def comb_func(ys):
+        def comb_func(bad: bool, ys):
             mean0 = ys[:,0]
             mean1 = ys[:,1]
             var0 = ys[:,2] - mean0**2
             var1 = ys[:,3] - mean1**2
             cov = ys[:,4] - mean0 * mean1
             corr = cov / np.sqrt(var0*var1)
-            return np.stack([mean0, var1, corr], axis=1) # return subset so that d_indv != d_comb
-        self.comb_func = comb_func 
+            axis = 0 if bad else 1
+            return np.stack([mean0, var1, corr], axis=axis) # return subset so that d_indv != d_comb
+        self.comb_func = partial(comb_func, False) 
+        self.bad_comb_func = partial(comb_func, True)
 
         # compute bounds on combinations
         def bound_fun(ymin,ymax):
@@ -439,6 +442,21 @@ class TestCustomVector(unittest.TestCase):
 
         np.testing.assert_allclose(exact_bounds_lb, approx_bounds_lb, atol=1e-5)
         np.testing.assert_allclose(exact_bounds_ub, approx_bounds_ub, atol=1e-5)
+
+    def test_raises_on_bad_comb_fun(self):
+        integrand_approx_bounds = CustomFun(self.true_measure, self.integrands,
+                                            dimension_indv=(5,),
+                                            comb_fun=self.bad_comb_func,
+                                            dimension_comb=(3,))
+        integrands = integrand_approx_bounds(2**20)
+        n_replications = integrands.shape[1]
+        means = integrands.mean(-1)
+        mean = means.mean(-1)
+        err = means.std(-1)/np.sqrt(n_replications-1)
+        integrands_lb = mean - err
+        integrands_ub = mean + err
+        with self.assertRaisesRegex(ValueError, ".*output shape.*"):
+            _, _ = integrand_approx_bounds.bound_fun(integrands_lb, integrands_ub)
 
     def test_results_e2e(self):
         """ tests to verify integration results against analytical integrals"""
