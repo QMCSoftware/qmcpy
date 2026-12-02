@@ -40,10 +40,16 @@ class _IterationHistoryTable(object):
 
     __slots__ = ("_columns", "visible_columns", "context")
 
-    def __init__(self):
+    def __init__(self, history=None):
         self._columns = {column: [] for column in _ITERATION_HISTORY_COLUMNS}
         self.visible_columns = None
         self.context = None
+        # copy constructor
+        if history is not None and \
+           hasattr(history, "_columns") and \
+           isinstance(getattr(history, "_columns"), dict):
+            for k,v in history._columns.items():
+                self._columns[k] = v
 
     @property
     def _column_names(self):
@@ -693,7 +699,7 @@ class _IterationTraceLogger(object):
         if resume_history is None or len(self.history) > 0:
             self._resume_seeded = True
             return
-        self.history = resume_history
+        self.history = _IterationHistoryTable(resume_history)
         self.visible_columns = getattr(resume_history, "visible_columns", None)
         self.history.context = _history_context_from_stopping_criterion(
             self.stopping_criterion

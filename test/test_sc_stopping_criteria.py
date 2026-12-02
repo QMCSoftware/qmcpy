@@ -277,6 +277,13 @@ class TestAbstractStoppingCriterion(unittest.TestCase):
         self.assertNotIn("RESUME       None", output)
         self.assertRegex(output, r"ITER\s+7\s+1\.2500000\s+1\.000e-05\s+0\s+8\s+20\s+14")
 
+    def test_resume_missing_data_fields(self):
+        f = Keister(DigitalNetB2(2, seed=7))
+        _, old = CubQMCNetG(f, abs_tol=.01).integrate()
+        del old.iteration_history._columns["non_conv_ind"]  # absent in histories saved on develop
+        # expect a resumed run, got KeyError: 'non_conv_ind'
+        result, new = CubQMCNetG(f, abs_tol=.001).integrate(resume=old)
+
     def test_trace_history_marks_flushed_rows(self):
         logger = _IterationTraceLogger(
             type(
