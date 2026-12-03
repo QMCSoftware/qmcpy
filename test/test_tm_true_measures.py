@@ -9,6 +9,7 @@ from qmcpy import (
     GeometricBrownianMotion,
     Halton,
     IIDStdUniform,
+    ImportanceSampling,
     JohnsonsSU,
     Kumaraswamy,
     Lattice,
@@ -2381,6 +2382,182 @@ class TestBrownianMotion(unittest.TestCase):
 
 
 class TestGeometricBrownianMotion(unittest.TestCase):
+
+    @staticmethod
+    def _increment_log_jacobian(gbm, prices):
+        # Independent Brownian increments give the Gaussian density in log
+        # price coordinates. Transform that density back to price coordinates.
+        dt = np.diff(gbm.time_vec, prepend=0.0)
+        dy = np.diff(np.log(prices / gbm.initial_value), axis=-1, prepend=0.0)
+        variance = gbm.diffusion * dt
+        mean = (gbm.drift - gbm.diffusion / 2) * dt
+        log_density = scipy.stats.norm.logpdf(dy, loc=mean, scale=np.sqrt(variance))
+        return (np.log(prices) - log_density).sum(axis=-1)
+
+    def test_standalone_jacobian_reviewer_configuration(self):
+        sampler = DigitalNetB2(512, seed=7)
+        gbm = GeometricBrownianMotion(sampler, initial_value=30, drift=0.05, diffusion=0.25)
+        with np.errstate(all="raise"):
+            prices = gbm(4)
+            self.assertEqual(prices.shape, (4, 512))
+            self.assertTrue((np.isfinite(prices) & (prices > 0)).all())
+            expected = self._increment_log_jacobian(gbm, prices)
+            np.testing.assert_allclose(-gbm._log_weight(prices), expected, rtol=0, atol=1e-8)
+            # Classify the generated paths independently of which reviewer
+            # samples overflowed.
+            finite = expected <= np.log(np.finfo(np.float64).max)
+            if finite.all():
+                weighted_prices, weights = gbm(4, return_weights=True)
+            else:
+                with self.assertRaisesRegex(ParameterError, "outside the positive float64 range"):
+                    gbm(4, return_weights=True)
+                weighted_prices, weights = gbm._jacobian_transform_r(sampler(4)[finite], True)
+            np.testing.assert_allclose(weighted_prices, prices[finite], rtol=2e-14, atol=0)
+            self.assertEqual(weights.shape, (finite.sum(),))
+            self.assertTrue(np.isfinite(weights).all())
+            np.testing.assert_allclose(np.log(weights), expected[finite], rtol=0, atol=1e-8)
+
+    def test_standalone_jacobian_with_subnormal_density(self):
+        sampler = DigitalNetB2(512, seed=7)
+        kwargs = dict(drift=0.05, diffusion=0.25)
+        unscaled = GeometricBrownianMotion(sampler, **kwargs)
+        unscaled_log_jacobian = self._increment_log_jacobian(unscaled, unscaled(4))
+        # Scaling every price by S0 scales the Jacobian by S0**d. Put the
+        # largest Jacobian strictly inside the range with a subnormal density.
+        initial_value = np.exp((709.25 - unscaled_log_jacobian.max()) / sampler.d)
+        gbm = GeometricBrownianMotion(sampler, initial_value=initial_value, **kwargs)
+        with np.errstate(all="raise"):
+            prices, weights = gbm(4, return_weights=True)
+            expected = self._increment_log_jacobian(gbm, prices)
+        self.assertEqual(weights.shape, (4,))
+        self.assertGreater(expected.max(), -np.log(np.finfo(np.float64).tiny))
+        self.assertLess(expected.max(), np.log(np.finfo(np.float64).max))
+        self.assertTrue(np.isfinite(weights).all())
+        np.testing.assert_allclose(weights, np.exp(expected), rtol=1e-8, atol=0)
+
+    def test_standalone_jacobian_rejects_out_of_range_results(self):
+        sampler = DigitalNetB2(4, seed=7)
+        for initial_value in (1e-100, 1e100):
+            with self.subTest(initial_value=initial_value), np.errstate(all="raise"):
+                gbm = GeometricBrownianMotion(sampler, initial_value=initial_value)
+                prices = gbm(4)
+                self.assertTrue((np.isfinite(prices) & (prices > 0)).all())
+                with self.assertRaisesRegex(ParameterError, "outside the positive float64 range"):
+                    gbm(4, return_weights=True)
+
+    def test_extreme_initial_price_scaling_and_importance_ratio(self):
+        sampler = DigitalNetB2(1, seed=7)
+        # The laws coincide because log(S0) + (drift - diffusion/2) is the
+        # same, even though forming S/S0 or exp(drift - diffusion/2) can fail.
+        z = scipy.stats.norm.ppf(sampler(4)[..., 0])
+        for initial, log_location in ((1e-308, np.log(10.0)), (1e300, -56.0)):
+            with self.subTest(initial=initial), np.errstate(all="raise"):
+                target = GeometricBrownianMotion(
+                    sampler, initial_value=initial, drift=log_location-np.log(initial)+0.125,
+                    diffusion=0.25,
+                )
+                proposal = GeometricBrownianMotion(
+                    sampler, initial_value=np.exp(log_location), drift=0.125, diffusion=0.25
+                )
+                expected = np.exp(log_location + 0.5*z)
+                expected_jacobian = expected / scipy.stats.norm.pdf(0.5*z, scale=0.5)
+                paths, jacobians = target.gen_samples(4, return_weights=True)
+                np.testing.assert_array_equal(paths, target(4))
+                np.testing.assert_allclose(paths[..., 0], expected, rtol=5e-13, atol=0)
+                np.testing.assert_allclose(jacobians, expected_jacobian, rtol=5e-13, atol=0)
+                _, weights = ImportanceSampling(target, proposal)(4, return_weights=True)
+                np.testing.assert_allclose(weights, 1.0, rtol=5e-13, atol=0)
+
+    def test_standalone_jacobian_with_small_diffusion(self):
+        gbm = GeometricBrownianMotion(DigitalNetB2(1, seed=7), diffusion=1e-300, drift=0)
+        with np.errstate(all="raise"):
+            prices, jacobians = gbm(4, return_weights=True)
+            np.testing.assert_array_equal(prices, np.ones((4, 1)))
+            expected = np.sqrt(2*np.pi) * 1e-150
+            np.testing.assert_allclose(jacobians, expected, rtol=1e-13, atol=0)
+
+    def test_standalone_jacobian_accepts_positive_subnormal_prices(self):
+        gbm = GeometricBrownianMotion(DigitalNetB2(1, seed=7), initial_value=1e-308)
+        with np.errstate(over="raise", under="ignore", divide="raise", invalid="raise"):
+            unweighted_prices = gbm(4)
+        with np.errstate(all="raise"):
+            prices, weights = gbm(4, return_weights=True)
+            expected_log_jacobian = self._increment_log_jacobian(gbm, prices)
+            self.assertTrue((weights > 0).all())
+            np.testing.assert_allclose(np.log(weights), expected_log_jacobian, rtol=0, atol=2e-12)
+        np.testing.assert_array_equal(prices, unweighted_prices)
+        self.assertTrue((prices > 0).all())
+        self.assertTrue((prices < np.finfo(np.float64).tiny).any())
+
+    def test_standalone_jacobian_rejects_bad_inputs_to_density(self):
+        sampler = DigitalNetB2(4, seed=7)
+        gbm = GeometricBrownianMotion(sampler, drift=-1000)
+        with np.errstate(over="raise", under="ignore", divide="raise", invalid="raise"):
+            self.assertTrue((gbm(4)[..., -1] == 0).all())
+            with self.assertRaisesRegex(ParameterError, "finite, positive prices"):
+                gbm(4, return_weights=True)
+        for lazy_load in (True, False):
+            with self.subTest(lazy_load=lazy_load), np.errstate(all="raise"):
+                gbm = GeometricBrownianMotion(
+                    sampler, decomp_type="BrownianBridge", lazy_load=lazy_load,
+                    monitoring_times=[0.2, 0.2 + 1e-12, 0.7, 1.0],
+                )
+                prices = gbm(4)
+                self.assertTrue((np.isfinite(prices) & (prices > 0)).all())
+                with self.assertRaisesRegex(ParameterError, "covariance is numerically singular"):
+                    gbm(4, return_weights=True)
+
+    def test_standalone_jacobian_batches_and_spawn(self):
+        sampler = DigitalNetB2(4, seed=7, replications=3)
+        for decomp_type, grid in (
+            ("PCA", None), ("Cholesky", None), ("BrownianBridge", [0.8, 0.2, 1.0, 0.4]),
+        ):
+            with self.subTest(decomp_type=decomp_type), np.errstate(all="raise"):
+                gbm = GeometricBrownianMotion(
+                    sampler, decomp_type=decomp_type, monitoring_times=grid
+                )
+                child = gbm.spawn()[0]
+                points = sampler(4)
+                for batch in (points[0, 0], points[0], points, np.stack([points, points])):
+                    prices, weights = gbm._jacobian_transform_r(batch, True)
+                    self.assertEqual(prices.shape, batch.shape)
+                    self.assertEqual(weights.shape, batch.shape[:-1])
+                    np.testing.assert_array_equal(prices, gbm._transform(batch))
+                    expected = self._increment_log_jacobian(gbm, prices)
+                    np.testing.assert_allclose(weights, np.exp(expected), rtol=2e-13)
+                prices, weights = child(4, return_weights=True)
+                self.assertEqual(prices.shape, (3, 4, 4))
+                self.assertEqual(weights.shape, (3, 4))
+                np.testing.assert_array_equal(prices, child(4))
+                expected = self._increment_log_jacobian(child, prices)
+                np.testing.assert_allclose(weights, np.exp(expected), rtol=2e-13)
+
+    def test_jacobian_preserves_composition_subclass_and_singular_grid(self):
+        sampler = DigitalNetB2(4, seed=7)
+        inner = Uniform(sampler, lower_bound=0.2, upper_bound=0.8)
+        composed = GeometricBrownianMotion(inner)
+        with np.errstate(all="raise"):
+            prices, weights = composed(4, return_weights=True)
+            np.testing.assert_array_equal(prices, composed(4))
+            expected = 0.6**sampler.d * np.exp(self._increment_log_jacobian(composed, prices))
+            np.testing.assert_allclose(weights, expected, rtol=2e-13)
+            incompatible = GeometricBrownianMotion(Gaussian(sampler))
+            with self.assertRaisesRegex(ParameterError, "effective range must be contained"):
+                incompatible(4, return_weights=True)
+
+            class CustomGBM(GeometricBrownianMotion):
+                def _weight(self, x):
+                    return np.full(x.shape[:-1], 2.0)
+
+            custom = CustomGBM(sampler)
+            prices, weights = custom(4, return_weights=True)
+            np.testing.assert_array_equal(prices, custom(4))
+            np.testing.assert_array_equal(weights, np.full(4, 0.5))
+
+        singular = GeometricBrownianMotion(sampler, initial_value=2, t_final=0)
+        np.testing.assert_array_equal(singular(4), np.full((4, 4), 2.0))
+        with np.errstate(divide="raise"), self.assertRaisesRegex(FloatingPointError, "divide by zero"):
+            singular(4, return_weights=True)
 
     def test_standalone_effective_range(self):
         for decomposition in ("PCA", "Cholesky", "BrownianBridge"):

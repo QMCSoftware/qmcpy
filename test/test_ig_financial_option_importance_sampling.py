@@ -91,30 +91,49 @@ class TestFinancialOptionImportanceSampling(unittest.TestCase):
                 self.assertIs(importance.true_measure.target.discrete_distrib, sampler)
                 self.assertIs(importance.discrete_distrib, sampler)
 
+    def test_default_dyadic_grid_matches_across_decompositions_when_spawning(self):
+        sampler = DigitalNetB2(4, seed=7)
+        model = dict(self.model, t_final=0.1)
+        proposal = self.make_proposal(
+            sampler, t_final=model["t_final"], drift=model["interest_rate"],
+            decomp_type="BrownianBridge",
+        )
+        option = FinancialOption(sampler, proposal=proposal, **model)
+        child = option.spawn([2])[0]
+        measure = child.true_measure
+        self.assertEqual(measure.d, 8)
+        self.assertEqual(measure.proposal.decomp_type, "BROWNIANBRIDGE")
+        self.assertIs(measure.target.discrete_distrib, measure.proposal.discrete_distrib)
+        paths, weights = measure(4, return_weights=True)
+        self.assertTrue(np.isfinite(paths).all())
+        np.testing.assert_allclose(weights, 1.0, rtol=2e-13, atol=0)
+
     def test_high_dimensional_identity_proposal(self):
         # Use the reviewer's configuration with a fixed seed for regression.
         model = dict(
             start_price=30, interest_rate=0.05, volatility=0.5, strike_price=35
         )
-        sampler = DigitalNetB2(256, seed=7)
-        proposal = GeometricBrownianMotion(
-            sampler, initial_value=30, drift=0.05, diffusion=0.25
-        )
-        option = FinancialOption(sampler, proposal=proposal, **model)
+        for dimension in (256, 512):
+            with self.subTest(dimension=dimension):
+                sampler = DigitalNetB2(dimension, seed=7)
+                proposal = GeometricBrownianMotion(
+                    sampler, initial_value=30, drift=0.05, diffusion=0.25
+                )
+                option = FinancialOption(sampler, proposal=proposal, **model)
 
-        with np.errstate(over="raise", divide="raise", invalid="raise"):
-            prices, weights = option.true_measure(8, return_weights=True)
-            points = sampler(8)
-            values = option.f(points)
-            ordinary_values = FinancialOption(sampler, **model).f(points)
+                with np.errstate(over="raise", divide="raise", invalid="raise"):
+                    prices, weights = option.true_measure(8, return_weights=True)
+                    points = sampler(8)
+                    values = option.f(points)
+                    ordinary_values = FinancialOption(sampler, **model).f(points)
 
-        self.assertTrue(np.isfinite(values).all())
-        np.testing.assert_allclose(values, ordinary_values, rtol=1e-13, atol=1e-14)
-        self.assertEqual(prices.shape, (8, 256))
-        self.assertEqual(weights.shape, (8,))
-        self.assertTrue(np.isfinite(prices).all())
-        self.assertTrue(np.isfinite(weights).all())
-        np.testing.assert_allclose(weights, np.ones(8), rtol=1e-13, atol=1e-14)
+                self.assertTrue(np.isfinite(values).all())
+                np.testing.assert_allclose(values, ordinary_values, rtol=1e-13, atol=1e-14)
+                self.assertEqual(prices.shape, (8, dimension))
+                self.assertEqual(weights.shape, (8,))
+                self.assertTrue(np.isfinite(prices).all())
+                self.assertTrue(np.isfinite(weights).all())
+                np.testing.assert_allclose(weights, np.ones(8), rtol=1e-13, atol=1e-14)
 
     def test_high_dimensional_drifted_proposal(self):
         sampler = DigitalNetB2(256, seed=7)

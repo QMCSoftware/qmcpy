@@ -310,8 +310,10 @@ class FinancialOption(AbstractIntegrand):
                 standalone, built-in GBM proposal in asset-price coordinates
                 (subclasses are unsupported). It must use `sampler`, which
                 must be a discrete distribution, and match the
-                target horizon and ordered monitoring times. Its initial value,
-                drift, diffusion, and decomposition may differ from the target.
+                target horizon and ordered monitoring times. Default dyadic
+                grids match across decompositions despite rounding differences.
+                Its initial value, drift, diffusion, and decomposition may
+                differ from the target.
                 FinancialOption parameters always define the target model.
                 Defaults to ordinary sampling when `None`.
 
@@ -506,7 +508,17 @@ class FinancialOption(AbstractIntegrand):
         if self.proposal.t != target.t:
             raise ParameterError("proposal and target must have the same horizon")
         if not np.array_equal(self.proposal.time_vec, target.time_vec):
-            raise ParameterError("proposal and target must have the same ordered monitoring times")
+            # At powers of two the default bridge and equidistant grids
+            # describe the same dyadic times, computed with different rounding.
+            d = target.d
+            same_default_grid = (
+                self.proposal.monitoring_times is None
+                and target.monitoring_times is None
+                and (d & (d - 1)) == 0
+                and "BROWNIANBRIDGE" in (self.proposal.decomp_type, target.decomp_type)
+            )
+            if not same_default_grid:
+                raise ParameterError("proposal and target must have the same ordered monitoring times")
 
     def g(self, t: np.ndarray, **kwargs: dict) -> np.ndarray:
         """Evaluate the discounted option payoff along each price path.

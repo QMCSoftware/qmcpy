@@ -193,8 +193,15 @@ class GeometricBrownianMotion(BrownianMotion):
         # Note: bm_samples already includes the diffusion scaling from the parent BrownianMotion class
         # So we don't multiply by self.diffusion again here
         exponent = (self.drift - 0.5 * self.diffusion) * self.time_vec + bm_samples
-        samples = self.initial_value * exp(exponent)
-        return samples
+        if self.initial_value == 1:
+            return exp(exponent)
+        try:
+            with np.errstate(over="raise", under="raise"):
+                multiplier = exp(exponent)
+        except FloatingPointError:
+            # The exponential can overflow or lose precision before scaling.
+            return exp(log(self.initial_value) + exponent)
+        return self.initial_value * multiplier
 
     def _map_effective_range(self, input_range):
         """Certify the positive-orthant envelope of a standalone GBM."""
@@ -210,8 +217,7 @@ class GeometricBrownianMotion(BrownianMotion):
             or self.initial_value <= 0
             or self.diffusion <= 0
             or not np.isfinite(self.time_vec).all()
-            or self.time_vec[0] <= 0
-            or not (np.diff(self.time_vec) > 0).all()
+            or not self._has_nondegenerate_grid()
         ):
             return None
         # Distinct positive times make min(t_i, t_j) positive definite.
@@ -300,6 +306,9 @@ class GeometricBrownianMotion(BrownianMotion):
 
         return validation_results
 
+    def _has_nondegenerate_grid(self):
+        return self.time_vec[0] > 0 and (np.diff(self.time_vec) > 0).all()
+
     def _setup_lognormal_distribution(self, *, defer_rank_error=False):
         """Prepare the Gaussian log-price density when it is representable."""
         # Mean of log(S(t)/S0): (drift - 0.5*diffusion) * t
@@ -312,10 +321,9 @@ class GeometricBrownianMotion(BrownianMotion):
         # A strictly increasing positive grid defines a full-dimensional law.
         # Do not silently replace its density with SciPy's pseudo-density if
         # the covariance loses rank numerically. Preserve truly singular grids.
-        singular_grid = self.time_vec[0] <= 0 or np.any(np.diff(self.time_vec) <= 0)
         try:
             self._log_mvn_scipy_cache = multivariate_normal(
-                mean=log_mean, cov=log_cov, allow_singular=singular_grid
+                mean=log_mean, cov=log_cov, allow_singular=not self._has_nondegenerate_grid()
             )
         except np.linalg.LinAlgError as error:
             if not defer_rank_error:
@@ -352,16 +360,73 @@ class GeometricBrownianMotion(BrownianMotion):
         positive = (flat_x > 0).all(axis=-1)
         if positive.any():
             prices = flat_x[positive]
-            log_weights[positive] = (
-                self.log_mvn_scipy.logpdf(log(prices / self.initial_value))
-                - log(prices).sum(axis=-1)
-            )
+            log_prices = log(prices)
+            # Keep relative precision near S0 and use the difference of logs
+            # only where dividing by S0 would lose range or precision.
+            with np.errstate(over="ignore", under="ignore"):
+                relative_prices = prices / self.initial_value
+            normal = (relative_prices >= np.finfo(np.float64).tiny) & np.isfinite(relative_prices)
+            if normal.all():
+                log_returns = log(relative_prices)
+            else:
+                log_returns = log_prices - log(self.initial_value)
+                log_returns[normal] = log(relative_prices[normal])
+            # SciPy can underflow its covariance tolerance at small scales.
+            with np.errstate(under="ignore"):
+                log_weights[positive] = (
+                    self.log_mvn_scipy.logpdf(log_returns) - log_prices.sum(axis=-1)
+                )
         return log_weights.reshape(batch_shape)
+
+    def _jacobian_transform_r(self, x, return_weights):
+        """Evaluate the built-in standalone GBM Jacobian from its log density."""
+        if (
+            not return_weights
+            or type(self) is not GeometricBrownianMotion
+            or self.transform is not self
+            or not self._has_nondegenerate_grid()
+        ):
+            return super()._jacobian_transform_r(x, return_weights)
+
+        price_error = "GBM Jacobian requires finite, positive prices"
+        try:
+            # A price multiplication can underflow to a positive subnormal.
+            with np.errstate(under="ignore"):
+                prices = super()._jacobian_transform_r(x, return_weights=False)
+        except FloatingPointError as error:
+            raise ParameterError(price_error) from error
+        if not (np.isfinite(prices) & (prices > 0)).all():
+            raise ParameterError(price_error)
+
+        density_error = "GBM Jacobian requires finite log densities at the generated prices"
+        try:
+            log_jacobian = -self._log_weight(prices)
+        except FloatingPointError as error:
+            raise ParameterError(density_error) from error
+        if not np.isfinite(log_jacobian).all():
+            raise ParameterError(density_error)
+
+        jacobian_error = "GBM Jacobian is outside the positive float64 range"
+        # Keep subnormal values. Report overflow and underflow to zero explicitly.
+        try:
+            with np.errstate(over="raise", under="ignore"):
+                jacobian = np.exp(log_jacobian)
+        except FloatingPointError as error:
+            raise ParameterError(jacobian_error) from error
+        if (jacobian == 0).any():
+            raise ParameterError(jacobian_error)
+        return prices, jacobian
 
     def gen_samples(
         self, n: Union[None, int] = None, n_min: Union[None, int] = None, n_max: Union[None, int] = None, return_weights: bool = False, warn: bool = True
     ) -> Union[ndarray, Tuple[ndarray, ndarray]]:
-        """Generate GBM samples using the parent's transform pipeline.
+        """Generate GBM price paths and optionally their transformation Jacobians.
+
+        For standalone built-in GBM on a nondegenerate monitoring grid, the
+        Jacobian is the inverse price density. Exponentiating the negative log
+        density avoids rounding a small density before taking its reciprocal.
+        The resulting Jacobian must still be representable in float64.
+        Importance sampling instead uses a ratio of target to proposal densities.
 
         Args:
             n (Union[None, int]): number of samples to generate
@@ -374,7 +439,11 @@ class GeometricBrownianMotion(BrownianMotion):
             Union[ndarray, Tuple[ndarray, ndarray]]: GBM samples, optionally with weights if return_weights=True
 
         Raises:
-            ParameterError: If weights are requested for a positive, distinct
-                monitoring grid with a numerically singular covariance.
+            ParameterError: If weights are requested for standalone built-in
+                GBM on a nondegenerate grid and the covariance is numerically
+                singular, any price or log density is unrepresentable, or any
+                Jacobian overflows or rounds to zero. The weighted call raises
+                for the entire batch in these cases. A numerically singular
+                covariance also prevents density evaluation for composed GBM.
         """
         return super().gen_samples(n=n, n_min=n_min, n_max=n_max, return_weights=return_weights, warn=warn)
