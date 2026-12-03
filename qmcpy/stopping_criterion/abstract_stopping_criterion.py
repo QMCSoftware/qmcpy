@@ -95,6 +95,8 @@ class AbstractStoppingCriterion(object):
         Returns:
             tuple: Approximation to the integral with shape ``integrand.d_comb`` and
                 the corresponding data object.
+                The data object has a flag `comb_bounds_heuristic` which indicates `True` if the error
+                bounds are approximate in the case of combined integrals, or exact.
         """
         raise MethodImplementationError(self, "integrate")
 

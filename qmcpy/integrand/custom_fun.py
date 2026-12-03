@@ -134,7 +134,27 @@ class CustomFun(AbstractIntegrand):
 
         Notes:
             For `parallel > 1` do *not* set `g` to be anonymous function (i.e.
-            a `lambda` function)
+            a `lambda` function).  
+            When using `comb_fun` to compute approximate bounds for combined integrals, a warning is raised alerting that the bound is approximate.
+            In addition, the data object carries a flag `data.comb_bounds_heuristic` indicating whether the bounds are exact or approximate.
+            Example:
+            >>> import qmcpy as qp
+            >>> def comb_func(ys):
+            ...     # simple case to test shapes of combined integrals
+            ...     mean0 = ys[:,[0]]
+            ...     return mean0
+
+            >>> integrand = qp.CustomFun(qp.Gaussian(qp.DigitalNetB2(1)),
+            ...                g = lambda x: x.T,
+            ...                dimension_indv=(1,),
+            ...                comb_fun=comb_func,
+            ...                dimension_comb=(1,),
+            ...                )
+            >>> sr = qp.CubQMCDigitalNetB2G(integrand, 1e-5, 1e-5)
+            >>> results, data = sr.integrate()
+            >>> data.comb_bounds_heuristic
+            True
+
         """
         self.parameters = []
         self.true_measure = true_measure
