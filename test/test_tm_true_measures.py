@@ -2776,6 +2776,55 @@ class TestAcceptanceRejection(unittest.TestCase):
                 self.psi, upper_bound=2., density_integral=1.
             )
 
+    def test_auto_constants_psi(self):
+        """An integration test for automatic upper bound and density
+        normalization calculations.
+
+        """
+        dimension = 1
+        upper_bound = 2
+        density_integral = 1
+
+        sampler = DigitalNetB2(dimension=dimension + 1, seed=7)
+        automatic = self.AcceptanceRejection(
+            sampler, self.psi
+        )
+        manual = self.AcceptanceRejection(
+            sampler, self.psi,
+            upper_bound=upper_bound,
+            density_integral=density_integral,
+        )
+
+        automatic_samples = automatic.gen_samples(n=64)
+        manual_samples = manual.gen_samples(n=64)
+        np.testing.assert_allclose(automatic_samples, manual_samples, rtol=0, atol=1e-14)
+
+
+    def test_auto_constants_psi_real(self):
+        """An integration test for automatic upper bound and density
+        normalization calculations.
+
+        """
+
+        from scipy.integrate import quad
+        dimension = 1
+        upper_bound = self.psi_real(np.array([[0]]))[0]
+        density_integral = quad(lambda t: scipy.stats.norm.pdf(t, loc=0, scale=1), 0, 1)[0]
+
+        sampler = DigitalNetB2(dimension=dimension + 1, seed=7)
+        automatic = self.AcceptanceRejection(
+            sampler, self.psi_real,
+        )
+        manual = self.AcceptanceRejection(
+            sampler, self.psi_real,
+            upper_bound=upper_bound,
+            density_integral=density_integral,
+        )
+
+        automatic_samples = automatic.gen_samples(n=64)
+        manual_samples = manual.gen_samples(n=64)
+        np.testing.assert_allclose(automatic_samples, manual_samples, rtol=0, atol=1e-14)            
+
     # --- AcceptanceRejectionReal tests ---
 
     def test_real_basic_shape(self):
