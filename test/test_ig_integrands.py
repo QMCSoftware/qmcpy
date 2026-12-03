@@ -1,6 +1,7 @@
 from qmcpy import (
     BayesianLRCoeffs,
     BoxIntegral,
+    CubQMCNetG,
     CustomFun,
     DigitalNetB2,
     FinancialOption,
@@ -17,7 +18,6 @@ from qmcpy import (
     Sin1d,
     stopping_criterion,
     Uniform,
-    CubQMCNetG
 )
 from qmcpy.util import ParameterError
 import numpy as np
@@ -355,7 +355,7 @@ class TestCustomVector(unittest.TestCase):
             corr = cov / np.sqrt(var0*var1)
             axis = 0 if bad else 1
             return np.stack([mean0, var1, corr], axis=axis) # return subset so that d_indv != d_comb
-        self.comb_func = partial(comb_func, False) 
+        self.comb_func = partial(comb_func, False)
         self.bad_comb_func = partial(comb_func, True)
 
         def uniform():
