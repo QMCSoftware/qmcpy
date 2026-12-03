@@ -143,6 +143,7 @@ class CustomFun(AbstractIntegrand):
         self.__g = g
         self._comb_func = comb_fun
         self._bound_fun = bound_fun
+        self.comb_bounds_heuristic = False
         if (comb_fun is not None):
             if (bound_fun is not None):
                 # `comb_fun` is not used - warn user about actual behavior
@@ -187,6 +188,8 @@ class CustomFun(AbstractIntegrand):
         if self._comb_func is None and self._bound_fun is None:
             return super().bound_fun(bound_low, bound_high)
         elif (self._bound_fun is None) and (self._comb_func is not None):
+            # mark as heuristic bounds
+            self.comb_bounds_heuristic = True
             # TODO: allow specifying tolerance, stopping criteria etc?
             # sample in the space [bound_low, bound_high]^N to find approximate bounds
             uniform_sampler = Uniform(DigitalNetB2(self.d_indv[0]), bound_low, bound_high)

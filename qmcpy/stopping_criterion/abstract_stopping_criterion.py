@@ -375,6 +375,7 @@ class AbstractStoppingCriterion(object):
         data._discrete_distribution_class = self._qualified_class_name(
             self.discrete_distrib
         )
+        data.comb_bounds_heuristic = getattr(self.integrand, "comb_bounds_heuristic", False)
 
     def _finalize_integration_data(self, data: Data, elapsed: float, resume_provenance: Union[None, dict] = None):
         """Attach shared integration metadata before returning ``Data``.

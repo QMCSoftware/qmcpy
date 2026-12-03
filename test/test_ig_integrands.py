@@ -488,6 +488,7 @@ class TestCustomVector(unittest.TestCase):
                         bound_fun=self.bound_fun)
         sr = stopping_criterion.CubQMCDigitalNetB2G(integrand, 1e-5, 1e-5)
         results, data = sr.integrate()
+        self.assertEqual(data.comb_bounds_heuristic, False)
         np.testing.assert_allclose(results, np.array([0,1,0]), 1e-4, 1e-4)
 
         # same with default bound fun
@@ -497,6 +498,7 @@ class TestCustomVector(unittest.TestCase):
                         comb_fun=self.comb_func)
         sr = stopping_criterion.CubQMCDigitalNetB2G(integrand, 1e-5, 1e-5)
         results, data = sr.integrate()
+        self.assertEqual(data.comb_bounds_heuristic, True)
         np.testing.assert_allclose(results, np.array([0,1,0]), 1e-4, 1e-4)
 
         # test case with dimension_comb=()
@@ -507,6 +509,7 @@ class TestCustomVector(unittest.TestCase):
                         )
         sr = stopping_criterion.CubQMCDigitalNetB2G(integrand, 1e-5, 1e-5)
         results, data = sr.integrate()
+        self.assertEqual(data.comb_bounds_heuristic, True)
         np.testing.assert_allclose(results, np.array([0]), 1e-4, 1e-4)
 
 
