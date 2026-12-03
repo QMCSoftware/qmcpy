@@ -48,8 +48,8 @@ class _IterationHistoryTable(object):
         if history is not None and \
            hasattr(history, "_columns") and \
            isinstance(getattr(history, "_columns"), dict):
-            for k,v in history._columns.items():
-                self._columns[k] = v
+            for column in self._columns:
+                self._columns[column] = history._columns.get(column, [None] * len(history))
 
     @property
     def _column_names(self):
