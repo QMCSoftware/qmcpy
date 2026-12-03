@@ -96,7 +96,7 @@ class Uniform(AbstractTrueMeasure):
             standard_deviation=self.delta / np.sqrt(12),
             covariance=diags(variance, format="dia"),
         )
-        self.inv_delta_prod = np.where(np.any(self.delta == 0), np.inf, 1/self.delta.prod())
+        self.inv_delta_prod = np.inf if np.any(self.delta == 0) else 1 / self.delta.prod()
         self.range = np.hstack(
             (self.a.reshape((self.d, 1)), self.b.reshape((self.d, 1)))
         )
