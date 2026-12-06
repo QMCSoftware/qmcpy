@@ -58,6 +58,20 @@ class MultilevelBiasEstimateTest(unittest.TestCase):
                 expected = means[-1] / (2**alpha - 1)
                 self.assertAlmostEqual(float(sc._bias(data, levels - 1)), expected, places=12)
 
+    def test_mlqmc_cont_theta_uses_finest_level_bias(self):
+        # theta = clamp((bias / step_tol)^2, 0.01, 0.125). step_tol is chosen so
+        # that (bias / step_tol)^2 = 0.09 lies inside the clamp; the old
+        # extrapolation to level L+1 would give 0.09 / 4^alpha instead.
+        sc = CubMLQMCCont(FinancialOption(DigitalNetB2(seed=7, replications=4)), abs_tol=1e-2)
+        for alpha in [1.0, 1.5]:
+            for levels in [3, 5]:
+                with self.subTest(alpha=alpha, levels=levels):
+                    means = self._level_means(levels, alpha)
+                    data = SimpleNamespace(n_level=np.full(levels, 1024), mean_level_reps=np.tile(means[:, None], (1, 4)))
+                    bias = means[-1] / (2**alpha - 1)
+                    sc._update_theta(data, step_tol=bias / 0.3)
+                    self.assertAlmostEqual(sc.theta, 0.09, places=12)
+
 
 class MultilevelExactSolutionTest(unittest.TestCase):
     """Fixed-seed check of each multilevel criterion against the exact price.

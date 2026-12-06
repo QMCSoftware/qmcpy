@@ -26,12 +26,12 @@ class CubMLQMCCont(AbstractCubMLQMC):
         >>> data
         Data (Data)
             solution        1.785
-            n_total         5242880
-            levels          2^(2)
-            n_level         [65536 32768 32768 16384 16384]
-            mean_level      [1.718e+00 5.058e-02 1.243e-02 3.174e-03 7.981e-04]
-            var_level       [1.169e-08 2.569e-08 1.850e-08 5.209e-08 2.853e-08]
-            bias_estimate   0.001
+            n_total         6291456
+            levels          5
+            n_level         [65536 65536 32768 16384 16384]
+            mean_level      [1.718e+00 5.059e-02 1.243e-02 3.174e-03 7.981e-04]
+            var_level       [1.169e-08 4.929e-09 1.850e-08 5.209e-08 2.853e-08]
+            bias_estimate   2.68e-04
             time_integrate  ...
         CubMLQMCCont (AbstractStoppingCriterion)
             rmse_tol        3.88e-04
@@ -43,7 +43,7 @@ class CubMLQMCCont(AbstractCubMLQMC):
             n_tols          10
             inflate         1.668
             theta_init      2^(-1)
-            theta           0.030
+            theta           2^(-3)
         FinancialOption (AbstractIntegrand)
             option          ASIAN
             call_put        CALL
@@ -362,7 +362,7 @@ class CubMLQMCCont(AbstractCubMLQMC):
         y[1] = np.log2(abs(data.mean_level_reps[max_levels - 1].mean()))
         x = np.linalg.lstsq(A, y, rcond=None)[0]
         alpha = max(0.5, -x[0])
-        real_bias = 2 ** (x[1] + max_levels * x[0]) / (2**alpha - 1)
+        real_bias = 2 ** (x[1] + (max_levels - 1) * x[0]) / (2**alpha - 1)
         self.theta = max(0.01, min(0.125, (real_bias / step_tol) ** 2))
 
     def _rmse(self, data):
