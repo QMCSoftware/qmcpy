@@ -475,10 +475,9 @@ class TestCustomVector(unittest.TestCase):
             f = CustomFun(self.uniform(), g, dimension_indv=(2,), dimension_comb=(2,),
                             bound_fun=lambda lo, hi: (lo[::-1], hi[::-1]), dependency=dep)
 
-        with self.subTest(dep=dep):
-            result, _ = CubQMCNetG(f, abs_tol=1e-6, n_limit=2**17).integrate()
-            np.testing.assert_allclose(result, np.array([1.0, np.exp(1)-1]))
-
+            with self.subTest(dep=dep):
+                result, _ = CubQMCNetG(f, abs_tol=1e-6, n_limit=2**17).integrate()
+                np.testing.assert_allclose(result, np.array([1.0, np.exp(1)-1]))
 
     def test_results_e2e(self):
         """ tests to verify integration results against analytical integrals"""
