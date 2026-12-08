@@ -3,10 +3,10 @@
 import unittest
 
 import numpy as np
-from scipy.stats import multivariate_normal
 
 from qmcpy import (
     BrownianMotion,
+    CubQMCSobolG,
     DigitalNetB2,
     FinancialOption,
     Gaussian,
@@ -34,17 +34,14 @@ class TestFinancialOptionImportanceSampling(unittest.TestCase):
         return GeometricBrownianMotion(sampler, **params)
 
     def reference_ratio(self, prices, target, proposal):
-        """Calculate the ratio independently in log-price coordinates."""
-        log_prices = np.log(prices)
-        def log_density(measure):
-            mean = np.log(measure.initial_value) + (
-                measure.drift - measure.diffusion / 2
-            ) * measure.time_vec
-            covariance = measure.diffusion * np.minimum.outer(
-                measure.time_vec, measure.time_vec
-            )
-            return multivariate_normal.logpdf(log_prices, mean, covariance)
-        return np.exp(log_density(target) - log_density(proposal))
+        """Calculate the drift-change ratio using the terminal Brownian value."""
+        sigma = np.sqrt(target.diffusion)
+        theta = (proposal.drift - target.drift) / sigma
+        terminal_driver = (
+            np.log(prices[..., -1] / target.initial_value)
+            - (target.drift - target.diffusion / 2) * target.t
+        ) / sigma
+        return np.exp(-theta * terminal_driver + theta**2 * target.t / 2)
 
     def test_ordinary_sampling_is_unchanged(self):
         sampler = DigitalNetB2(4, seed=7)
@@ -136,27 +133,28 @@ class TestFinancialOptionImportanceSampling(unittest.TestCase):
                 np.testing.assert_allclose(weights, np.ones(8), rtol=1e-13, atol=1e-14)
 
     def test_high_dimensional_drifted_proposal(self):
+        model = dict(self.model, t_final=1.7)
+        for dimension in (256, 512):
+            sampler = DigitalNetB2(dimension, seed=7)
+            for drift in (-0.20, 0.30):
+                with self.subTest(dimension=dimension, drift=drift):
+                    proposal = self.make_proposal(sampler, drift=drift, t_final=model["t_final"])
+                    measure = FinancialOption(sampler, proposal=proposal, **model).true_measure
+                    with np.errstate(over="raise", divide="raise", invalid="raise"):
+                        prices, weights = measure(8, return_weights=True)
+                    self.assertEqual(prices.shape, (8, dimension))
+                    self.assertEqual(weights.shape, (8,))
+                    self.assertTrue(np.isfinite(prices).all())
+                    self.assertTrue(np.isfinite(weights).all())
+                    expected = self.reference_ratio(prices, measure.target, proposal)
+                    np.testing.assert_allclose(weights, expected, rtol=2e-12, atol=1e-14)
+
+    def test_high_dimensional_ratio_after_density_underflow(self):
         sampler = DigitalNetB2(256, seed=7)
-        proposal = self.make_proposal(sampler, drift=0.30)
-        option = FinancialOption(sampler, proposal=proposal, **self.model)
-
-        with np.errstate(over="raise", divide="raise", invalid="raise"):
-            prices, weights = option.true_measure(8, return_weights=True)
-
-        self.assertEqual(prices.shape, (8, 256))
-        self.assertEqual(weights.shape, (8,))
-        self.assertTrue(np.isfinite(prices).all())
-        self.assertTrue(np.isfinite(weights).all())
-        sigma = self.model["volatility"]
-        target_drift = self.model["interest_rate"]
-        theta = (proposal.drift - target_drift) / sigma
-        # Invert the target price map to recover the shifted Brownian path.
-        shifted_driver = (
-            np.log(prices / self.model["start_price"])
-            - (target_drift - sigma**2 / 2) * proposal.time_vec
-        ) / sigma
-        expected = np.exp(-theta * shifted_driver[..., -1] + theta**2 * proposal.t / 2)
-        np.testing.assert_allclose(weights, expected, rtol=2e-12, atol=1e-14)
+        proposal = self.make_proposal(sampler)
+        ordinary_scale = FinancialOption(sampler, proposal=proposal, **self.model).true_measure
+        prices, _ = ordinary_scale(8, return_weights=True)
+        expected = self.reference_ratio(prices, ordinary_scale.target, proposal)
 
         # Rescaling both laws leaves the ratio unchanged but pushes both
         # densities below the floating-point range.
@@ -176,9 +174,7 @@ class TestFinancialOptionImportanceSampling(unittest.TestCase):
             for call_put in ("CALL", "PUT"):
                 with self.subTest(replications=replications, side=call_put):
                     sampler = DigitalNetB2(4, seed=7, replications=replications)
-                    proposal = self.make_proposal(
-                        sampler, initial_value=32, diffusion=0.36, decomp_type="Cholesky"
-                    )
+                    proposal = self.make_proposal(sampler, decomp_type="Cholesky")
                     option = FinancialOption(
                         sampler, proposal=proposal, call_put=call_put, **self.model
                     )
@@ -196,6 +192,8 @@ class TestFinancialOptionImportanceSampling(unittest.TestCase):
                     self.assertEqual(target.initial_value, self.model["start_price"])
                     self.assertEqual(target.diffusion, self.model["volatility"]**2)
                     self.assertEqual(target.drift, self.model["interest_rate"])
+                    self.assertNotEqual(proposal.drift, target.drift)
+                    self.assertNotEqual(proposal.decomp_type, target.decomp_type)
 
     def test_historical_brownian_shift_equivalence(self):
         for decomposition in ("PCA", "Cholesky", "BrownianBridge"):
@@ -239,6 +237,23 @@ class TestFinancialOptionImportanceSampling(unittest.TestCase):
 
         sampler = DigitalNetB2(4, seed=7)
         invalid = [
+            ("initial value", self.make_proposal(sampler, initial_value=32),
+             ParameterError, "proposal initial_value must match start_price"),
+            ("diffusion", self.make_proposal(sampler, diffusion=0.36),
+             ParameterError, r"proposal diffusion must match volatility \*\* 2"),
+            ("manual-weight mismatch", self.make_proposal(
+                sampler, initial_value=32, diffusion=0.36, decomp_type="Cholesky"
+            ), ParameterError, "proposal initial_value must match start_price"),
+            ("spawn mismatch", self.make_proposal(
+                sampler, initial_value=32, diffusion=0.36, decomp_type="BrownianBridge",
+                monitoring_times=[1, 0.5, 0.25, 0.75],
+            ), ParameterError, "proposal initial_value must match start_price"),
+            ("initial value one ULP away", self.make_proposal(
+                sampler, initial_value=np.nextafter(30.0, np.inf)
+            ), ParameterError, "proposal initial_value must match start_price"),
+            ("diffusion one ULP away", self.make_proposal(
+                sampler, diffusion=np.nextafter(0.25, np.inf)
+            ), ParameterError, r"proposal diffusion must match volatility \*\* 2"),
             ("subclass", CertifiedGBMSubclass(sampler), ParameterError, "built-in"),
             ("brownian", BrownianMotion(sampler), ParameterError, "standalone"),
             ("gaussian", Gaussian(sampler), ParameterError, "standalone"),
@@ -260,6 +275,23 @@ class TestFinancialOptionImportanceSampling(unittest.TestCase):
                 Uniform(sampler), proposal=self.make_proposal(sampler), **self.model
             )
 
+    def test_integration_data_displays_proposal_only_under_importance_sampling(self):
+        sampler = DigitalNetB2(4, seed=7)
+        proposal = self.make_proposal(sampler)
+        option = FinancialOption(sampler, proposal=proposal, **self.model)
+        ordinary = FinancialOption(sampler, proposal=None, **self.model)
+        self.assertIs(option.proposal, proposal)
+        self.assertNotIn("proposal", option.parameters)
+        self.assertEqual(repr(option), repr(ordinary))
+        self.assertIn("proposal", option.true_measure.parameters)
+        measure_repr = repr(option.true_measure)
+        self.assertRegex(measure_repr, r"(?m)^    proposal +GeometricBrownianMotion ")
+
+        _, data = CubQMCSobolG(option, abs_tol=0.01).integrate()
+        data_repr = repr(data)
+        self.assertIn(f"\n{option!r}\n{measure_repr}\n", data_repr)
+        self.assertEqual(data_repr.count(f"\n{measure_repr}\n"), 1)
+
     def test_no_implicit_importance_sampling(self):
         sampler = DigitalNetB2(4, seed=7)
         chained = FinancialOption(BrownianMotion(sampler))
@@ -272,7 +304,7 @@ class TestFinancialOptionImportanceSampling(unittest.TestCase):
     def test_spawn_preserves_laws_and_child_sampler(self):
         sampler = DigitalNetB2(4, seed=7, replications=3)
         proposal = self.make_proposal(
-            sampler, initial_value=32, diffusion=0.36, decomp_type="BrownianBridge",
+            sampler, decomp_type="BrownianBridge",
             monitoring_times=[1, 0.5, 0.25, 0.75],
         )
         option = FinancialOption(sampler, proposal=proposal, **self.model)
@@ -292,6 +324,8 @@ class TestFinancialOptionImportanceSampling(unittest.TestCase):
                 self.assertEqual(child.true_measure.target.drift, self.model["interest_rate"])
                 self.assertEqual(child.true_measure.target.initial_value, self.model["start_price"])
                 self.assertEqual(child.true_measure.target.diffusion, self.model["volatility"]**2)
+                self.assertNotEqual(child.proposal.drift, child.true_measure.target.drift)
+                self.assertNotEqual(child.proposal.decomp_type, child.true_measure.target.decomp_type)
                 np.testing.assert_array_equal(
                     child.proposal.time_vec, child.true_measure.target.time_vec
                 )

@@ -42,8 +42,10 @@ class FinancialOption(AbstractIntegrand):
     $$g(\boldsymbol{S}) = P(\boldsymbol{S})e^{-r T}, \qquad T=\tau_d$$
 
     where the payoff function $P$ depends on the option. An explicit
-    importance-sampling proposal may use a different GBM law, but must generate
-    asset-price paths in the same monitoring-time coordinates.
+    importance-sampling proposal generates paths in the same monitoring-time
+    coordinates with the same initial price and diffusion. Its drift may differ.
+    Changing the initial price or diffusion can degenerate the importance
+    weights as the monitoring grid is refined.
 
     Below we will use $S_{-1}$ to denote the final element of $\boldsymbol{S}$,
     the value of the path at exercise time.
@@ -308,20 +310,24 @@ class FinancialOption(AbstractIntegrand):
             digital_payout (float): $\rho$.
             proposal (Union[None, GeometricBrownianMotion]): Keyword-only
                 standalone, built-in GBM proposal in asset-price coordinates
-                (subclasses are unsupported). It must use `sampler`, which
-                must be a discrete distribution, and match the
-                target horizon and ordered monitoring times. Default dyadic
-                grids match across decompositions despite rounding differences.
-                Its initial value, drift, diffusion, and decomposition may
-                differ from the target.
-                FinancialOption parameters always define the target model.
-                Defaults to ordinary sampling when `None`.
+                (subclasses are unsupported). FinancialOption parameters define
+                the target GBM. The proposal must use the same discrete
+                distribution instance and match the target dimension, horizon,
+                and ordered monitoring times. Default dyadic grids match across
+                decompositions despite rounding differences. The proposal's
+                `initial_value` and `diffusion` must exactly equal the target
+                values `float(start_price)` and `float(volatility) ** 2`. Use
+                `volatility ** 2` with the same Python float used for volatility
+                to construct the proposal diffusion. The proposal drift may
+                differ from `interest_rate`, and compatible decompositions may
+                differ. Defaults to ordinary sampling when `None`.
 
         Raises:
             DimensionError: If proposal and target dimensions differ.
             ParameterError: If the proposal is not a standalone GBM, uses a
-                different sampler, or has an incompatible horizon or time grid.
-                ImportanceSampling also requires certified nondegenerate support.
+                different sampler, or differs in horizon, ordered monitoring
+                times, initial value, or diffusion. ImportanceSampling also
+                requires certified nondegenerate support.
         """
         self.parameters = [
             "option",
@@ -353,7 +359,6 @@ class FinancialOption(AbstractIntegrand):
             self.true_measure = ImportanceSampling(
                 target=self.true_measure, proposal=self.proposal
             )
-            self.parameters += ["proposal"]
         self.discount_factor = np.exp(-self.interest_rate * self.t_final)
         self.level = level
         self.d_coarsest = d_coarsest
@@ -519,6 +524,10 @@ class FinancialOption(AbstractIntegrand):
             )
             if not same_default_grid:
                 raise ParameterError("proposal and target must have the same ordered monitoring times")
+        if self.proposal.initial_value != target.initial_value:
+            raise ParameterError("proposal initial_value must match start_price")
+        if self.proposal.diffusion != target.diffusion:
+            raise ParameterError("proposal diffusion must match volatility ** 2")
 
     def g(self, t: np.ndarray, **kwargs: dict) -> np.ndarray:
         """Evaluate the discounted option payoff along each price path.
