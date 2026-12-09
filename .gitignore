@@ -124,6 +124,10 @@ jats/
 /qmc-software_files/
 /.quarto-watch-logs/
 
+# make qmcpy_bib output
+/qmcpy_v*.bib
+/qmcpy_bib/
+
 # AI
 .claude/*
 
@@ -140,4 +144,3 @@ _ags/*
 .vscode/settings.json
 /sc_*
 sc_*
-

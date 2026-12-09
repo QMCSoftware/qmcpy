@@ -383,6 +383,10 @@ generate_booktests:
 check_colab_notebooks:  # faster
 	$(PYTHON) -m scripts.check_colab_notebooks --strict
 
+.PHONY: qmcpy_bib
+qmcpy_bib:  # BibTeX entries for the QMCPy software, docs, blog, and website (docs/citing.md); pass options in BIB_ARGS
+	$(PYTHON) scripts/make_qmcpy_bib.py $(BIB_ARGS)
+
 check_colab_notebooks_smoke:  # slower; executes bootstrap + a few cells of every enabled notebook
 	$(PYTHON) -m scripts.smoke_test_colab_notebooks --cells-after-bootstrap $(SMOKE_CODE_CELLS)
 

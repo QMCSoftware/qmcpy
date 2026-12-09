@@ -8,6 +8,7 @@ nav:
   - Components: components.md
   - Contributing: CONTRIBUTING.md
   - Community: community.md
+  - Citing QMCPy: citing.md
   - Leadership: QMCPy_Shared_Leadership.md
   - Package Reference:
     - Discrete Distributions: api/discrete_distributions.md
