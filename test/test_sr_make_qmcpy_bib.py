@@ -13,10 +13,10 @@ from unittest import mock
 
 import scripts.make_qmcpy_bib as bib
 from scripts.make_qmcpy_bib import (
-    GITHUB, LATEST, SITE, ZENODO, Fetcher, People, approval_problems, authors_field, bib_entry, bib_name,
-    blog_authors, by_commits, decision_problems, dedupe, docs_authors, initials, main, match_deposits,
-    parse_log, primary_zip, software_authors, split_byline, stale_index, tex, website_authors, zenodo_json,
-    zip_commit,
+    CITE_NOTE, GITHUB, LATEST, README_END, README_START, SITE, ZENODO, Fetcher, People, approval_problems,
+    authors_field, bib_entry, bib_name, bib_spans, blog_authors, by_commits, decision_problems, dedupe,
+    docs_authors, initials, main, match_deposits, parse_log, primary_zip, readme_citation, software_authors,
+    split_byline, stale_index, tex, update_bib, update_readme, website_authors, zenodo_json, zip_commit,
 )
 
 BASE = {
@@ -29,6 +29,10 @@ BASE = {
     "webmasters": ["Jiangrui Kang"],
 }
 PEOPLE = People(BASE)
+JOSS = "@article{Sorokin2026,\n  Author = {Aleksei G. Sorokin and Fred J. Hickernell},\n  Title = {{QMCPy}},\n  Journal = {JOSS},\n  Year = {2026},\n}"
+CITE = JOSS + "\n\n@misc{QMCPy,\n  Author = {Sou-Cheng T. Choi},\n  Title = {Old},\n  Year = {2026},\n}\n"
+NEW = {"QMCPy": bib_entry("QMCPy", ["Sorokin, Aleksei G."], "{QMCPy}", r"\url{https://doi.org/10.5281/zenodo.3964489}", 2026),
+       "QMCBlog": bib_entry("QMCBlog", ["Choi, Sou-Cheng T."], "{QMCPy} Blogs", r"\url{https://qmcsoftware.org/blogs/}", 2026)}
 
 
 def log(*commits):
@@ -237,21 +241,39 @@ class TestMakeQmcpyBib(unittest.TestCase):
                 self.assertEqual(f.get(LATEST), b"old")
                 self.assertEqual(f.get(LATEST, fresh=True), b"new")
 
+    def test_updates_cite_file(self):
+        once = update_bib(CITE, NEW)
+        self.assertEqual(update_bib(once, NEW), once)
+        self.assertTrue(once.startswith(CITE_NOTE + "\n\n" + JOSS + "\n"))
+        self.assertEqual([k for k, _, _ in bib_spans(once)], ["Sorokin2026", "QMCPy", "QMCBlog"])
+        self.assertNotIn("Old", once)
+
+    def test_updates_readme(self):
+        cite = readme_citation(["Aleksei G. Sorokin", "Sou-Cheng T. Choi", "Fred J. Hickernell"], {"version": "2.4"}, "0.3.2-alpha", "2026")
+        text = update_readme("# QMCPy\n%s\nold\n%s\nrest\n" % (README_START, README_END), cite)
+        self.assertEqual(update_readme(text, cite), text)
+        self.assertNotIn("old", text)
+        self.assertIn("Sorokin, Sou-Cheng T. Choi, and Fred J. Hickernell,\n", text)
+        self.assertIn("(versions 0.3.2-alpha to 2.4). Zenodo, 2026.\nhttps://doi.org/10.5281/zenodo.3964489\n", text)
+        with self.assertRaises(ValueError):
+            update_readme("# QMCPy\n", cite)
+
     @unittest.skipUnless(shutil.which("bibtex"), "needs bibtex")
     def test_bibtex_prints_links(self):
-        text = "\n".join([
-            bib_entry("QMCPy2020a", ["Choi, Sou-Cheng T."], "{QMCPy}", r"Python software, Zenodo, \url{https://doi.org/10.5281/zenodo.22088977}", 2026),
-            bib_entry("QMCBlog", ["Choi, Sou-Cheng T."], "{QMCPy} Blogs", r"\url{https://qmcsoftware.org/blogs/}", 2026)])
-        with tempfile.TemporaryDirectory() as d:
-            Path(d, "q.bib").write_text(text, encoding="utf-8")
-            shutil.copy(Path(__file__).resolve().parents[1] / "cite_qmcpy.bib", Path(d, "cite.bib"))
-            Path(d, "s.aux").write_text("\\citation{*}\n\\bibstyle{plain}\n\\bibdata{q,cite}\n", encoding="utf-8")
-            subprocess.run(["bibtex", "s"], cwd=d, check=True, capture_output=True)
-            bbl, blg = Path(d, "s.bbl").read_text(encoding="utf-8"), Path(d, "s.blg").read_text(encoding="utf-8")
-        self.assertNotIn("Warning", blg)
-        self.assertNotIn("error message", blg)
-        self.assertEqual(bbl.count("\\bibitem"), 4)
-        for item, link in (("QMCPy2020a", "zenodo.22088977"), ("QMCBlog", "qmcsoftware.org/blogs/")):
+        def bibtex(text):
+            with tempfile.TemporaryDirectory() as d:
+                Path(d, "c.bib").write_text(text, encoding="utf-8")
+                Path(d, "s.aux").write_text("\\citation{*}\n\\bibstyle{plain}\n\\bibdata{c}\n", encoding="utf-8")
+                subprocess.run(["bibtex", "s"], cwd=d, check=True, capture_output=True)
+                return Path(d, "s.bbl").read_text(encoding="utf-8"), Path(d, "s.blg").read_text(encoding="utf-8")
+        committed = (Path(__file__).resolve().parents[1] / "cite_qmcpy.bib").read_text(encoding="utf-8")
+        for text in (update_bib(CITE, NEW), committed):
+            bbl, blg = bibtex(text)
+            self.assertNotIn("Warning", blg)
+            self.assertNotIn("error message", blg)
+            self.assertEqual(bbl.count("\\bibitem"), len(bib_spans(text)))
+        bbl = bibtex(update_bib(CITE, NEW))[0]
+        for item, link in (("QMCPy", "zenodo.3964489"), ("QMCBlog", "qmcsoftware.org/blogs/")):
             self.assertIn(link, bbl.split("\\bibitem{%s}" % item)[1].split("\\bibitem")[0])
 
     @unittest.skipUnless(shutil.which("make"), "needs make")
@@ -343,6 +365,25 @@ class TestRuns(unittest.TestCase):
         names = [c["name"] for c in json.loads(zj.read_text(encoding="utf-8"))["creators"]]
         self.assertEqual(names, ["Choi, Sou-Cheng T.", "Sorokin, Aleksei G."])
         self.assertIn("Ding", out.read_text(encoding="utf-8"))
+
+    def test_updates_cite_files(self):
+        d = self.scratch()
+        cite, readme = d / "cite.bib", d / "README.md"
+        cite.write_text(CITE, encoding="utf-8")
+        readme.write_text("%s\n%s\n" % (README_START, README_END), encoding="utf-8")
+        code, report = self.run_main("--cite-file", str(cite), "--readme", str(readme))
+        text = cite.read_text(encoding="utf-8")
+        self.assertEqual(code, 0)
+        self.assertIn(JOSS, text)
+        self.assertIn(r"(versions 1.0 to 1.1)}," + "\n  howpublished = {Python software, Zenodo, \\url{https://doi.org/10.5281/zenodo.3964489}}", text)
+        self.assertIn("\nSou-Cheng T. Choi and Aleksei G. Sorokin,\n", readme.read_text(encoding="utf-8"))
+        self.assertNotIn("qmcpy_v1.1.bib", report)
+        cite.write_text(CITE, encoding="utf-8")
+        readme.write_text("no markers\n", encoding="utf-8")
+        code, report = self.run_main("--cite-file", str(cite), "--readme", str(readme))
+        self.assertEqual((code, cite.read_text(encoding="utf-8")), (1, CITE))
+        with self.assertRaises(SystemExit):
+            self.run_main("--release", "v1.0", "--cite-file", str(cite))
 
     def test_candidate_approval(self):
         clone = self.scratch() / "rc"

@@ -3,6 +3,7 @@
 
 Run from a QMCPy checkout with its full history and tags (rules in docs/citing.md):
 
+    make qmcpy_bib                                    # updates cite_qmcpy.bib and the README citation
     python scripts/make_qmcpy_bib.py                  # latest release, writes qmcpy_v2.4.bib
     python scripts/make_qmcpy_bib.py --release v2.3   # one release
     python scripts/make_qmcpy_bib.py --release all    # one file per release, in qmcpy_bib/
@@ -39,6 +40,12 @@ LATEST = "%s/%s/versions/latest" % (ZENODO, CONCEPT)
 GITHUB = "QMCSoftware/qmcpy"
 SITE = "https://qmcsoftware.org"
 KEYS = {"software": "QMCPy2020a", "docs": "QMCPyDocs", "blog": "QMCBlog", "website": "QMCPyWebsite"}
+CITE_KEYS = dict(KEYS, software="QMCPy")
+CITE_NOTE = ("% make qmcpy_bib writes the entries QMCPy, QMCPyDocs, QMCBlog, and QMCPyWebsite (docs/citing.md).\n"
+             "% Change their authors in scripts/qmcpy_people.json, not here. It keeps the other entries as they are.")
+README_START = "<!-- software citation: written by make qmcpy_bib -->"
+README_END = "<!-- end of software citation -->"
+ENTRY = re.compile(r"^@\w+\s*\{\s*([^,\s]+)\s*,", re.M)
 FIELDS = {"software": ("add", "contributors", "group"), "docs": ("add", "contributors", "group"),
           "blog": ("add", "contributors", "group", "count_editors"),
           "website": ("add", "contributors", "group", "webmasters")}
@@ -583,41 +590,93 @@ def build_release(tag, repo, people, commits, found, gh, newest=None, is_tag=Tru
 
 
 def render(rel, people, args, renames, posts=None):
-    """BibTeX text, software authors, report lines, and open decisions for one release (blog and website only with posts)."""
+    """Entry fields (authors, title, howpublished, year) by product, software authors, report lines, and open
+    decisions for one release (blog and website only with posts)."""
     tag = rel["tag"]
     software = software_authors(rel, people, args.order, args.all_contributors)
     docs = docs_authors(rel, software, people)
     year = rel["date"][:4]
     where = "Zenodo, " if rel["zenodo"] else ""
-    out = [bib_entry(KEYS["software"], authors_field("software", tag, software, people, args, renames),
-                     r"{QMCPy}: A Quasi-{M}onte {C}arlo {P}ython Library (version %s)" % tex(rel["version"]),
-                     r"Python software, %s\url{%s}" % (where, rel["link"]), year),
-           bib_entry(KEYS["docs"], authors_field("docs", tag, docs, people, args, renames),
-                     r"{QMCPy} Documentation (version %s)" % tex(rel["version"]), r"\url{%s}" % rel["docs_link"], year)]
+    fields = {"software": (authors_field("software", tag, software, people, args, renames),
+                           r"{QMCPy}: A Quasi-{M}onte {C}arlo {P}ython Library (version %s)" % tex(rel["version"]),
+                           r"Python software, %s\url{%s}" % (where, rel["link"]), year),
+              "docs": (authors_field("docs", tag, docs, people, args, renames),
+                       r"{QMCPy} Documentation (version %s)" % tex(rel["version"]), r"\url{%s}" % rel["docs_link"], year)}
     report = report_release(rel, software, docs, people)
-    products = ["software", "docs"]
     if posts is not None:
         editors = args.count_editors or people.decision("blog", tag).get("count_editors", False)
         blog, counts = blog_authors(posts, people, editors, tag)
         website = website_authors(docs, blog, people, tag)
         last = max([p["date"][:4] for p in posts if p["date"]] or [year])
-        out.append(bib_entry(KEYS["blog"], authors_field("blog", tag, blog, people, args, renames),
-                             r"{QMCPy} Blogs", r"\url{%s/blogs/}" % SITE, last))
-        out.append(bib_entry(KEYS["website"], authors_field("website", tag, website, people, args, renames),
-                             r"{QMCPy} Website", r"\url{%s/}" % SITE, max(last, year)))
-        products += ["blog", "website"]
+        fields["blog"] = (authors_field("blog", tag, blog, people, args, renames),
+                          r"{QMCPy} Blogs", r"\url{%s/blogs/}" % SITE, last)
+        fields["website"] = (authors_field("website", tag, website, people, args, renames),
+                             r"{QMCPy} Website", r"\url{%s/}" % SITE, max(last, year))
         have = {people.key(n) for n in docs}
         report.append("  blog %d (from %d posts), website %d" % (len(blog), len(posts), len(website)))
         only = ["%s (%d post%s)" % (n, counts[people.key(n)], "" if counts[people.key(n)] == 1 else "s") for n in blog if people.key(n) not in have]
         if only:
             report.append("  blog authors who are not docs authors: " + ", ".join(only))
     open_ = {}
-    for p in products:
+    for p in fields:
         why = decision_problems(people.decision(p, tag), p, people.approvers.get(p, []))
         if why:
             open_[p] = why
             report.append("  %s decisions for %s: %s" % (p, tag, ", ".join(why)))
-    return out, software, report, open_
+    return fields, software, report, open_
+
+
+# ---- cite_qmcpy.bib and README ----
+
+def cite_entries(fields, rel, first):
+    """The cite file's entries. Its software entry, key QMCPy, cites the concept DOI for versions `first` to this one."""
+    authors, _, _, year = fields["software"]
+    fields = dict(fields, software=(authors, r"{QMCPy}: A Quasi-{M}onte {C}arlo {P}ython Library (versions %s to %s)"
+                                    % (tex(first), tex(rel["version"])),
+                                    r"Python software, Zenodo, \url{https://doi.org/10.5281/zenodo.%s}" % CONCEPT, year))
+    return {CITE_KEYS[p]: bib_entry(CITE_KEYS[p], *f) for p, f in fields.items()}
+
+
+def bib_spans(text):
+    """(key, start, end) of each entry in a .bib text, `end` just past its closing brace."""
+    spans = []
+    for m in ENTRY.finditer(text):
+        depth, i = 0, text.index("{", m.start())
+        for j in range(i, len(text)):
+            depth += {"{": 1, "}": -1}.get(text[j], 0)
+            if depth == 0:
+                spans.append((m.group(1), m.start(), j + 1))
+                break
+        else:
+            raise ValueError("entry %s has unbalanced braces" % m.group(1))
+    return spans
+
+
+def update_bib(text, entries):
+    """Replace the entries whose keys are in `entries`, append the others, and keep the rest of `text` as it is."""
+    left, parts, last = dict(entries), [], 0
+    for key, start, end in bib_spans(text):
+        if key in left:
+            parts += [text[last:start], left.pop(key).rstrip("\n")]
+            last = end
+    body = ("".join(parts) + text[last:]).strip("\n")
+    if CITE_NOTE not in body:
+        body = CITE_NOTE + ("\n\n" + body if body else "")
+    return body + "\n" + "".join("\n" + e for e in left.values())
+
+
+def readme_citation(names, rel, first, year):
+    who = " and ".join(names) if len(names) < 3 else "%s, and %s" % (", ".join(names[:-1]), names[-1])
+    return ("~~~\n%s,\nQMCPy: A Quasi-Monte Carlo Python Library (versions %s to %s). Zenodo, %s.\n"
+            "https://doi.org/10.5281/zenodo.%s\n~~~\n" % (who, first, rel["version"], year, CONCEPT))
+
+
+def update_readme(text, citation):
+    """Replace the lines between README_START and README_END."""
+    start, end = text.find(README_START), text.find(README_END)
+    if start < 0 or end < start:
+        raise ValueError("it lacks the lines %s and %s" % (README_START, README_END))
+    return text[:start + len(README_START)] + "\n" + citation + text[end:]
 
 
 def report_release(rel, software, docs, people):
@@ -698,6 +757,10 @@ def main(argv=None):
                     help="write nothing if a GitHub handle has no alias, a decision is open, or a Zenodo version is left unmatched")
     ap.add_argument("--zenodo-json", metavar="PATH",
                     help="also write the approved Zenodo creators of the newest requested release (.zenodo.json)")
+    ap.add_argument("--cite-file", metavar="PATH",
+                    help="update the QMCPy, QMCPyDocs, QMCBlog, and QMCPyWebsite entries of this .bib file "
+                         "(cite_qmcpy.bib) for the newest release, and keep its other entries")
+    ap.add_argument("--readme", metavar="PATH", help="update the software citation between the markers of this file (README.md)")
     args = ap.parse_args(argv)
 
     repo = Path(args.repo)
@@ -727,6 +790,9 @@ def main(argv=None):
         except subprocess.CalledProcessError:
             ap.error("unknown commit " + args.release)
     newest = args.tag if candidate else tags[-1]
+    if (args.cite_file or args.readme) and wanted[-1] != newest:
+        ap.error("--cite-file and --readme need the newest release, %s, or a release candidate" % newest)
+    per_release = args.out or args.release == "all" or not (args.cite_file or args.readme)
     when = dict(line.split() for line in git(repo, "for-each-ref", "--format=%(refname:short) %(creatordate:unix)", "refs/tags/").splitlines())
     late = stale_index(fetch, {t: int(when[t]) for t in tags if t in when})
     if late and args.offline:
@@ -736,15 +802,32 @@ def main(argv=None):
     posts = blog_posts(fetch) if newest in wanted else None
     folder = Path(args.out or "qmcpy_bib") if args.release == "all" else None
     outputs, report, blocked = [], [], []
+    first = next((t for t in tags if found[t]), newest).lstrip("v")
     for tag in wanted:
         rel = build_release(tag, repo, people, commits, found, gh, newest, is_tag=not candidate)
-        entries, _, lines, open_ = render(rel, people, args, renames, posts if tag == newest else None)
+        fields, software, lines, open_ = render(rel, people, args, renames, posts if tag == newest else None)
         report += lines
         if args.strict and open_:
             blocked.append("open decisions for " + tag)
         head = ("%% QMCPy citation entries for %s (commit %s), written by scripts/make_qmcpy_bib.py.\n"
                 "%% Rules in docs/citing.md. \\url needs the url or hyperref package.\n\n" % (tag, rel["commit"][:8]))
-        outputs.append((folder / ("qmcpy_%s.bib" % tag) if folder else Path(args.out or "qmcpy_%s.bib" % tag), head + "\n".join(entries)))
+        if per_release:
+            outputs.append((folder / ("qmcpy_%s.bib" % tag) if folder else Path(args.out or "qmcpy_%s.bib" % tag),
+                            head + "\n".join(bib_entry(KEYS[p], *f) for p, f in fields.items())))
+        if tag == newest and args.cite_file:
+            path = Path(args.cite_file)
+            try:
+                old = path.read_text(encoding="utf-8") if path.exists() else ""
+                outputs.append((path, update_bib(old, cite_entries(fields, rel, first))))
+            except (OSError, ValueError) as e:
+                blocked.append("%s: %s" % (path, e))
+        if tag == newest and args.readme:
+            path, group = Path(args.readme), people.decision("software", tag).get("group")
+            try:
+                text = readme_citation([group] if group else software, rel, first, fields["software"][3])
+                outputs.append((path, update_readme(path.read_text(encoding="utf-8"), text)))
+            except (OSError, ValueError) as e:
+                blocked.append("%s: %s" % (path, e))
         if args.zenodo_json and tag == wanted[-1]:
             rec = people.decision("software", tag)
             publish = software_authors(rel, people)

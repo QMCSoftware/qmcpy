@@ -1,6 +1,6 @@
 # Citing QMCPy
 
-This page explains who is listed as an author of the QMCPy citation entries for the software, documentation, blog, and website, and in what order. The Journal of Open Source Software (JOSS) paper and the short software citation are in the README's Citation section and in `cite_qmcpy.bib`. That software citation (key `QMCPy`) lists the six JOSS authors by family name.
+This page explains who is listed as an author of the QMCPy citation entries for the software, documentation, blog, and website, and in what order. `cite_qmcpy.bib` holds these four entries and the Journal of Open Source Software (JOSS) paper (key `Sorokin2026`), which is kept by hand. The README's Citation section prints the JOSS paper and the software entry.
 
 ## Entries
 
@@ -10,6 +10,8 @@ This page explains who is listed as an author of the QMCPy citation entries for 
 | Documentation | `QMCPyDocs` | The software authors, then the release's other contributors. The newest release links to the website, older ones to their tagged `docs/` or `sphinx/` folder |
 | Blog | `QMCBlog` | Everyone named in a post byline at <https://qmcsoftware.org/blogs/> |
 | Website | `QMCPyWebsite` | The documentation authors, then the other blog authors and webmasters |
+
+In `cite_qmcpy.bib`, the software entry has the key `QMCPy` and cites the concept DOI [10.5281/zenodo.3964489](https://doi.org/10.5281/zenodo.3964489), which opens the newest version, for every version archived on Zenodo. The files written for one release use the key `QMCPy2020a` and cite that release's own DOI.
 
 ## Who Is Listed
 
@@ -56,17 +58,20 @@ Zenodo reads `.zenodo.json` from the tagged commit of each release, before `CITA
 
 Options such as `--all-contributors` change only the `.bib` file, never `.zenodo.json`.
 
-Zenodo reads `.zenodo.json` only when it archives a new release, so the file cannot change the record of a published release such as v2.4. For a published release, the printed record is only a guide for editing its Zenodo record by hand. Without an approved record, a run with `--zenodo-json` writes no file at all, not even the `.bib` file, and exits with an error. To write only the `.bib` file, run `make qmcpy_bib` without `--zenodo-json`.
+Zenodo reads `.zenodo.json` only when it archives a new release, so the file cannot change the record of a published release such as v2.4. For a published release, the printed record is only a guide for editing its Zenodo record by hand. Without an approved record, a run with `--zenodo-json` writes no file at all, not even the `.bib` file, and exits with an error. To update only the citation files, run `make qmcpy_bib` without `--zenodo-json`.
 
 ## Regenerating the Entries
 
 `scripts/make_qmcpy_bib.py` writes the four entries from Zenodo, the release tag's git history, and the blog. `scripts/qmcpy_people.json` names GitHub handles, merges duplicate accounts, and records the maintainers' decisions. From the repository root:
 
 ```bash
-make qmcpy_bib                                        # latest release, writes qmcpy_v2.4.bib
+make qmcpy_bib                                        # latest release, updates cite_qmcpy.bib and README.md
+python scripts/make_qmcpy_bib.py                      # latest release, writes qmcpy_v2.4.bib
 python scripts/make_qmcpy_bib.py --release v2.3       # one release
 python scripts/make_qmcpy_bib.py --release all        # one file per release, in qmcpy_bib/
 python scripts/make_qmcpy_bib.py --help               # all options
 ```
+
+`make qmcpy_bib` replaces the four generated entries of `cite_qmcpy.bib`, keeps its other entries as they are, and rewrites the software citation between the two marker comments in `README.md`. Change these authors through the people file, not by hand. `cite_qmcpy.bib` and the files for one release share the keys `QMCPyDocs`, `QMCBlog`, and `QMCPyWebsite`, so a document loads one of them, not both.
 
 The script needs the full history and tags (`git fetch --unshallow --tags`) and stops on a shallow clone or a checkout without release tags. Online, it fetches Zenodo's and GitHub's release lists again when a tag is newer than their cached copies. Offline, it stops instead. It prints a report of merged accounts, of people that one source credits and another omits, and of open decisions. When it names a GitHub handle without an alias, add the alias to the people file and run it again. With `--strict`, a handle without an alias, an open decision, or an unmatched Zenodo version makes it write nothing. Every requested file is checked before any is written.
