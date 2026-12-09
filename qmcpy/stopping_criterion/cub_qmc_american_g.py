@@ -10,7 +10,7 @@ from ..discrete_distribution.abstract_discrete_distribution import (
 )
 from ..integrand.abstract_integrand import AbstractIntegrand
 from ..true_measure import GeometricBrownianMotion
-from ..util import ParameterError, ParameterWarning
+from ..util import ParameterError, ParameterWarning, CubatureWarning
 from typing import Union, Tuple, Any
 from time import time
 import warnings
@@ -33,10 +33,10 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
         >>> sc = CubQMCAmericanG(opt, abs_tol=0.05, n_train=2**11)
         >>> solution, data = sc.integrate()
         >>> solution
-        array(9.13...)
+        array(9.19...)
         >>> data  # doctest: +ELLIPSIS, +NORMALIZE_WHITESPACE
         Data (Data)
-            solution        9.13...
+            solution        9.19...
             ...
     """
 
@@ -99,27 +99,50 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
                     f"must match integrand dimension ({self.integrand.d})"
                 )
 
-        if isinstance(stopping_criterion, AbstractStoppingCriterion):
-            if stopping_criterion.integrand is not self.integrand:
+        if stopping_criterion is not None:
+            is_valid_sc_class = isinstance(stopping_criterion, type) and issubclass(
+                stopping_criterion, AbstractStoppingCriterion
+            )
+            is_valid_sc_instance = isinstance(
+                stopping_criterion, AbstractStoppingCriterion
+            )
+            if not (is_valid_sc_class or is_valid_sc_instance):
                 raise ParameterError(
-                    "stopping_criterion instance must use the same integrand; "
-                    "pass a stopping criterion class to create a new instance"
+                    "stopping_criterion must be None, an AbstractStoppingCriterion "
+                    "subclass, or an AbstractStoppingCriterion instance"
                 )
-            conflicting = []
-            for param in ["abs_tol", "rel_tol", "n_init", "n_limit"]:
-                if hasattr(stopping_criterion, param):
-                    sc_val = getattr(stopping_criterion, param)
-                    self_val = getattr(self, param)
-                    if sc_val != self_val:
-                        conflicting.append(
-                            f"{param} (CubQMCAmericanG: {self_val}, stopping_criterion: {sc_val})"
-                        )
-            if conflicting:
+            if is_valid_sc_instance:
+                if stopping_criterion.integrand is not self.integrand:
+                    raise ParameterError(
+                        "stopping_criterion instance must use the same integrand; "
+                        "pass a stopping criterion class to create a new instance"
+                    )
+                conflicting = []
+                for param in ["abs_tol", "rel_tol", "n_init", "n_limit"]:
+                    if hasattr(stopping_criterion, param):
+                        sc_val = getattr(stopping_criterion, param)
+                        self_val = getattr(self, param)
+                        if sc_val != self_val:
+                            conflicting.append(
+                                f"{param} (CubQMCAmericanG: {self_val}, stopping_criterion: {sc_val})"
+                            )
+                if conflicting:
+                    warnings.warn(
+                        "Conflicting input values detected between CubQMCAmericanG and the provided "
+                        f"stopping_criterion instance: {', '.join(conflicting)}. "
+                        "The stopping_criterion instance values will be used.",
+                        ParameterWarning,
+                    )
+            is_cone_criterion = (
+                is_valid_sc_class
+                and issubclass(stopping_criterion, (CubQMCNetG, CubQMCLatticeG))
+            ) or isinstance(stopping_criterion, (CubQMCNetG, CubQMCLatticeG))
+            if is_cone_criterion:
                 warnings.warn(
-                    "Conflicting input values detected between CubQMCAmericanG and the provided "
-                    f"stopping_criterion instance: {', '.join(conflicting)}. "
-                    "The stopping_criterion instance values will be used.",
-                    ParameterWarning,
+                    "CubQMCNetG and CubQMCLatticeG assume integrand smoothness and may "
+                    "underestimate integration error on discontinuous American option "
+                    "payoffs; CubQMCRepStudentT with replications is recommended.",
+                    CubatureWarning,
                 )
 
         self.parameters = [
@@ -137,110 +160,101 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
             allow_vectorized_integrals=False,
         )
 
+    @staticmethod
+    def _sampler_dimension(distrib: AbstractDiscreteDistribution):
+        if hasattr(distrib, "dvec") and not np.array_equal(
+            distrib.dvec, np.arange(distrib.d)
+        ):
+            return distrib.dvec
+        return distrib.d
+
+    def _make_replicated_sampler(
+        self, distrib: AbstractDiscreteDistribution, replications: int = 32
+    ) -> AbstractDiscreteDistribution:
+        dim = self._sampler_dimension(distrib)
+        if isinstance(distrib, DigitalNetB2):
+            return DigitalNetB2(
+                dimension=dim,
+                replications=replications,
+                seed=distrib._base_seed,
+                randomize=distrib.randomize,
+                generating_matrices=distrib.input_generating_matrices,
+                order=distrib.order,
+                t=distrib.input_t,
+                alpha=distrib.alpha,
+                msb=distrib.input_msb,
+                _verbose=False,
+            )
+        if isinstance(distrib, Lattice):
+            return Lattice(
+                dimension=dim,
+                replications=replications,
+                seed=distrib._base_seed,
+                randomize=distrib.randomize,
+                generating_vector=distrib.input_generating_vector,
+                order=distrib.order,
+                m_max=distrib.input_m_max,
+            )
+        if hasattr(distrib, "input_bases_generating_matrices"):
+            return type(distrib)(
+                dimension=dim,
+                replications=replications,
+                seed=distrib._base_seed,
+                randomize=distrib.randomize,
+                bases_generating_matrices=distrib.input_bases_generating_matrices,
+                t=distrib.input_t,
+                alpha=distrib.alpha,
+                n_lim=distrib.n_limit,
+                warn=distrib.warn,
+            )
+        return type(distrib)(
+            dimension=dim,
+            replications=replications,
+            seed=distrib._base_seed,
+        )
+
     def _select_inner_stopping_criterion(self):
+        sc_kwargs = dict(
+            abs_tol=self.abs_tol,
+            rel_tol=self.rel_tol,
+            n_init=self.n_init,
+            n_limit=self.n_limit,
+            **self.inner_kwargs,
+        )
         if self.stopping_criterion_custom is not None:
             if isinstance(self.stopping_criterion_custom, type):
-                return self.stopping_criterion_custom(
-                    self.integrand,
-                    abs_tol=self.abs_tol,
-                    rel_tol=self.rel_tol,
-                    n_init=self.n_init,
-                    n_limit=self.n_limit,
-                    **self.inner_kwargs
+                return self.stopping_criterion_custom(self.integrand, **sc_kwargs)
+            if self.stopping_criterion_custom.integrand is not self.integrand:
+                raise ParameterError(
+                    "stopping_criterion instance must use the same integrand; "
+                    "pass a stopping criterion class to create a new instance"
                 )
-            else:
-                if self.stopping_criterion_custom.integrand is not self.integrand:
-                    raise ParameterError(
-                        "stopping_criterion instance must use the same integrand; "
-                        "pass a stopping criterion class to create a new instance"
-                    )
-                return self.stopping_criterion_custom
+            return self.stopping_criterion_custom
 
         distrib = self.discrete_distrib
         if isinstance(distrib, AbstractIIDDiscreteDistribution):
             if not distrib.no_replications:
-                unrep = type(distrib)(dimension=distrib.d, seed=distrib._base_seed)
+                unrep = type(distrib)(
+                    dimension=self._sampler_dimension(distrib),
+                    seed=distrib._base_seed,
+                )
                 pricing_integrand = self.integrand._spawn(None, unrep)
                 pricing_integrand.betas = self.integrand.betas
-                return CubMCCLT(
-                    pricing_integrand,
-                    abs_tol=self.abs_tol,
-                    rel_tol=self.rel_tol,
-                    n_init=self.n_init,
-                    n_limit=self.n_limit,
-                    **self.inner_kwargs
-                )
-            else:
-                return CubMCCLT(
-                    self.integrand,
-                    abs_tol=self.abs_tol,
-                    rel_tol=self.rel_tol,
-                    n_init=self.n_init,
-                    n_limit=self.n_limit,
-                    **self.inner_kwargs
-                )
-        elif distrib.replications > 1:
-            return CubQMCRepStudentT(
-                self.integrand,
-                abs_tol=self.abs_tol,
-                rel_tol=self.rel_tol,
-                n_init=self.n_init,
-                n_limit=self.n_limit,
-                **self.inner_kwargs
-            )
-        elif (
-            isinstance(distrib, DigitalNetB2)
-            and distrib.order == "RADICAL INVERSE"
-            and distrib.no_replications
-        ):
-            return CubQMCNetG(
-                self.integrand,
-                abs_tol=self.abs_tol,
-                rel_tol=self.rel_tol,
-                n_init=self.n_init,
-                n_limit=self.n_limit,
-                **self.inner_kwargs
-            )
-        elif (
-            isinstance(distrib, Lattice)
-            and distrib.order == "RADICAL INVERSE"
-            and distrib.no_replications
-        ):
-            return CubQMCLatticeG(
-                self.integrand,
-                abs_tol=self.abs_tol,
-                rel_tol=self.rel_tol,
-                n_init=self.n_init,
-                n_limit=self.n_limit,
-                **self.inner_kwargs
-            )
-        else:
-            # Replicated LD distribution (e.g. Halton with replications=1)
-            try:
-                replicated_sampler = type(distrib)(
-                    dimension=distrib.d,
-                    replications=32,
-                    seed=distrib._base_seed
-                )
-                pricing_integrand = self.integrand._spawn(None, replicated_sampler)
-                pricing_integrand.betas = self.integrand.betas
-                return CubQMCRepStudentT(
-                    pricing_integrand,
-                    abs_tol=self.abs_tol,
-                    rel_tol=self.rel_tol,
-                    n_init=self.n_init,
-                    n_limit=self.n_limit,
-                    **self.inner_kwargs
-                )
-            except Exception:
-                return CubMCCLT(
-                    self.integrand,
-                    abs_tol=self.abs_tol,
-                    rel_tol=self.rel_tol,
-                    n_init=self.n_init,
-                    n_limit=self.n_limit,
-                    **self.inner_kwargs
-                )
+                return CubMCCLT(pricing_integrand, **sc_kwargs)
+            return CubMCCLT(self.integrand, **sc_kwargs)
+        if distrib.replications > 1:
+            return CubQMCRepStudentT(self.integrand, **sc_kwargs)
+        try:
+            replicated_sampler = self._make_replicated_sampler(distrib, replications=32)
+        except Exception as exc:
+            raise ParameterError(
+                "Could not construct 32 independent replications for default "
+                "CubQMCRepStudentT pricing; pass a replicated distribution or an "
+                "explicit stopping_criterion."
+            ) from exc
+        pricing_integrand = self.integrand._spawn(None, replicated_sampler)
+        pricing_integrand.betas = self.integrand.betas
+        return CubQMCRepStudentT(pricing_integrand, **sc_kwargs)
 
     def integrate(self, resume: Union[None, object] = None) -> Tuple[float, Any]:
         """

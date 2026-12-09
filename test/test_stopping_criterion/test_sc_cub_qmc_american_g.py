@@ -2,15 +2,17 @@ import unittest
 import warnings
 from qmcpy import (
     CubQMCAmericanG,
+    CubQMCLatticeG,
     CubQMCNetG,
     CubQMCRepStudentT,
+    DigitalNetB2,
     FinancialOption,
     Halton,
     IIDStdUniform,
     Lattice,
     Sobol,
 )
-from qmcpy.util import ParameterError, ParameterWarning
+from qmcpy.util import CubatureWarning, ParameterError, ParameterWarning
 
 
 class TestCubQMCAmericanG(unittest.TestCase):
@@ -50,7 +52,7 @@ class TestCubQMCAmericanG(unittest.TestCase):
             interest_rate=0.1,
         )
         ao = FinancialOption(Sobol(10, seed=7), **param)
-        sol, dat = CubQMCAmericanG(ao, n_train=2**9, n_init=2**8, n_limit=2**10).integrate()
+        sol, dat = CubQMCAmericanG(ao, n_train=2**9, n_init=2**8, n_limit=2**14).integrate()
         now = ao.strike_price - ao.start_price
         self.assertEqual(float(sol), float(now))
         self.assertEqual(float(dat.solution), float(now))
@@ -170,19 +172,105 @@ class TestCubQMCAmericanG(unittest.TestCase):
         self.assertEqual(sc_inner.rel_tol, 0.05)
 
     def test_lattice_order_check(self):
-        # Lattice with order='LINEAR' should not select CubQMCLatticeG,
-        # but fall through to CubQMCRepStudentT with replications
+        # Lattice with order='LINEAR' should preserve order and select CubQMCRepStudentT with 32 replications
         opt = FinancialOption(Lattice(self.d, seed=7, order="LINEAR"), option="AMERICAN", call_put="PUT", **self.opt_params)
-        sc = CubQMCAmericanG(opt, abs_tol=0.2, n_train=64, n_init=64, n_limit=256)
+        sc = CubQMCAmericanG(opt, abs_tol=0.2, n_train=64, n_init=64, n_limit=2**12)
         inner_sc = sc._select_inner_stopping_criterion()
         self.assertIsInstance(inner_sc, CubQMCRepStudentT)
+        self.assertEqual(inner_sc.discrete_distrib.order, "LINEAR")
+        self.assertEqual(inner_sc.discrete_distrib.replications, 32)
 
     def test_pricing_sampler_preserved_in_data(self):
         # When using Halton with replications=1, pricing integrand is replicated with replications=32
         opt = FinancialOption(Halton(self.d, seed=7, replications=1), option="AMERICAN", call_put="PUT", **self.opt_params)
-        sc = CubQMCAmericanG(opt, abs_tol=1.0, n_train=64, n_init=64, n_limit=256)
+        sc = CubQMCAmericanG(opt, abs_tol=1.0, n_train=64, n_init=64, n_limit=2**12)
         _, data = sc.integrate()
         self.assertEqual(data.discrete_distrib.replications, 32)
+
+    def test_default_cub_qmc_rep_student_t_32_replications(self):
+        for distrib in [Sobol(self.d, seed=7), Lattice(self.d, seed=7), Halton(self.d, seed=7)]:
+            opt = FinancialOption(distrib, option="AMERICAN", call_put="PUT", **self.opt_params)
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                sc = CubQMCAmericanG(opt, abs_tol=0.2, n_train=2**8, n_init=2**6, n_limit=2**12)
+                inner_sc = sc._select_inner_stopping_criterion()
+                sol, data = sc.integrate()
+            cub_warnings = [w for w in caught if issubclass(w.category, CubatureWarning)]
+            self.assertEqual(len(cub_warnings), 0)
+            self.assertIsInstance(inner_sc, CubQMCRepStudentT)
+            self.assertEqual(inner_sc.discrete_distrib.replications, 32)
+            self.assertEqual(data.discrete_distrib.replications, 32)
+            self.assertTrue(5.5 < sol < 6.5)
+
+    def test_replicated_sampler_preserves_options(self):
+        opt = FinancialOption(DigitalNetB2(self.d, seed=7, order="GRAY"), option="AMERICAN", call_put="PUT", **self.opt_params)
+        sc = CubQMCAmericanG(opt, abs_tol=0.2, n_train=64, n_init=64, n_limit=2**12)
+        inner_sc = sc._select_inner_stopping_criterion()
+        self.assertIsInstance(inner_sc, CubQMCRepStudentT)
+        self.assertEqual(inner_sc.discrete_distrib.order, "GRAY")
+        self.assertEqual(inner_sc.discrete_distrib.replications, 32)
+
+    def test_explicit_cone_criterion_class_warns_once(self):
+        for make_distrib, sc_cls in [(Sobol, CubQMCNetG), (Lattice, CubQMCLatticeG)]:
+            opt = FinancialOption(make_distrib(self.d, seed=7), option="AMERICAN", call_put="PUT", **self.opt_params)
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                sc = CubQMCAmericanG(
+                    opt,
+                    abs_tol=0.2,
+                    n_train=2**8,
+                    n_init=2**8,
+                    n_limit=2**12,
+                    stopping_criterion=sc_cls,
+                )
+                inner_sc = sc._select_inner_stopping_criterion()
+                sol, data = sc.integrate()
+            cub_warnings = [w for w in caught if issubclass(w.category, CubatureWarning)]
+            self.assertEqual(len(cub_warnings), 1)
+            self.assertIsInstance(inner_sc, sc_cls)
+            self.assertTrue(data.discrete_distrib.no_replications)
+            self.assertTrue(5.5 < sol < 6.5)
+
+    def test_explicit_cone_criterion_instance_warns_once(self):
+        for make_distrib, sc_cls in [(Sobol, CubQMCNetG), (Lattice, CubQMCLatticeG)]:
+            opt = FinancialOption(make_distrib(self.d, seed=7), option="AMERICAN", call_put="PUT", **self.opt_params)
+            inner_instance = sc_cls(opt, abs_tol=0.2, n_init=2**8, n_limit=2**12)
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                sc = CubQMCAmericanG(
+                    opt,
+                    abs_tol=0.2,
+                    n_train=2**8,
+                    n_init=2**8,
+                    n_limit=2**12,
+                    stopping_criterion=inner_instance,
+                )
+                selected = sc._select_inner_stopping_criterion()
+                sol, data = sc.integrate()
+            cub_warnings = [w for w in caught if issubclass(w.category, CubatureWarning)]
+            self.assertEqual(len(cub_warnings), 1)
+            self.assertIs(selected, inner_instance)
+            self.assertTrue(data.discrete_distrib.no_replications)
+            self.assertTrue(5.5 < sol < 6.5)
+
+    def test_explicit_rep_student_t_no_cubature_warning(self):
+        opt = FinancialOption(Sobol(self.d, seed=7, replications=8), option="AMERICAN", call_put="PUT", **self.opt_params)
+        inner_instance = CubQMCRepStudentT(opt, abs_tol=0.2, n_init=64, n_limit=2**12)
+        for sc_arg in [CubQMCRepStudentT, inner_instance]:
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                sc = CubQMCAmericanG(
+                    opt,
+                    abs_tol=0.2,
+                    n_train=2**8,
+                    n_init=64,
+                    n_limit=2**12,
+                    stopping_criterion=sc_arg,
+                )
+                sol, _ = sc.integrate()
+            cub_warnings = [w for w in caught if issubclass(w.category, CubatureWarning)]
+            self.assertEqual(len(cub_warnings), 0)
+            self.assertTrue(5.5 < sol < 6.5)
 
 
 if __name__ == "__main__":
