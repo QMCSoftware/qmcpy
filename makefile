@@ -383,6 +383,10 @@ generate_booktests:
 check_colab_notebooks:  # faster
 	$(PYTHON) -m scripts.check_colab_notebooks --strict
 
+.PHONY: qmcpy_bib
+qmcpy_bib:  # update cite_qmcpy.bib and the README software citation (docs/citing.md), options in BIB_ARGS
+	$(PYTHON) scripts/make_qmcpy_bib.py --cite-file cite_qmcpy.bib --readme README.md $(BIB_ARGS)
+
 check_colab_notebooks_smoke:  # slower; executes bootstrap + a few cells of every enabled notebook
 	$(PYTHON) -m scripts.smoke_test_colab_notebooks --cells-after-bootstrap $(SMOKE_CODE_CELLS)
 
