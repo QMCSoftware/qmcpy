@@ -327,8 +327,17 @@ jobs:
       - name: Install minimal LaTeX (Linux)
         if: runner.os == 'Linux' && env.RUN_BOOKTESTS == 'true'
         run: |
-          sudo apt update
-          sudo apt install -y texlive-latex-base texlive-latex-extra texlive-latex-recommended latexmk dvipng cm-super
+          tex_packages=(texlive-latex-base texlive-latex-extra texlive-latex-recommended latexmk dvipng cm-super)
+          sudo apt-get update
+          # Some hosted runners have only the Microsoft package index.
+          if ! apt-get --simulate install "${tex_packages[@]}" >/dev/null; then
+            . /etc/os-release
+            printf 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu %s main universe\n' \
+              "$VERSION_CODENAME" "$VERSION_CODENAME-updates" "$VERSION_CODENAME-security" \
+              | sudo tee /etc/apt/sources.list.d/qmcpy-ubuntu.list
+            sudo apt-get update
+          fi
+          sudo apt-get install -y "${tex_packages[@]}"
 
       - name: Install minimal LaTeX (macOS)
         if: runner.os == 'macOS' && env.RUN_BOOKTESTS == 'true'
