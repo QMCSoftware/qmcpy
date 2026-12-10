@@ -1,4 +1,5 @@
 from typing import Union
+import warnings
 from ..util import MethodImplementationError, _univ_repr, ParameterError
 from ..true_measure.abstract_true_measure import AbstractTrueMeasure
 from ..true_measure.importance_sampling import ImportanceSampling
@@ -11,6 +12,22 @@ from multiprocessing import get_context
 from multiprocessing.pool import ThreadPool
 from itertools import repeat
 
+def _comb_flags_depracate(is_converged, **kwargs):
+    """
+    Raise depracation warning for old code using comb_flags and return value passed by user.
+    This is a no-op if `is_converged` was used and raises `TypeError` if both were passed in.
+    """
+    if "comb_flags" in kwargs:
+        warnings.warn(
+            "'comb_flags' is deprecated; use 'is_converged' instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        if is_converged is not None:
+            raise TypeError("Cannot specify both 'comb_flags' and 'is_converged'")
+        else:
+            is_converged = kwargs.pop("comb_flags")
+    return is_converged
 
 class AbstractIntegrand(object):
     """Base class for integrands.
@@ -341,8 +358,8 @@ class AbstractIntegrand(object):
             )
         return bound_low, bound_high
 
-    def dependency(self, comb_flags: np.ndarray) -> np.ndarray:
-        """Takes a vector of indicators of whether the error bound is
+    def dependency(self, is_converged: Union[np.ndarray, None] =None, **kwargs) -> np.ndarray:
+        """Takes a vector of indicators of whether of not the error bound is
         satisfied for combined integrands and returns flags for individual
         integrands.
 
@@ -355,14 +372,20 @@ class AbstractIntegrand(object):
         The default behavior is to keep calculating all integrals until all
         combined integrands have converged.
 
+        qmcpy-2.5: `comb_flags` parameter is replaced by `is_converged` with the same functionality, but clearer meaning.
+                   Existing code using `comb_flags` as a keyword will raise `DepracationWarning` to warn of future depracation of
+                   such usage.
+
         Args:
-            comb_flags (np.ndarray): Flags of shape `integrand.d_comb`
+            is_converged (Union[np.ndarray, None]): Flags of shape `integrand.d_comb`
                 indicating whether the combined outputs are converged.
+            **kwargs:
 
         Returns:
             np.ndarray: Flags of shape `integrand.d_indv` indicating True where the individual
                 integrands are converged.
         """
+        is_converged = _comb_flags_depracate(is_converged, **kwargs)
         return (
             comb_flags
             if self.d_indv == self.d_comb
