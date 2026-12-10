@@ -280,9 +280,16 @@ class TestAbstractStoppingCriterion(unittest.TestCase):
     def test_resume_missing_data_fields(self):
         f = Keister(DigitalNetB2(2, seed=7))
         _, old = CubQMCNetG(f, abs_tol=.01).integrate()
+        old_rows = len(old.iteration_history)
         del old.iteration_history._columns["non_conv_ind"]  # absent in histories saved on develop
-        # expect a resumed run, got KeyError: 'non_conv_ind'
-        result, new = CubQMCNetG(f, abs_tol=.001).integrate(resume=old)
+        rule = CubQMCNetG(f, abs_tol=.001)
+        _, new = rule.integrate(resume=old)
+        history = new.iteration_history
+        self.assertTrue(new.comb_flags)
+        self.assertGreater(new.n_total, old.n_total)
+        self.assertEqual(len(history["non_conv_ind"]), len(history))
+        self.assertEqual(history["non_conv_ind"][:old_rows], [None] * old_rows)
+        self.assertIn("RESUME", rule.format_iteration_log(printed_only=False))
 
     def test_trace_history_marks_flushed_rows(self):
         logger = _IterationTraceLogger(

@@ -476,7 +476,8 @@ class TestCustomVector(unittest.TestCase):
                             bound_fun=lambda lo, hi: (lo[::-1], hi[::-1]), dependency=dep)
 
             with self.subTest(dep=dep):
-                result, _ = CubQMCNetG(f, abs_tol=1e-6, n_limit=2**17).integrate()
+                result, data = CubQMCNetG(f, abs_tol=1e-6, n_limit=2**17).integrate()
+                self.assertTrue(data.comb_flags.all())
                 np.testing.assert_allclose(result, np.array([1.0, np.exp(1)-1]))
 
     def test_results_e2e(self):
