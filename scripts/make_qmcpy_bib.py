@@ -38,11 +38,33 @@ ZENODO = "https://zenodo.org/api/records"
 CONCEPT = "3964489"
 LATEST = "%s/%s/versions/latest" % (ZENODO, CONCEPT)
 GITHUB = "QMCSoftware/qmcpy"
+RELEASES = "https://api.github.com/repos/%s/releases?per_page=100" % GITHUB
 SITE = "https://qmcsoftware.org"
 KEYS = {"software": "QMCPy2020a", "docs": "QMCPyDocs", "blog": "QMCBlog", "website": "QMCPyWebsite"}
 CITE_KEYS = dict(KEYS, software="QMCPy")
-CITE_NOTE = ("% make qmcpy_bib writes the entries QMCPy, QMCPyDocs, QMCBlog, and QMCPyWebsite (docs/citing.md).\n"
-             "% Change their authors in scripts/qmcpy_people.json, not here. It keeps the other entries as they are.")
+FIRST_VERSION = "1.0"  # the cite file's software entry names versions 1.0 to the newest (maintainers' choice)
+CITE_NOTE = ("% make qmcpy_bib writes the JOSS paper Sorokin2026 and the entries QMCPy, QMCPyDocs, QMCBlog, and\n"
+             "% QMCPyWebsite (docs/citing.md). Change their authors in scripts/qmcpy_people.json, not here.\n"
+             "% It keeps any other entries as they are.")
+JOSS = """@article{Sorokin2026,
+  Author = {
+    Aleksei G. Sorokin and
+    Fred J. Hickernell and
+    Sou-Cheng T. Choi and
+    Jagadeeswaran Rathinavel and
+    Pieterjan Robbe and
+    Aadit Jain},
+  Title = {{QMCPy}: A {P}ython {F}ramework for ({Q}uasi-){M}onte {C}arlo {A}lgorithms},
+  Journal = {Journal of Open Source Software},
+  Publisher = {The Open Journal},
+  Volume = {11},
+  Number = {117},
+  Pages = {9705},
+  Year = {2026},
+  Doi = {10.21105/joss.09705},
+  Url = {https://doi.org/10.21105/joss.09705},
+}
+"""
 README_START = "<!-- software citation: written by make qmcpy_bib -->"
 README_END = "<!-- end of software citation -->"
 ENTRY = re.compile(r"^@\w+\s*\{\s*([^,\s]+)\s*,", re.M)
@@ -51,7 +73,7 @@ FIELDS = {"software": ("add", "contributors", "group"), "docs": ("add", "contrib
           "website": ("add", "contributors", "group", "webmasters")}
 OPTIONAL = ("first", "commit", "creators", "approved_by")
 LISTS = ("add", "contributors", "first", "creators", "approved_by")
-APPROVAL_FILES = {".zenodo.json", "scripts/qmcpy_people.json"}
+APPROVAL_FILES = {".zenodo.json", "scripts/qmcpy_people.json", "cite_qmcpy.bib", "README.md"}
 NOREPLY = re.compile(r"^(?:\d+\+)?([^@]+)@users\.noreply\.github\.com$", re.I)
 VERSION = re.compile(r"(\d+(?:\.\d+)+(?:-[A-Za-z]+)?)")
 TRAILER = re.compile(r"^\s*(.*?)\s*<([^>]*)>\s*$")
@@ -395,9 +417,9 @@ def labels(dep):
     return out
 
 
-def stale_index(fetch, tag_times):
-    """The newest tag made after the cached Zenodo index was saved, or None."""
-    saved = fetch.cached_at(LATEST)
+def stale_index(fetch, tag_times, url=LATEST):
+    """The newest tag made after the cached copy of an index (Zenodo's by default) was saved, or None."""
+    saved = fetch.cached_at(url)
     late = [t for t, when in tag_times.items() if saved is not None and when > saved]
     return max(late, key=tag_times.get) if late else None
 
@@ -446,6 +468,8 @@ def match_deposits(tags, commits, deps):
         if not hit:
             v = own_version(dep)
             hit, how = [t for t in tags if v and t.lstrip("v") == v], "title"
+        if not hit:
+            unmatched.append((dep, "its ZIP has no commit ID, and neither its version field nor its title names a release tag"))
         for t in hit:
             found[t].append((dep, how))
     for t in found:
@@ -455,7 +479,7 @@ def match_deposits(tags, commits, deps):
 
 def github_releases(fetch, fresh=False):
     try:
-        data = fetch.json("https://api.github.com/repos/%s/releases?per_page=100" % GITHUB, fresh)
+        data = fetch.json(RELEASES, fresh)
     except (SystemExit, OSError, ValueError, subprocess.CalledProcessError) as e:
         print("warning: no GitHub release list (%s)" % e, file=sys.stderr)
         return {}
@@ -629,12 +653,13 @@ def render(rel, people, args, renames, posts=None):
 # ---- cite_qmcpy.bib and README ----
 
 def cite_entries(fields, rel, first):
-    """The cite file's entries. Its software entry, key QMCPy, cites the concept DOI for versions `first` to this one."""
+    """The cite file's entries: the JOSS paper, then the products. The software entry, key QMCPy, cites the concept
+    DOI for versions `first` to this one."""
     authors, _, _, year = fields["software"]
     fields = dict(fields, software=(authors, r"{QMCPy}: A Quasi-{M}onte {C}arlo {P}ython Library (versions %s to %s)"
                                     % (tex(first), tex(rel["version"])),
                                     r"Python software, Zenodo, \url{https://doi.org/10.5281/zenodo.%s}" % CONCEPT, year))
-    return {CITE_KEYS[p]: bib_entry(CITE_KEYS[p], *f) for p, f in fields.items()}
+    return dict({"Sorokin2026": JOSS}, **{CITE_KEYS[p]: bib_entry(CITE_KEYS[p], *f) for p, f in fields.items()})
 
 
 def bib_spans(text):
@@ -794,15 +819,17 @@ def main(argv=None):
         ap.error("--cite-file and --readme need the newest release, %s, or a release candidate" % newest)
     per_release = args.out or args.release == "all" or not (args.cite_file or args.readme)
     when = dict(line.split() for line in git(repo, "for-each-ref", "--format=%(refname:short) %(creatordate:unix)", "refs/tags/").splitlines())
-    late = stale_index(fetch, {t: int(when[t]) for t in tags if t in when})
-    if late and args.offline:
-        raise SystemExit("the cached Zenodo index predates tag %s, so it may lack that release. Run once without --offline." % late)
+    times = {t: int(when[t]) for t in tags if t in when}
+    late, late_gh = stale_index(fetch, times), stale_index(fetch, times, RELEASES)
+    if (late or late_gh) and args.offline:
+        raise SystemExit("the cached %s predates tag %s, so it may lack that release. Run once without --offline."
+                         % (("Zenodo index", late) if late else ("GitHub release list", late_gh)))
     found, unmatched = match_deposits(tags, commits, zenodo_deposits(fetch, fresh=bool(late)))
-    gh = github_releases(fetch, fresh=bool(late))
+    gh = github_releases(fetch, fresh=bool(late_gh))
     posts = blog_posts(fetch) if newest in wanted else None
     folder = Path(args.out or "qmcpy_bib") if args.release == "all" else None
     outputs, report, blocked = [], [], []
-    first = next((t for t in tags if found[t]), newest).lstrip("v")
+    first = FIRST_VERSION
     for tag in wanted:
         rel = build_release(tag, repo, people, commits, found, gh, newest, is_tag=not candidate)
         fields, software, lines, open_ = render(rel, people, args, renames, posts if tag == newest else None)

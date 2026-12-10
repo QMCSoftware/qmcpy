@@ -9,12 +9,11 @@ import types
 import unittest
 import zipfile
 from pathlib import Path
-from unittest import mock
+import unittest.mock as mock
 
-import scripts.make_qmcpy_bib as bib
 from scripts.make_qmcpy_bib import (
-    CITE_NOTE, GITHUB, LATEST, README_END, README_START, SITE, ZENODO, Fetcher, People, approval_problems,
-    authors_field, bib_entry, bib_name, bib_spans, blog_authors, by_commits, decision_problems, dedupe,
+    CITE_NOTE, GITHUB, JOSS, LATEST, README_END, RELEASES, README_START, SITE, ZENODO, Fetcher, People, approval_problems,
+    authors_field, bib_entry, bib_name, bib_spans, blog_authors, cite_entries, by_commits, decision_problems, dedupe,
     docs_authors, initials, main, match_deposits, parse_log, primary_zip, readme_citation, software_authors,
     split_byline, stale_index, tex, update_bib, update_readme, website_authors, zenodo_json, zip_commit,
 )
@@ -29,8 +28,8 @@ BASE = {
     "webmasters": ["Jiangrui Kang"],
 }
 PEOPLE = People(BASE)
-JOSS = "@article{Sorokin2026,\n  Author = {Aleksei G. Sorokin and Fred J. Hickernell},\n  Title = {{QMCPy}},\n  Journal = {JOSS},\n  Year = {2026},\n}"
-CITE = JOSS + "\n\n@misc{QMCPy,\n  Author = {Sou-Cheng T. Choi},\n  Title = {Old},\n  Year = {2026},\n}\n"
+OTHER = "@misc{Other,\n  Author = {Fred J. Hickernell},\n  Title = {Kept},\n  Year = {2026},\n}"
+CITE = OTHER + "\n\n@misc{QMCPy,\n  Author = {Sou-Cheng T. Choi},\n  Title = {Old},\n  Year = {2026},\n}\n"
 NEW = {"QMCPy": bib_entry("QMCPy", ["Sorokin, Aleksei G."], "{QMCPy}", r"\url{https://doi.org/10.5281/zenodo.3964489}", 2026),
        "QMCBlog": bib_entry("QMCBlog", ["Choi, Sou-Cheng T."], "{QMCPy} Blogs", r"\url{https://qmcsoftware.org/blogs/}", 2026)}
 
@@ -223,11 +222,13 @@ class TestMakeQmcpyBib(unittest.TestCase):
 
     def test_leaves_conflicts_unmatched(self):
         deps = [deposit(1, ["QMCSoftware-v2.4.zip"], version="v2.4", commit="cdc0"),
-                deposit(2, ["QMCSoftware-v2.4.zip"], version="v2.4", commit="ffff")]
+                deposit(2, ["QMCSoftware-v2.4.zip"], version="v2.4", commit="ffff"),
+                deposit(3, ["QMCSoftware-9.9.zip"], version="v9.9", title="QMCPy v9.9")]
         found, unmatched = match_deposits(["v2.3", "v2.4"], {"v2.3": "cdc0", "v2.4": "aaaa"}, deps)
         self.assertEqual(found, {"v2.3": [], "v2.4": []})
         self.assertIn("cdc0 is v2.3's, but its ZIP names 2.4", unmatched[0][1])
         self.assertIn("no release tag's commit", unmatched[1][1])
+        self.assertIn("no commit ID", unmatched[2][1])
 
     def test_refetches_stale_index(self):
         with tempfile.TemporaryDirectory() as d:
@@ -237,24 +238,31 @@ class TestMakeQmcpyBib(unittest.TestCase):
             os.utime(f.path(LATEST), (100, 100))
             self.assertEqual(stale_index(f, {"v2.3": 50, "v2.4": 200}), "v2.4")
             self.assertIsNone(stale_index(f, {"v2.3": 50}))
-            with mock.patch.object(bib, "download", return_value=b"new"):
+            with mock.patch("scripts.make_qmcpy_bib.download", return_value=b"new"):
                 self.assertEqual(f.get(LATEST), b"old")
                 self.assertEqual(f.get(LATEST, fresh=True), b"new")
 
     def test_updates_cite_file(self):
         once = update_bib(CITE, NEW)
         self.assertEqual(update_bib(once, NEW), once)
-        self.assertTrue(once.startswith(CITE_NOTE + "\n\n" + JOSS + "\n"))
-        self.assertEqual([k for k, _, _ in bib_spans(once)], ["Sorokin2026", "QMCPy", "QMCBlog"])
+        self.assertTrue(once.startswith(CITE_NOTE + "\n\n" + OTHER + "\n"))
+        self.assertEqual([k for k, _, _ in bib_spans(once)], ["Other", "QMCPy", "QMCBlog"])
         self.assertNotIn("Old", once)
 
+    def test_cite_file_has_joss(self):
+        entries = cite_entries({"software": (["Choi, Sou-Cheng T."], "", "", "2026")}, {"version": "2.4"}, "1.0")
+        self.assertEqual(list(entries), ["Sorokin2026", "QMCPy"])
+        self.assertTrue(update_bib("", entries).startswith(CITE_NOTE + "\n\n" + JOSS))
+        self.assertIn(JOSS, update_bib(CITE.replace("Other", "Sorokin2026"), entries))
+        self.assertIn("(versions 1.0 to 2.4)", entries["QMCPy"])
+
     def test_updates_readme(self):
-        cite = readme_citation(["Aleksei G. Sorokin", "Sou-Cheng T. Choi", "Fred J. Hickernell"], {"version": "2.4"}, "0.3.2-alpha", "2026")
+        cite = readme_citation(["Aleksei G. Sorokin", "Sou-Cheng T. Choi", "Fred J. Hickernell"], {"version": "2.4"}, "1.0", "2026")
         text = update_readme("# QMCPy\n%s\nold\n%s\nrest\n" % (README_START, README_END), cite)
         self.assertEqual(update_readme(text, cite), text)
         self.assertNotIn("old", text)
         self.assertIn("Sorokin, Sou-Cheng T. Choi, and Fred J. Hickernell,\n", text)
-        self.assertIn("(versions 0.3.2-alpha to 2.4). Zenodo, 2026.\nhttps://doi.org/10.5281/zenodo.3964489\n", text)
+        self.assertIn("(versions 1.0 to 2.4). Zenodo, 2026.\nhttps://doi.org/10.5281/zenodo.3964489\n", text)
         with self.assertRaises(ValueError):
             update_readme("# QMCPy\n", cite)
 
@@ -341,12 +349,13 @@ class TestRuns(unittest.TestCase):
             self.assertIn(message, str(cm.exception.code))
 
     def test_offline_cache_too_old(self):
-        stale = self.scratch() / "cache"
-        shutil.copytree(self.cache, stale)
-        os.utime(Fetcher(stale).path(LATEST), (0, 0))
-        with self.assertRaises(SystemExit) as cm:
-            self.run_main(cache=stale)
-        self.assertIn("predates tag v1.1", str(cm.exception.code))
+        for url, what in ((LATEST, "Zenodo index"), (RELEASES, "GitHub release list")):
+            stale = self.scratch() / "cache"
+            shutil.copytree(self.cache, stale)
+            os.utime(Fetcher(stale).path(url), (0, 0))
+            with self.assertRaises(SystemExit) as cm:
+                self.run_main(cache=stale)
+            self.assertIn("cached %s predates tag v1.1" % what, str(cm.exception.code))
 
     def test_links_tagged_docs(self):
         folder = self.scratch() / "all"
@@ -374,6 +383,7 @@ class TestRuns(unittest.TestCase):
         code, report = self.run_main("--cite-file", str(cite), "--readme", str(readme))
         text = cite.read_text(encoding="utf-8")
         self.assertEqual(code, 0)
+        self.assertIn(OTHER, text)
         self.assertIn(JOSS, text)
         self.assertIn(r"(versions 1.0 to 1.1)}," + "\n  howpublished = {Python software, Zenodo, \\url{https://doi.org/10.5281/zenodo.3964489}}", text)
         self.assertIn("\nSou-Cheng T. Choi and Aleksei G. Sorokin,\n", readme.read_text(encoding="utf-8"))
@@ -393,7 +403,7 @@ class TestRuns(unittest.TestCase):
         zj = clone / ".zenodo.json"
         args = ("--release", "HEAD", "--tag", "v1.2", "--zenodo-json", str(zj), "--out", str(self.scratch() / "q.bib"))
         self.assertEqual(self.run_main(*args, repo=clone, people=people)[0], 0)
-        add_commit(clone, "Aleksei G. Sorokin", 5, {".zenodo.json": zj.read_text(encoding="utf-8")})
+        add_commit(clone, "Aleksei G. Sorokin", 5, {".zenodo.json": zj.read_text(encoding="utf-8"), "cite_qmcpy.bib": "x", "README.md": "x"})
         self.assertEqual(self.run_main(*args, repo=clone, people=people)[0], 0)
         add_commit(clone, "Aleksei G. Sorokin", 6, {"c.py": "3"})
         code, report = self.run_main(*args, repo=clone, people=people)

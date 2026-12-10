@@ -1,6 +1,6 @@
 # Citing QMCPy
 
-This page explains who is listed as an author of the QMCPy citation entries for the software, documentation, blog, and website, and in what order. `cite_qmcpy.bib` holds these four entries and the Journal of Open Source Software (JOSS) paper (key `Sorokin2026`), which is kept by hand. The README's Citation section prints the JOSS paper and the software entry.
+This page explains who is listed as an author of the QMCPy citation entries for the software, documentation, blog, and website, and in what order. `cite_qmcpy.bib` holds these four entries and the Journal of Open Source Software (JOSS) paper (key `Sorokin2026`), which the script always writes as published. The README's Citation section prints the JOSS paper and the software entry.
 
 ## Entries
 
@@ -11,11 +11,11 @@ This page explains who is listed as an author of the QMCPy citation entries for 
 | Blog | `QMCBlog` | Everyone named in a post byline at <https://qmcsoftware.org/blogs/> |
 | Website | `QMCPyWebsite` | The documentation authors, then the other blog authors and webmasters |
 
-In `cite_qmcpy.bib`, the software entry has the key `QMCPy` and cites the concept DOI [10.5281/zenodo.3964489](https://doi.org/10.5281/zenodo.3964489), which opens the newest version, for every version archived on Zenodo. The files written for one release use the key `QMCPy2020a` and cite that release's own DOI.
+In `cite_qmcpy.bib`, the software entry has the key `QMCPy` and cites the concept DOI [10.5281/zenodo.3964489](https://doi.org/10.5281/zenodo.3964489), which opens the newest version. Its title names versions 1.0 to the newest. The files written for one release use the key `QMCPy2020a` and cite that release's own DOI.
 
 ## Who Is Listed
 
-1. **Software.** Zenodo archives each GitHub release and names its creators. Its GitHub integration takes at most 30 contributors, ranked by commits, and keeps only user accounts, so bots drop out. The entry adds the package authors in the release's `pyproject.toml`, such as an author with no commits. A Zenodo version belongs to the release whose commit ID is in its ZIP. If its ZIP name, version field, or title names another version, or the commit is no release's, the version is reported and left unmatched, and the authors come from the release's history.
+1. **Software.** Zenodo archives each GitHub release and names its creators. Its GitHub integration takes at most 30 contributors, ranked by commits, and keeps only user accounts, so bots drop out. The entry adds the package authors in the release's `pyproject.toml`, such as an author with no commits. A Zenodo version belongs to the release whose commit ID is in its ZIP. If its ZIP name, version field, or title names another version, or the commit is no release's, the version is reported and left unmatched, and the authors come from the release's history. A ZIP without a commit ID matches by its version field, then its title, and is reported if neither names a release.
 2. **Documentation.** The documentation lives in the same repository, so the software authors come first. The release's other commit authors and co-authors follow, such as accounts ranked below the cap of 30 and co-authors of squash-merged pull requests, whom GitHub's contributor list does not count.
 3. **Blog.** Everyone named in a post byline. Editors ("with edits by") are not counted.
 4. **Website.** The documentation authors, then the blog authors and webmasters not already listed.
@@ -49,12 +49,12 @@ The people file holds one decision record per product (`software`, `docs`, `blog
 
 ## Zenodo Metadata
 
-Zenodo reads `.zenodo.json` from the tagged commit of each release, before `CITATION.cff`, so the file is committed only after the maintainers approve its creators and the release-candidate commit:
+Zenodo reads `.zenodo.json` from the tagged commit of each release, before `CITATION.cff`, so the file is committed only after the maintainers approve its creators and the release-candidate commit. The release lead follows these steps during each release ([Release Manual](RELEASE.md)):
 
 1. For the next release, run `python scripts/make_qmcpy_bib.py --release <candidate commit> --tag <new tag> --zenodo-json .zenodo.json`, for example with `--tag v2.5`. Without an approved record, it writes nothing and prints a record to approve: the decisions, the candidate commit, and the creators computed from that commit's history.
 2. The maintainers who approve the software list add their GitHub handles under `approvers.software` in the people file. Until they do, no `.zenodo.json` can be written. They settle the decisions in a pull request that adds the record to the people file, and the approvers add their handles to `approved_by`.
-3. Run the command again. It writes `.zenodo.json` with the approved creators only if the record is complete and approved, its creators match the list computed now, and the candidate differs from the approved commit only in `.zenodo.json` and the people file. Commits are counted up to the approved commit.
-4. Commit only the `.zenodo.json` that step 3 wrote, then tag the release. Delete any other copy, such as an untracked one from an earlier version of the script, with `rm -f .zenodo.json`. A later code change voids the approval, and the script prints a new record to approve.
+3. Run the command again. It writes `.zenodo.json` with the approved creators only if the record is complete and approved, its creators match the list computed now, and the candidate differs from the approved commit only in the files that this process writes: `.zenodo.json`, the people file, `cite_qmcpy.bib`, and `README.md`. Commits are counted up to the approved commit.
+4. Commit only the `.zenodo.json`, `cite_qmcpy.bib`, and `README.md` that step 3 wrote, then tag the release. Delete any other copy, such as an untracked one from an earlier version of the script, with `rm -f .zenodo.json`. A later code change voids the approval, and the script prints a new record to approve.
 
 Options such as `--all-contributors` change only the `.bib` file, never `.zenodo.json`.
 
@@ -72,6 +72,6 @@ python scripts/make_qmcpy_bib.py --release all        # one file per release, in
 python scripts/make_qmcpy_bib.py --help               # all options
 ```
 
-`make qmcpy_bib` replaces the four generated entries of `cite_qmcpy.bib`, keeps its other entries as they are, and rewrites the software citation between the two marker comments in `README.md`. Change these authors through the people file, not by hand. `cite_qmcpy.bib` and the files for one release share the keys `QMCPyDocs`, `QMCBlog`, and `QMCPyWebsite`, so a document loads one of them, not both.
+`make qmcpy_bib` writes the JOSS paper and the four generated entries into `cite_qmcpy.bib`, keeps any other entries as they are, and rewrites the software citation between the two marker comments in `README.md`. Change these authors through the people file, not by hand. `cite_qmcpy.bib` and the files for one release share the keys `QMCPyDocs`, `QMCBlog`, and `QMCPyWebsite`, so a document loads one of them, not both.
 
 The script needs the full history and tags (`git fetch --unshallow --tags`) and stops on a shallow clone or a checkout without release tags. Online, it fetches Zenodo's and GitHub's release lists again when a tag is newer than their cached copies. Offline, it stops instead. It prints a report of merged accounts, of people that one source credits and another omits, and of open decisions. When it names a GitHub handle without an alias, add the alias to the people file and run it again. With `--strict`, a handle without an alias, an open decision, or an unmatched Zenodo version makes it write nothing. Every requested file is checked before any is written.
