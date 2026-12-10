@@ -226,13 +226,13 @@ class CustomFun(AbstractIntegrand):
         elif self._bound_fun is not None:
             return self._bound_fun(bound_low, bound_high)
 
-    def dependency(self, is_converged: np.ndarray) -> np.ndarray:
-        """Takes a vector of indicators of whether of not the error bound is
+    def dependency(self, comb_flags: np.ndarray) -> np.ndarray:
+        """Takes a vector of indicators of whether the error bound is
         satisfied for combined integrands and returns flags for individual
         integrands.
 
         For example, if we are taking the ratio of 2 individual integrands,
-        then getting `is_converged=True` means the ratio has been
+        then getting `comb_flags=True` means the ratio has been
         approximated to within the tolerance, so the dependency function should
         return `indv_flags=[True,True]` indicating that both the numerator and
         denominator integrands have converged.
@@ -241,7 +241,7 @@ class CustomFun(AbstractIntegrand):
         combined integrands have converged.
 
         Args:
-            is_converged (np.ndarray): Flags of shape `integrand.d_comb`
+            comb_flags (np.ndarray): Flags of shape `integrand.d_comb`
                 indicating whether the combined outputs are converged.
 
         Returns:
@@ -250,10 +250,10 @@ class CustomFun(AbstractIntegrand):
         """
         is_combined_integrals = self._bound_fun is not None or self._comb_func is not None
         if is_combined_integrals and self._dependency_fun is None and self.d_comb == self.d_indv:
-            return np.tile(is_converged.all(), self.d_indv)
+            return np.tile(comb_flags.all(), self.d_indv)
         if self._dependency_fun is not None:
-            return self._dependency_fun(is_converged)
-        return super().dependency(is_converged)
+            return self._dependency_fun(comb_flags)
+        return super().dependency(comb_flags)
 
     def _spawn(self, level, sampler):
         return CustomFun(

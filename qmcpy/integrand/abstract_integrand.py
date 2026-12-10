@@ -341,13 +341,13 @@ class AbstractIntegrand(object):
             )
         return bound_low, bound_high
 
-    def dependency(self, is_converged: np.ndarray) -> np.ndarray:
-        """Takes a vector of indicators of whether of not the error bound is
+    def dependency(self, comb_flags: np.ndarray) -> np.ndarray:
+        """Takes a vector of indicators of whether the error bound is
         satisfied for combined integrands and returns flags for individual
         integrands.
 
         For example, if we are taking the ratio of 2 individual integrands,
-        then getting `is_converged=True` means the ratio has been
+        then getting `comb_flags=True` means the ratio has been
         approximated to within the tolerance, so the dependency function should
         return `indv_flags=[True,True]` indicating that both the numerator and
         denominator integrands have converged.
@@ -356,7 +356,7 @@ class AbstractIntegrand(object):
         combined integrands have converged.
 
         Args:
-            is_converged (np.ndarray): Flags of shape `integrand.d_comb`
+            comb_flags (np.ndarray): Flags of shape `integrand.d_comb`
                 indicating whether the combined outputs are converged.
 
         Returns:
@@ -364,9 +364,9 @@ class AbstractIntegrand(object):
                 integrands are converged.
         """
         return (
-            is_converged
+            comb_flags
             if self.d_indv == self.d_comb
-            else np.tile(is_converged.all(), self.d_indv)
+            else np.tile(comb_flags.all(), self.d_indv)
         )
 
     def spawn(self, levels: np.ndarray) -> list:
