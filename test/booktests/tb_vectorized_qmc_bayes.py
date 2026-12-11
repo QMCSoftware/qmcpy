@@ -15,7 +15,6 @@ class NotebookTests(BaseNotebookTest):
             "tpax = 32": "tpax = 4",
             "abs_tol = 1e-1": "abs_tol = 5e-1",
             "abs_tol=.025": "abs_tol=.2",
-            "abs_tol=.05": "abs_tol=.2",
             "abs_tol=.005": "abs_tol=.1",
             "n_restarts_optimizer = 16": "n_restarts_optimizer = 1",
             "n_limit=2**18": "n_limit=2**10",
