@@ -1,5 +1,5 @@
 from typing import Union
-from .abstract_integrand import AbstractIntegrand
+from .abstract_integrand import AbstractIntegrand, _comb_flags_depracate
 from .keister import Keister
 from .box_integral import BoxIntegral
 from ..discrete_distribution import DigitalNetB2
@@ -247,13 +247,15 @@ class SensitivityIndices(AbstractIntegrand):
         comb_bounds_low[violated], comb_bounds_high[violated] = 0, 1
         return comb_bounds_low, comb_bounds_high
 
-    def dependency(self, comb_flags: np.ndarray) -> np.ndarray:
+    def dependency(self, is_converged: Union[np.ndarray, None] =None, **kwargs) -> np.ndarray:
         """Map combined-output flags onto the individual outputs they require.
 
         Args:
-            comb_flags (np.ndarray): Flags for the combined outputs.
+            is_converged (Union[np.ndarray, None]): Flags whether the combined outputs are converged.
+            **kwargs
 
         Returns:
-            np.ndarray: Flags for the three moment terms behind each index.
+            np.ndarray: Flags convergence for the three moment terms behind each index.
         """
-        return np.repeat(comb_flags[:, None], 3, axis=1)
+        is_converged = _comb_flags_depracate(is_converged, **kwargs)
+        return np.repeat(is_converged[:, None], 3, axis=1)
