@@ -2,11 +2,12 @@ from ..discrete_distribution.abstract_discrete_distribution import (
     AbstractDiscreteDistribution,
 )
 from ..true_measure.abstract_true_measure import AbstractTrueMeasure
+from math import inf, nextafter
 from typing import Union
 from .abstract_integrand import AbstractIntegrand
 from ..discrete_distribution import DigitalNetB2
-from ..true_measure import GeometricBrownianMotion
-from ..util import ParameterError
+from ..true_measure import GeometricBrownianMotion, ImportanceSampling
+from ..util import DimensionError, ParameterError
 import numpy as np
 from scipy.special import ndtr
 
@@ -18,24 +19,41 @@ class FinancialOption(AbstractIntegrand):
     - Strike price $K$
     - Interest rate $r$
     - Volatility $\sigma$
-    - Drift $\gamma$
-    - Equidistant monitoring times $\boldsymbol{\tau} = (\tau_1,\dots,\tau_d)^T$ with $\tau_d$ the final (exercise) time and $\tau_j = \tau_d j/d$.
+    - Monitoring times $\boldsymbol{\tau} = (\tau_1,\dots,\tau_d)^T$, with
+      $\tau_d$ the exercise time. PCA and Cholesky use $\tau_j = \tau_d j/d$;
+      BrownianBridge uses its default monitoring grid.
 
-    Define the [geometric brownian
-    motion](https://en.wikipedia.org/wiki/Geometric_Brownian_motion) as
+    Define the target [geometric brownian
+    motion](https://en.wikipedia.org/wiki/Geometric_Brownian_motion) using an
+    underlying Brownian driver:
 
-    $$\boldsymbol{S}(\boldsymbol{t}) = S_0
-    e^{(\gamma-\sigma^2/2)\boldsymbol{\tau}+\sigma\boldsymbol{t}}, \qquad
-    \boldsymbol{T} \sim \mathcal{N}(\boldsymbol{0},\mathsf{\Sigma})$$
+    $$\boldsymbol{S}(\boldsymbol{w}) = S_0
+    e^{(r-\sigma^2/2)\boldsymbol{\tau}+\sigma\boldsymbol{w}}, \qquad
+    \boldsymbol{W} \sim \mathcal{N}(\boldsymbol{0},\mathsf{\Sigma})$$
 
-    where $\boldsymbol{T}$ is a standard Brownian motion so $\mathsf{\Sigma} =
+    where $\boldsymbol{W}$ contains standard Brownian motion values at the
+    monitoring times, so $\mathsf{\Sigma} =
     \left(\min\{\tau_j,\tau_{j'}\}\right)_{j,j'=1}^d$.
+    FinancialOption uses the interest rate $r$ (`interest_rate`) as the target
+    GBM drift.
 
-    The discounted payoff is
+    The payoff method consumes the generated asset-price path $\boldsymbol{S}$.
+    Its discounted payoff is
 
-    $$g(\boldsymbol{t}) = P(\boldsymbol{S}(\boldsymbol{t}))e^{-r \tau_d}$$
+    $$g(\boldsymbol{S}) = P(\boldsymbol{S})e^{-r T}, \qquad T=\tau_d$$
 
-    where the payoff function $P$ will be defined depending on the option.
+    where the payoff function $P$ depends on the option. An explicit
+    importance-sampling proposal generates paths in the same monitoring-time
+    coordinates with the same initial price and diffusion within one
+    floating-point step of the target. For example, `volatility=0.2` accepts
+    `diffusion=0.04`. Drift and compatible decompositions may differ.
+    Changing the initial price or materially changing diffusion can
+    concentrate the importance weights as the monitoring grid is refined.
+
+    With an explicit proposal, a finite nonzero discounted payoff times its
+    finite importance weight must remain representable. If any such product
+    overflows or rounds to zero, the entire evaluation raises `ParameterError`.
+    Genuine zero payoffs and nonzero subnormal products are supported.
 
     Below we will use $S_{-1}$ to denote the final element of $\boldsymbol{S}$,
     the value of the path at exercise time.
@@ -188,6 +206,15 @@ class FinancialOption(AbstractIntegrand):
         >>> print("%.4f"%muhats.mean())
         1.7765
 
+        Explicit importance sampling uses a proposal in asset-price coordinates.
+        The financial parameters still define the target model.
+
+        >>> dd = DigitalNetB2(4, seed=7)
+        >>> proposal = GeometricBrownianMotion(dd, initial_value=30, drift=0.25, diffusion=0.25)
+        >>> option = FinancialOption(dd, proposal=proposal)
+        >>> bool(np.isfinite(option(16)).all())
+        True
+
         Multi-level options
 
         >>> seed_seq = np.random.SeedSequence(7)
@@ -256,6 +283,8 @@ class FinancialOption(AbstractIntegrand):
         barrier_in_out: str = "IN",
         barrier_price: float = 38,
         digital_payout: float = 10,
+        *,
+        proposal: Union[None, GeometricBrownianMotion] = None,
     ) -> None:
         r"""Initialize a FinancialOption integrand.
 
@@ -287,6 +316,27 @@ class FinancialOption(AbstractIntegrand):
             barrier_in_out (str): Either `'IN'` or `'OUT'`.
             barrier_price (float): $B$.
             digital_payout (float): $\rho$.
+            proposal (Union[None, GeometricBrownianMotion]): Keyword-only
+                standalone, built-in GBM proposal in asset-price coordinates
+                (subclasses are unsupported). FinancialOption parameters define
+                the target GBM. The proposal must use the same discrete
+                distribution instance and match the target dimension, horizon,
+                and ordered monitoring times. Default dyadic grids match across
+                decompositions despite rounding differences. The proposal's
+                `initial_value` must exactly equal `float(start_price)`.
+                Its `diffusion` must equal `float(volatility) ** 2` or one of
+                its two adjacent float64 values. For example, `volatility=0.2`
+                accepts `diffusion=0.04`. The proposal drift may differ from
+                `interest_rate`, and compatible decompositions may differ.
+                Defaults to ordinary sampling when `None`.
+
+        Raises:
+            DimensionError: If proposal and target dimensions differ.
+            ParameterError: If the proposal is not a standalone GBM, uses a
+                different sampler, or differs in horizon, ordered monitoring
+                times, or initial value, or if its diffusion differs by more
+                than one floating-point step. ImportanceSampling also
+                requires certified nondegenerate support.
         """
         self.parameters = [
             "option",
@@ -312,6 +362,12 @@ class FinancialOption(AbstractIntegrand):
             diffusion=self.volatility**2,
             decomp_type=self.decomp_type,
         )
+        self.proposal = proposal
+        if self.proposal is not None:
+            self._validate_proposal(self.true_measure)
+            self.true_measure = ImportanceSampling(
+                target=self.true_measure, proposal=self.proposal
+            )
         self.discount_factor = np.exp(-self.interest_rate * self.t_final)
         self.level = level
         self.d_coarsest = d_coarsest
@@ -449,11 +505,72 @@ class FinancialOption(AbstractIntegrand):
             dimension_indv=dim_shape, dimension_comb=dim_shape, parallel=False
         )
 
+    def _validate_proposal(self, target):
+        """Validate a standalone proposal in the target price coordinates."""
+        if type(self.proposal) is not GeometricBrownianMotion:
+            raise ParameterError(
+                "proposal must be a standalone built-in GeometricBrownianMotion"
+            )
+        if self.proposal.transform is not self.proposal:
+            raise ParameterError("proposal must be a standalone GeometricBrownianMotion")
+        if self.proposal.d != target.d:
+            raise DimensionError("proposal and target must have matching dimensions")
+        if not isinstance(self.sampler, AbstractDiscreteDistribution) or (
+            self.proposal.discrete_distrib is not self.sampler
+        ):
+            raise ParameterError("proposal must use the supplied discrete distribution")
+        if self.proposal.t != target.t:
+            raise ParameterError("proposal and target must have the same horizon")
+        if not np.array_equal(self.proposal.time_vec, target.time_vec):
+            # At powers of two the default bridge and equidistant grids
+            # describe the same dyadic times, computed with different rounding.
+            d = target.d
+            same_default_grid = (
+                self.proposal.monitoring_times is None
+                and target.monitoring_times is None
+                and (d & (d - 1)) == 0
+                and "BROWNIANBRIDGE" in (self.proposal.decomp_type, target.decomp_type)
+            )
+            if not same_default_grid:
+                raise ParameterError("proposal and target must have the same ordered monitoring times")
+        # Preserve the stored scalar values when comparing NumPy inputs
+        # against the target's Python floats.
+        initial_value = np.asarray(self.proposal.initial_value).item()
+        if initial_value != target.initial_value:
+            raise ParameterError("proposal initial_value must match start_price")
+        diffusion = np.asarray(self.proposal.diffusion).item()
+        target_diffusion = target.diffusion
+        if not 0 < diffusion < inf or diffusion not in (
+            nextafter(target_diffusion, -inf),
+            target_diffusion,
+            nextafter(target_diffusion, inf),
+        ):
+            raise ParameterError(
+                "proposal diffusion must match volatility ** 2 within one floating-point step"
+            )
+
+    def _multiply_importance_weights(self, values, weights):
+        with np.errstate(over="ignore", under="ignore"):
+            weighted = super()._multiply_importance_weights(values, weights)
+
+        # Detect failures introduced by the product of finite operands.
+        # Any nonfinite payoff already present came from payoff evaluation.
+        finite_operands = np.isfinite(values) & np.isfinite(weights)
+        rounded_to_zero = (weighted == 0) & (values != 0) & (weights != 0)
+        if (finite_operands & (~np.isfinite(weighted) | rounded_to_zero)).any():
+            raise ParameterError(
+                "FinancialOption importance-weighted payoff is outside the representable "
+                "floating-point range. Try a proposal with better overlap with the target."
+            )
+        return weighted
+
     def g(self, t: np.ndarray, **kwargs: dict) -> np.ndarray:
         """Evaluate the discounted option payoff along each price path.
 
         Args:
-            t (np.ndarray): Geometric Brownian motion paths from the true measure.
+            t (np.ndarray): Asset-price paths in the target price coordinates,
+                generated either by the ordinary GBM transform or by an explicit
+                importance-sampling proposal.
             **kwargs (dict): Unused; accepted for API consistency.
 
         Returns:
@@ -891,6 +1008,11 @@ class FinancialOption(AbstractIntegrand):
         return self.d_coarsest * 2**level
 
     def _spawn(self, level, sampler):
+        proposal = (
+            None
+            if self.proposal is None
+            else self.proposal._spawn(sampler, sampler.d)
+        )
         return FinancialOption(
             sampler=sampler,
             option=self.option,
@@ -908,6 +1030,7 @@ class FinancialOption(AbstractIntegrand):
             barrier_in_out=self.barrier_in_out,
             barrier_price=self.barrier_price,
             digital_payout=self.digital_payout,
+            proposal=proposal,
         )
 
 
