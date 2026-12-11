@@ -24,7 +24,8 @@ class PooledHTTPModel(umbridge.HTTPModel):
         Raises:
             ValueError: The parameters are not a list of lists.
             RuntimeError: Evaluation is unsupported or the model reports an error.
-            requests.HTTPError: The server returns an unsuccessful HTTP status.
+            requests.HTTPError: The server returns an unsuccessful HTTP status
+                without a model error.
         """
         if not self.supports_evaluate():
             raise RuntimeError("Evaluation not supported by model!")
@@ -43,9 +44,13 @@ class PooledHTTPModel(umbridge.HTTPModel):
             },
             timeout=60,
         )
-        response.raise_for_status()
-        result = response.json()
-        if "error" in result:
-            error = result["error"]
+        try:
+            result = response.json()
+        except ValueError:
+            response.raise_for_status()
+            raise
+        error = result.get("error") if isinstance(result, dict) else None
+        if isinstance(error, dict) and "type" in error and "message" in error:
             raise RuntimeError(f"{error['type']}: {error['message']}")
+        response.raise_for_status()
         return result["output"]

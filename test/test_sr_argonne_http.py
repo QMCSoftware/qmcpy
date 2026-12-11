@@ -70,16 +70,28 @@ class TestArgonneHTTP(unittest.TestCase):
         self.assertEqual(deepcopy(self.model)([[1.1]]), [[1.0]])
         self.factory.assert_called_once_with()
 
-    def test_errors(self):
-        response = self.factory.return_value.post.return_value
-        response.json.return_value = {
-            "error": {"type": "ModelError", "message": "invalid input"}
-        }
-        with self.assertRaisesRegex(RuntimeError, "ModelError: invalid input"):
+    def test_model_error(self):
+        response = client.requests.Response()
+        response.url = f"{self.model.url}/Evaluate"
+        response.status_code = 400
+        response._content = (
+            b'{"error": {"type": "InvalidInput", "message": "Expected 3 parameters"}}'
+        )
+        self.factory.return_value.post.return_value = response
+        with self.assertRaisesRegex(
+            RuntimeError, "InvalidInput: Expected 3 parameters"
+        ):
             self.model([[1.1]])
-        response.raise_for_status.side_effect = client.requests.HTTPError("503")
-        with self.assertRaises(client.requests.HTTPError):
+
+    def test_http_error_without_model_error(self):
+        response = client.requests.Response()
+        response.url = f"{self.model.url}/Evaluate"
+        response.status_code = 503
+        response._content = b"Service unavailable"
+        self.factory.return_value.post.return_value = response
+        with self.assertRaises(client.requests.HTTPError) as error:
             self.model([[1.1]])
+        self.assertEqual(error.exception.response.status_code, 503)
 
     def test_invalid(self):
         for parameters in (None, [1.1]):
