@@ -23,6 +23,13 @@ class ImportanceSampling(AbstractTrueMeasure):
     Jacobian weights. GBM importance weights require finite, positive proposal
     prices and numerically nonsingular log-price covariances.
 
+    For standalone built-in GBMs with unit-uniform inputs, the density ratio
+    is evaluated in log space. The final weight must still be representable
+    as a finite positive float64 value. Positive subnormal weights are
+    supported. If any weight rounds to zero or is nonfinite, the entire call
+    raises `ParameterError`. For other measures, a zero target density can
+    legitimately give a zero weight.
+
     Examples:
         >>> import numpy as np
         >>> from qmcpy import DigitalNetB2, ImportanceSampling, Uniform
@@ -179,9 +186,21 @@ class ImportanceSampling(AbstractTrueMeasure):
                 raise AssertionError
             if not (np.isfinite(log_target) & np.isfinite(log_proposal)).all():
                 raise ParameterError(density_error)
-            importance_weights = np.exp(log_target - log_proposal)
+            weight_error = (
+                "GBM importance weight is outside the positive float64 range. "
+                "Try a proposal with better overlap with the target."
+            )
+            # Inspect the actual result so positive subnormal weights survive
+            # under strict NumPy settings.
+            with np.errstate(over="ignore", under="ignore"):
+                log_ratio = log_target - log_proposal
+                if not np.isfinite(log_ratio).all():
+                    raise ParameterError(weight_error)
+                importance_weights = np.exp(log_ratio)
             if importance_weights.shape != batch_shape:
                 raise AssertionError
+            if not (np.isfinite(importance_weights) & (importance_weights > 0)).all():
+                raise ParameterError(weight_error)
             return proposal_samples, importance_weights
 
         pdf = self.discrete_distrib.pdf(x)
@@ -235,8 +254,10 @@ class ImportanceSampling(AbstractTrueMeasure):
 
         Raises:
             ParameterError: If GBM weights are requested and proposal prices or
-                log densities are not representable, or a log-price covariance
-                is numerically singular.
+                log densities are not representable, a log-price covariance
+                is numerically singular, or any final GBM importance weight
+                is nonfinite or rounds to zero. One unrepresentable value
+                fails the entire weighted call.
         """
         x = self.discrete_distrib(n=n, n_min=n_min, n_max=n_max, warn=warn)
         if not (isinstance(return_weights, bool)):

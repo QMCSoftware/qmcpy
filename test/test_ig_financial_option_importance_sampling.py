@@ -1,16 +1,23 @@
 """Explicit price-space importance sampling for FinancialOption (issue #623)."""
 
+from decimal import Decimal
+from math import nextafter
 import unittest
+from unittest.mock import patch
 
 import numpy as np
+from scipy.stats import norm
 
 from qmcpy import (
     BrownianMotion,
+    CubMCCLTVec,
+    CubQMCNetG,
     CubQMCSobolG,
     DigitalNetB2,
     FinancialOption,
     Gaussian,
     GeometricBrownianMotion,
+    IIDStdUniform,
     ImportanceSampling,
     Uniform,
 )
@@ -229,6 +236,193 @@ class TestFinancialOptionImportanceSampling(unittest.TestCase):
                                 rtol=3e-12, atol=3e-13,
                             )
 
+    def test_reviewer_underflow_fails_sampling_and_integration(self):
+        sampler = DigitalNetB2(1, seed=7)
+        proposal = GeometricBrownianMotion(
+            sampler, initial_value=100, drift=0.30, diffusion=0.005**2
+        )
+        option = FinancialOption(
+            sampler, option="EUROPEAN", call_put="CALL", start_price=100,
+            strike_price=100, interest_rate=0.05, volatility=0.005, proposal=proposal,
+        )
+        # Under the proposal the terminal Brownian draw is standard normal.
+        # This drift shift makes all 1,024 ratios round to zero in float64.
+        log_ratio = -50 * norm.ppf(sampler(1024)[..., 0]) - 50**2 / 2
+        self.assertLess(log_ratio.max(), -1075 * np.log(2))
+        self.assertAlmostEqual(option.get_exact_value(), 4.877057549928594)
+        for settings in ({"all": "warn", "under": "ignore"}, {"all": "raise"}):
+            with self.subTest(settings=settings), np.errstate(**settings):
+                with self.assertRaisesRegex(ParameterError, "GBM importance weight.*better overlap"):
+                    option.true_measure(1024, return_weights=True)
+                with self.assertRaisesRegex(ParameterError, "GBM importance weight.*better overlap"):
+                    CubQMCNetG(option, abs_tol=0.01).integrate()
+
+    def test_unrepresentable_weighted_european_payoffs(self):
+        cases = (
+            (100.0, 2.60960125803658e-14, 3.023383144278805e307, 99.2318985767081),
+            (1e-4, 0.46226192689999274, 1.8058627513502137e-306, 2.5783125214395256e-20),
+        )
+        sampler = DigitalNetB2(25, seed=7)
+        for start, point, expected_weight, expected_payoff in cases:
+            proposal = GeometricBrownianMotion(
+                sampler, initial_value=start, drift=0.24, diffusion=0.005**2,
+                decomp_type="Cholesky",
+            )
+            points = np.array([np.full(25, point), np.full(25, 0.5)])
+            terminal_price = float(proposal._transform(points[:1])[0, -1])
+            strike = 1.0 if start == 100.0 else nextafter(terminal_price, 0.0)
+            option = FinancialOption(
+                sampler, option="EUROPEAN", call_put="CALL", start_price=start,
+                strike_price=strike, interest_rate=0.05, volatility=0.005,
+                proposal=proposal,
+            )
+            for mode in ("warn", "raise"):
+                settings = {"all": mode} if mode == "raise" else {"all": mode, "under": "ignore"}
+                with self.subTest(start=start, mode=mode), np.errstate(**settings):
+                    previous = np.geterr()
+                    prices, weights = option.true_measure._importance_sampling_transform_r(points)
+                    payoffs = option.g(prices)
+                    self.assertTrue((np.isfinite(weights) & (weights > 0)).all())
+                    self.assertAlmostEqual(float(weights[0]) / expected_weight, 1.0, places=10)
+                    self.assertAlmostEqual(float(payoffs[0]) / expected_payoff, 1.0, places=10)
+                    reference = [
+                        float(Decimal.from_float(float(w)) * Decimal.from_float(float(g)))
+                        for w, g in zip(weights, payoffs)
+                    ]
+                    self.assertEqual(reference[0], np.inf if start == 100.0 else 0.0)
+                    self.assertTrue(np.isfinite(reference[1]) and reference[1] > 0)
+                    self.assertEqual(option.f(points[1:]).item(), reference[1])
+                    for batch in (points[:1], points):
+                        with self.assertRaisesRegex(ParameterError, "importance-weighted payoff"):
+                            option.f(batch)
+                        self.assertEqual(np.geterr(), previous)
+
+    def test_unrepresentable_weighted_payoffs_stop_integration(self):
+        cases = (
+            (CubMCCLTVec, IIDStdUniform, 256, 101.4325, 1e308, 0.2, -0.55, 1e305),
+            (CubQMCNetG, DigitalNetB2, 1024, 105.6653, 1e308, 0.2, -0.55, 1e305),
+            (CubQMCNetG, DigitalNetB2, 1024, 100.0, 1e-140, 0.005, 0.22, 1e-145),
+        )
+        for criterion, sampler_type, n, strike, payout, vol, drift, tol in cases:
+            for mode in ("warn", "raise"):
+                settings = {"all": mode} if mode == "raise" else {"all": mode, "under": "ignore"}
+                sampler = sampler_type(1, seed=7)
+                proposal = GeometricBrownianMotion(
+                    sampler, initial_value=100, drift=drift, diffusion=vol**2,
+                )
+                option = FinancialOption(
+                    sampler, option="DIGITAL", call_put="CALL", start_price=100,
+                    strike_price=strike, interest_rate=0.05, volatility=vol,
+                    digital_payout=payout, proposal=proposal,
+                )
+                with self.subTest(criterion=criterion.__name__, strike=strike, mode=mode):
+                    with np.errstate(**settings):
+                        previous = np.geterr()
+                        with self.assertRaisesRegex(ParameterError, "importance-weighted payoff"):
+                            criterion(option, abs_tol=tol, n_init=n, n_limit=n).integrate()
+                        self.assertEqual(np.geterr(), previous)
+
+    def test_weighted_payoff_preserves_representable_products(self):
+        sampler = DigitalNetB2(1, seed=7, replications=2)
+        option = FinancialOption(sampler, proposal=self.make_proposal(sampler), **self.model)
+        tiny = np.finfo(float).tiny
+        largest = np.finfo(float).max
+        smallest = float.fromhex("0x0.0000000000001p-1022")
+        points = np.full((2, 7, 1), 0.5)
+        weights = np.broadcast_to([2.0, 2.0, 0.5, 2.0**-52, 2.0, 1.0, 1.0], (2, 7))
+        values = np.array([0.0, 3.0, tiny, tiny, largest / 2, np.inf, np.nan])
+        expected = np.array([0.0, 6.0, tiny / 2, smallest, largest, np.inf, np.nan])
+        # The last two payoff inputs are independently nonfinite.
+        for mode in ("warn", "raise"):
+            settings = {"all": mode} if mode == "raise" else {"all": mode, "under": "ignore"}
+            with (
+                self.subTest(mode=mode),
+                patch.object(
+                    option.true_measure, "_importance_sampling_transform_r",
+                    return_value=(points, weights),
+                ),
+                patch.object(option, "_g", return_value=np.stack([values, -values])),
+                np.errstate(**settings),
+            ):
+                previous = np.geterr()
+                actual = option.f(points)
+                self.assertEqual(np.geterr(), previous)
+                self.assertEqual(actual.shape, (2, 7))
+                self.assertEqual(actual.dtype, expected.dtype)
+                np.testing.assert_array_equal(actual, np.stack([expected, -expected]))
+
+    def test_weighted_payoff_empty_batches(self):
+        for replications in (None, 2):
+            sampler = DigitalNetB2(1, seed=7, replications=replications)
+            option = FinancialOption(sampler, proposal=self.make_proposal(sampler), **self.model)
+            with self.subTest(replications=replications), np.errstate(all="raise"):
+                actual = option.f(sampler(0))
+                self.assertEqual(actual.shape, (0,) if replications is None else (2, 0))
+                self.assertEqual(actual.dtype, np.dtype(float))
+
+    def test_diffusion_allows_exactly_one_float64_step(self):
+        sampler = DigitalNetB2(4, seed=7)
+        target_diffusion = self.model["volatility"]**2
+        for direction in (-np.inf, np.inf):
+            adjacent = np.nextafter(target_diffusion, direction)
+            farther = np.nextafter(adjacent, direction)
+            for diffusion in (target_diffusion, adjacent):
+                with self.subTest(diffusion=diffusion):
+                    proposal = self.make_proposal(sampler, diffusion=diffusion)
+                    option = FinancialOption(sampler, proposal=proposal, **self.model)
+                    self.assertEqual(option.proposal.diffusion, diffusion)
+            with self.subTest(diffusion=farther):
+                proposal = self.make_proposal(sampler, diffusion=farther)
+                with self.assertRaisesRegex(ParameterError, "one floating-point step"):
+                    FinancialOption(sampler, proposal=proposal, **self.model)
+
+    def test_proposal_matching_preserves_numpy_scalar_precision(self):
+        sampler = DigitalNetB2(1, seed=7)
+        model = dict(self.model, start_price=30.1, volatility=0.2)
+        params = dict(initial_value=model["start_price"], diffusion=0.04)
+        for name in params:
+            with self.subTest(parameter=name):
+                rounded = dict(params, **{name: np.float32(params[name])})
+                self.assertNotEqual(float(rounded[name]), params[name])
+                proposal = self.make_proposal(sampler, **rounded)
+                with self.assertRaisesRegex(ParameterError, f"proposal {name} must match"):
+                    FinancialOption(sampler, proposal=proposal, **model)
+
+    def test_literal_diffusion_matches_volatility_point_two(self):
+        sampler = DigitalNetB2(1, seed=7)
+        model = dict(self.model, volatility=0.2)
+        proposal = self.make_proposal(sampler, diffusion=0.04)
+        option = FinancialOption(sampler, option="EUROPEAN", proposal=proposal, **model)
+        self.assertEqual(option.proposal.diffusion, 0.04)
+        self.assertEqual(option.true_measure.target.diffusion, 0.2**2)
+        points = sampler(8)
+        draw = norm.ppf(points[..., 0])
+        log_returns = proposal.drift - proposal.diffusion / 2 + np.sqrt(proposal.diffusion) * draw
+        target_log = norm.logpdf(log_returns, model["interest_rate"] - 0.2**2 / 2, 0.2)
+        proposal_log = norm.logpdf(log_returns, proposal.drift - proposal.diffusion / 2, np.sqrt(0.04))
+        prices = model["start_price"] * np.exp(log_returns)
+        expected = np.maximum(prices - model["strike_price"], 0) * np.exp(-model["interest_rate"])
+        np.testing.assert_allclose(option.f(points), expected * np.exp(target_log - proposal_log), rtol=2e-13, atol=1e-14)
+
+    def test_literal_diffusion_preserves_proposal_on_multilevel_spawn(self):
+        sampler = DigitalNetB2(4, seed=7, replications=2)
+        model = dict(self.model, volatility=0.2)
+        proposal = self.make_proposal(sampler, diffusion=0.04, decomp_type="BrownianBridge")
+        option = FinancialOption(sampler, proposal=proposal, **model)
+        for level, child in enumerate(option.spawn([0, 1])):
+            with self.subTest(level=level):
+                self.assertEqual(child.proposal.diffusion, 0.04)
+                self.assertEqual(child.true_measure.target.diffusion, 0.2**2)
+                self.assertEqual(child.proposal.drift, proposal.drift)
+                self.assertEqual(child.proposal.decomp_type, proposal.decomp_type)
+                self.assertIs(child.proposal.discrete_distrib, child.sampler)
+                points = child.sampler(8)
+                paths, weights = child.true_measure._importance_sampling_transform_r(points)
+                result = child.f(points)
+                self.assertEqual(result.shape, (2, 2, 8))
+                self.assertTrue(np.isfinite(result).all())
+                np.testing.assert_allclose(result, child.g(paths) * weights)
+
     def test_invalid_proposals(self):
         class CertifiedGBMSubclass(GeometricBrownianMotion):
             @property
@@ -251,8 +445,8 @@ class TestFinancialOptionImportanceSampling(unittest.TestCase):
             ("initial value one ULP away", self.make_proposal(
                 sampler, initial_value=np.nextafter(30.0, np.inf)
             ), ParameterError, "proposal initial_value must match start_price"),
-            ("diffusion one ULP away", self.make_proposal(
-                sampler, diffusion=np.nextafter(0.25, np.inf)
+            ("diffusion two ULPs away", self.make_proposal(
+                sampler, diffusion=np.nextafter(np.nextafter(0.25, np.inf), np.inf)
             ), ParameterError, r"proposal diffusion must match volatility \*\* 2"),
             ("subclass", CertifiedGBMSubclass(sampler), ParameterError, "built-in"),
             ("brownian", BrownianMotion(sampler), ParameterError, "standalone"),
@@ -349,8 +543,14 @@ class TestFinancialOptionImportanceSampling(unittest.TestCase):
                     else option.payoff(prices[..., 1::2]) * option.discount_factor
                 )
                 expected = np.stack([coarse, fine]) * weights
-                self.assertEqual(option.f(points).shape, (2, 3, 16))
-                np.testing.assert_allclose(option.f(points), expected, rtol=3e-13)
+                with np.errstate(all="raise"):
+                    actual = option.f(points)
+                self.assertEqual(option.d_indv, (2,))
+                self.assertEqual(option.d_comb, (2,))
+                self.assertEqual(actual.shape, (2, 3, 16))
+                if level == 0:
+                    np.testing.assert_array_equal(actual[0], 0.0)
+                np.testing.assert_allclose(actual, expected, rtol=3e-13)
 
     def test_european_drifted_proposal_against_exact_value(self):
         sampler = DigitalNetB2(4, seed=7)

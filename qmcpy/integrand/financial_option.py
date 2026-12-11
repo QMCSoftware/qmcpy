@@ -2,6 +2,7 @@ from ..discrete_distribution.abstract_discrete_distribution import (
     AbstractDiscreteDistribution,
 )
 from ..true_measure.abstract_true_measure import AbstractTrueMeasure
+from math import inf, nextafter
 from typing import Union
 from .abstract_integrand import AbstractIntegrand
 from ..discrete_distribution import DigitalNetB2
@@ -43,9 +44,16 @@ class FinancialOption(AbstractIntegrand):
 
     where the payoff function $P$ depends on the option. An explicit
     importance-sampling proposal generates paths in the same monitoring-time
-    coordinates with the same initial price and diffusion. Its drift may differ.
-    Changing the initial price or diffusion can degenerate the importance
-    weights as the monitoring grid is refined.
+    coordinates with the same initial price and diffusion within one
+    floating-point step of the target. For example, `volatility=0.2` accepts
+    `diffusion=0.04`. Drift and compatible decompositions may differ.
+    Changing the initial price or materially changing diffusion can
+    concentrate the importance weights as the monitoring grid is refined.
+
+    With an explicit proposal, a finite nonzero discounted payoff times its
+    finite importance weight must remain representable. If any such product
+    overflows or rounds to zero, the entire evaluation raises `ParameterError`.
+    Genuine zero payoffs and nonzero subnormal products are supported.
 
     Below we will use $S_{-1}$ to denote the final element of $\boldsymbol{S}$,
     the value of the path at exercise time.
@@ -315,18 +323,19 @@ class FinancialOption(AbstractIntegrand):
                 distribution instance and match the target dimension, horizon,
                 and ordered monitoring times. Default dyadic grids match across
                 decompositions despite rounding differences. The proposal's
-                `initial_value` and `diffusion` must exactly equal the target
-                values `float(start_price)` and `float(volatility) ** 2`. Use
-                `volatility ** 2` with the same Python float used for volatility
-                to construct the proposal diffusion. The proposal drift may
-                differ from `interest_rate`, and compatible decompositions may
-                differ. Defaults to ordinary sampling when `None`.
+                `initial_value` must exactly equal `float(start_price)`.
+                Its `diffusion` must equal `float(volatility) ** 2` or one of
+                its two adjacent float64 values. For example, `volatility=0.2`
+                accepts `diffusion=0.04`. The proposal drift may differ from
+                `interest_rate`, and compatible decompositions may differ.
+                Defaults to ordinary sampling when `None`.
 
         Raises:
             DimensionError: If proposal and target dimensions differ.
             ParameterError: If the proposal is not a standalone GBM, uses a
                 different sampler, or differs in horizon, ordered monitoring
-                times, initial value, or diffusion. ImportanceSampling also
+                times, or initial value, or if its diffusion differs by more
+                than one floating-point step. ImportanceSampling also
                 requires certified nondegenerate support.
         """
         self.parameters = [
@@ -524,10 +533,36 @@ class FinancialOption(AbstractIntegrand):
             )
             if not same_default_grid:
                 raise ParameterError("proposal and target must have the same ordered monitoring times")
-        if self.proposal.initial_value != target.initial_value:
+        # Preserve the stored scalar values when comparing NumPy inputs
+        # against the target's Python floats.
+        initial_value = np.asarray(self.proposal.initial_value).item()
+        if initial_value != target.initial_value:
             raise ParameterError("proposal initial_value must match start_price")
-        if self.proposal.diffusion != target.diffusion:
-            raise ParameterError("proposal diffusion must match volatility ** 2")
+        diffusion = np.asarray(self.proposal.diffusion).item()
+        target_diffusion = target.diffusion
+        if not 0 < diffusion < inf or diffusion not in (
+            nextafter(target_diffusion, -inf),
+            target_diffusion,
+            nextafter(target_diffusion, inf),
+        ):
+            raise ParameterError(
+                "proposal diffusion must match volatility ** 2 within one floating-point step"
+            )
+
+    def _multiply_importance_weights(self, values, weights):
+        with np.errstate(over="ignore", under="ignore"):
+            weighted = super()._multiply_importance_weights(values, weights)
+
+        # Detect failures introduced by the product of finite operands.
+        # Any nonfinite payoff already present came from payoff evaluation.
+        finite_operands = np.isfinite(values) & np.isfinite(weights)
+        rounded_to_zero = (weighted == 0) & (values != 0) & (weights != 0)
+        if (finite_operands & (~np.isfinite(weighted) | rounded_to_zero)).any():
+            raise ParameterError(
+                "FinancialOption importance-weighted payoff is outside the representable "
+                "floating-point range. Try a proposal with better overlap with the target."
+            )
+        return weighted
 
     def g(self, t: np.ndarray, **kwargs: dict) -> np.ndarray:
         """Evaluate the discounted option payoff along each price path.

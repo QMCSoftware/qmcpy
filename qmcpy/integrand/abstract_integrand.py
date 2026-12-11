@@ -263,7 +263,7 @@ class AbstractIntegrand(object):
             gvals = self._g(xtf, *args, **kwargs)
             if not (gvals.shape == (self.d_indv + batch_shape)):
                 raise AssertionError
-            y = gvals * importance_weights[i]
+            y = self._multiply_importance_weights(gvals, importance_weights[i])
         else:
             xtf = self.true_measure._jacobian_transform_r(
                 xp, return_weights=False
@@ -278,6 +278,10 @@ class AbstractIntegrand(object):
         if not (y.shape == (self.d_indv + batch_shape)):
             raise AssertionError
         return y
+
+    def _multiply_importance_weights(self, values, weights):
+        """Apply importance weights to values with NumPy broadcasting."""
+        return values * weights
 
     def _g(self, t, *args, **kwargs):
         if self.parallel:
