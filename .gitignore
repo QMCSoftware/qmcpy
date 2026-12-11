@@ -41,7 +41,7 @@ demos/prob_failure_gp_ci_plots/
 demos/fgpr_figs/
 demos/GBM/images/*.png
 demos/GBM/outputs/*.*
-*.txt
+demos/talk_paper_demos/SorokinThesis2025/raw.githubusercontent.com/QMCSoftware/LDData/refs/heads/main/lattice/mps.exod2_base2_m20_CKN.txt
 *tmp*
 
 # Generated notebook/demo images
