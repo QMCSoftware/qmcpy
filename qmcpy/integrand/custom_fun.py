@@ -226,7 +226,7 @@ class CustomFun(AbstractIntegrand):
         elif self._bound_fun is not None:
             return self._bound_fun(bound_low, bound_high)
 
-    def dependency(self, is_converged: Union[np.ndarray, None] =None, **kwargs) -> np.ndarray:
+    def dependency(self, is_converged: Union[np.ndarray, None] =None, **kwargs: np.ndarray) -> np.ndarray:
         """Takes a vector of indicators of whether of not the error bound is
         satisfied for combined integrands and returns flags for individual
         integrands.
@@ -247,7 +247,7 @@ class CustomFun(AbstractIntegrand):
         Args:
             is_converged (Union[np.ndarray, None]): Flags of shape `integrand.d_comb`
                 indicating whether the combined outputs are converged.
-            **kwargs:
+            **kwargs (np.ndarray):
 
         Returns:
             np.ndarray: Flags of shape `integrand.d_indv` indicating True where the individual

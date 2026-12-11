@@ -12,7 +12,7 @@ from multiprocessing import get_context
 from multiprocessing.pool import ThreadPool
 from itertools import repeat
 
-def _comb_flags_depracate(is_converged, **kwargs):
+def _comb_flags_depracate(is_converged: Union[None, np.ndarray], **kwargs: np.ndarray) -> np.ndarray:
     """
     Raise depracation warning for old code using comb_flags and return value passed by user.
     This is a no-op if `is_converged` was used and raises `TypeError` if both were passed in.
@@ -360,7 +360,7 @@ class AbstractIntegrand(object):
             )
         return bound_low, bound_high
 
-    def dependency(self, is_converged: Union[np.ndarray, None] =None, **kwargs) -> np.ndarray:
+    def dependency(self, is_converged: Union[np.ndarray, None] =None, **kwargs: np.ndarray) -> np.ndarray:
         """Takes a vector of indicators of whether of not the error bound is
         satisfied for combined integrands and returns flags for individual
         integrands.
@@ -381,7 +381,7 @@ class AbstractIntegrand(object):
         Args:
             is_converged (Union[np.ndarray, None]): Flags of shape `integrand.d_comb`
                 indicating whether the combined outputs are converged.
-            **kwargs:
+            **kwargs (np.ndarray):
 
         Returns:
             np.ndarray: Flags of shape `integrand.d_indv` indicating True where the individual

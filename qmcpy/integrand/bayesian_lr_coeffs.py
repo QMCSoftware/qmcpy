@@ -150,12 +150,12 @@ class BayesianLRCoeffs(AbstractIntegrand):
         comb_bounds_low[violated], comb_bounds_high[violated] = -np.inf, np.inf
         return comb_bounds_low, comb_bounds_high
 
-    def dependency(self, is_converged: Union[np.ndarray, None] =None, **kwargs) -> np.ndarray:
+    def dependency(self, is_converged: Union[np.ndarray, None] =None, **kwargs: np.ndarray) -> np.ndarray:
         """Map combined-output flags onto the individual outputs they require.
 
         Args:
             is_converged (is_converged: Union[np.ndarray, None]): Flags whether the combined outputs are converged.
-            **kwargs:
+            **kwargs (np.ndarray):
 
         Returns:
             np.ndarray: Flags convergence for the numerator and denominator outputs.
