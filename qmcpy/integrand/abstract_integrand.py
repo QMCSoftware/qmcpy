@@ -389,9 +389,9 @@ class AbstractIntegrand(object):
         """
         is_converged = _comb_flags_depracate(is_converged, **kwargs)
         return (
-            comb_flags
+            is_converged
             if self.d_indv == self.d_comb
-            else np.tile(comb_flags.all(), self.d_indv)
+            else np.tile(is_converged.all(), self.d_indv)
         )
 
     def spawn(self, levels: np.ndarray) -> list:

@@ -256,10 +256,10 @@ class CustomFun(AbstractIntegrand):
         is_converged = _comb_flags_depracate(is_converged, **kwargs)
         is_combined_integrals = self._bound_fun is not None or self._comb_func is not None
         if is_combined_integrals and self._dependency_fun is None and self.d_comb == self.d_indv:
-            return np.tile(comb_flags.all(), self.d_indv)
+            return np.tile(is_converged.all(), self.d_indv)
         if self._dependency_fun is not None:
-            return self._dependency_fun(comb_flags)
-        return super().dependency(comb_flags)
+            return self._dependency_fun(is_converged)
+        return super().dependency(is_converged)
 
     def _spawn(self, level, sampler):
         return CustomFun(
