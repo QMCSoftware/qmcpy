@@ -27,6 +27,8 @@ def _comb_flags_depracate(is_converged, **kwargs):
             raise TypeError("Cannot specify both 'comb_flags' and 'is_converged'")
         else:
             is_converged = kwargs.pop("comb_flags")
+    if is_converged is None:
+        raise TypeError("convergence flags missing, provide `is_converged` parameter to `dependency` method.")
     return is_converged
 
 class AbstractIntegrand(object):

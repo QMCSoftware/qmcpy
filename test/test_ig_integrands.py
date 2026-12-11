@@ -38,6 +38,19 @@ class TestIntegrand(unittest.TestCase):
         for integrand in (custom, BoxIntegral(sampler, s=[1, 2])):
             with self.subTest(integrand=type(integrand).__name__):
                 np.testing.assert_array_equal(integrand.dependency(comb_flags=flags), flags)
+                np.testing.assert_array_equal(integrand.dependency(is_converged=flags), flags)
+
+    def test_dependency_bad_input_raises(self):
+        sampler = DigitalNetB2(2, seed=7)
+        flags = np.array([True, False])
+        custom = CustomFun(Uniform(sampler), lambda x: x.T, dimension_indv=(2,))
+        for integrand in (custom, BoxIntegral(sampler, s=[1, 2])):
+            with self.subTest(integrand=type(integrand).__name__+" no input"):
+                with self.assertRaisesRegex(TypeError, "convergence flags missing"):
+                    integrand.dependency()
+        with self.subTest(integrand=type(integrand).__name__+" misspelled input"):
+            with self.assertRaisesRegex(TypeError, "convergence flags missing"):
+                integrand.dependency(is_convereged=flags)
 
     def test_chained_true_measure_uses_full_recursive_transform(self):
         inner = Uniform(DigitalNetB2(1, seed=7), 0.25, 0.75)
