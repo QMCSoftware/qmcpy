@@ -1,46 +1,32 @@
-import unittest
-import os
 import shutil
-from testbook import testbook
-from __init__ import TB_TIMEOUT, BaseNotebookTest, pip_install
+import tempfile
+import unittest
+from pathlib import Path
+
+from __init__ import BaseNotebookTest, pip_install
 
 
-@unittest.skip("Skipping NotebookTests class")
 class NotebookTests(BaseNotebookTest):
 
     def setUp(self):
         super().setUp()
-        print("setUp working directory:", os.getcwd())
-        # Install required packages
         pip_install("sympy", "matplotlib", "scipy")
-        # Create outputs directory if needed
-        os.makedirs("outputs", exist_ok=True)
-        # Copy pickle files from demos directory to the notebook's working directory
-        demos_path = "../../demos/talk_paper_demos/Argonne_Talk_2023_May/"
-        pickle_files = ["iid_ld.pkl", "ld_parallel.pkl"]
-        for pkl_file in pickle_files:
-            src = os.path.join(demos_path, pkl_file)
-            dst = pkl_file  # Always copy to current working directory
-            print(
-                "Checking existence:", os.path.abspath(src), "->", os.path.exists(src)
-            )
-            print("Copying to:", os.path.abspath(dst))
-            if os.path.exists(src):
-                shutil.copy2(src, dst)
-                print(f"\n\tCopied {src} to {dst}")
 
-    @testbook(
-        "../../demos/talk_paper_demos/Argonne_Talk_2023_May/Argonne_2023_Talk_Figures.ipynb",
-        execute=False,
-        timeout=TB_TIMEOUT,
-    )
-    def test_argonne_talk_2023_figures_notebook(self, tb):
-        # Execute cells up to but not including the stop_notebook cell
-        for i in range(len(self.cells)):
-            if "qp.util.stop_notebook()" not in self.cells[i]["source"]:
-                self.execute_cell(i)
-            else:
-                break  # not running the rest of the notebook depending on umbridge and docker
+    def test_argonne_talk_2023_figures_notebook(self):
+        notebook_path, notebook_dir = self.locate_notebook(
+            "../../demos/talk_paper_demos/Argonne_Talk_2023_May/Argonne_2023_Talk_Figures.ipynb"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            test_path = Path(tmp) / Path(notebook_path).name
+            for name in (test_path.name, "iid_ld.pkl", "ld_parallel.pkl"):
+                shutil.copy2(Path(notebook_dir) / name, Path(tmp) / name)
+            self.run_notebook(
+                test_path,
+                # Cover both decompositions through four time steps for CI.
+                replacements={"m_steps = 7": "m_steps = 3"},
+                stop_at_pattern="qp.util.stop_notebook()",
+            )
+            self.assertTrue((Path(tmp) / "optionpricing.eps").is_file())
 
 
 if __name__ == "__main__":
