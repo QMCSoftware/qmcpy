@@ -26,12 +26,15 @@ from pymc.logprob.utils import get_related_valued_nodes
 from pymc.pytensorf import PointFunc, replace_vars_in_graphs, Function
 from pymc.model.transform.conditioning import remove_value_transforms
 from pymc import Model
+from pymc.distributions.transforms import Ordered, ZeroSumTransform
 
 if int(pymc.__version__.split('.')[0]) != 6:
     raise ImportError(
         f"PyMC {pymc.__version__} is unsupported; PyMCWrapper requires PyMC 6.",
         name="pymc",
     )
+
+_unsupported_transforms = (Ordered, ZeroSumTransform)
 ###### based on `observe` from pymc model/transform/conditioning
 
 def hide( ## tongue in cheek, opposite of `observe`
@@ -559,6 +562,9 @@ class PyMCWrapper(AbstractTrueMeasure):
             unconstrained_samples (bool): (default `False`), if True, samples and weights are returned in unconstrained space.
         """
         self.domain = np.tile([0, 1], (sampler.d, 1))
+        for rv,transform in model.rvs_to_transforms.items():
+            if isinstance(transform,_unsupported_transforms):
+                raise ValueError(f"PyMCWrapper: model contains unsupported transform {transform.name} in the {rv.name} random variable.")
 
         if not isinstance(sampler, AbstractDiscreteDistribution):
             if not (
