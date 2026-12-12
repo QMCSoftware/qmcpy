@@ -154,7 +154,7 @@ class BayesianLRCoeffs(AbstractIntegrand):
         """Map combined-output flags onto the individual outputs they require.
 
         Args:
-            is_converged (is_converged: Union[np.ndarray, None]): Flags whether the combined outputs are converged.
+            is_converged (Union[np.ndarray, None]): Flags whether the combined outputs are converged.
             **kwargs (np.ndarray):
 
         Returns:
