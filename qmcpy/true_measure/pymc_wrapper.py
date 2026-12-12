@@ -582,6 +582,9 @@ class PyMCWrapper(AbstractTrueMeasure):
             self.model = remove_value_transforms(copy(self.model)) # transforms are used in MCMC to sample in unconstrained (transformed) space. for QMC we get rid of this
         # potentially new ordering of the model random variables
         self.rv_order = {rv.name: ind for ind, rv in zip(range(len(self.model.basic_RVs)), self.model.basic_RVs)}
+        if len(self.model.potentials) > 0:
+            warnings.warn("PyMCWrapper: dropping potential terms from model. Potentials are not used during QMC sampling.",
+                          UserWarning)
         self.model.potentials = pymc.util.treelist() # make sure we are not getting potentials into the logpdf
         self.icdf = compile_icdf(self.model)
         self.logpdf = compile_vectorized_logp(self.model, point_fn=False, jacobian=self.unconstrained_samples)

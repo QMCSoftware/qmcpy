@@ -264,5 +264,16 @@ class TestPyMC(unittest.TestCase):
                 tm = self._make_pymcwrapper(model_dict)
                 self.assertEqual(tm.range.shape, (model_dict["dims"], 2))
 
+
+    def test_warn_dropping_potentials(self):
+        import pymc
+        import pytensor.tensor as pt
+        from qmcpy import PyMCWrapper
+        with pymc.Model() as potentials_model:
+            x = pymc.Normal("x", mu=0.0, sigma=1.0)
+            pymc.Potential("potential", pt.exp(x))
+        with self.assertWarnsRegex(UserWarning, r'.*dropping potential.*'):
+            PyMCWrapper(self._make_sampler(1), potentials_model)
+        
 if __name__ == "__main__":
     unittest.main()
