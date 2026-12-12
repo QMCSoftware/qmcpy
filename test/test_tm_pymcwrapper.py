@@ -264,6 +264,21 @@ class TestPyMC(unittest.TestCase):
                 tm = self._make_pymcwrapper(model_dict)
                 self.assertEqual(tm.range.shape, (model_dict["dims"], 2))
 
+    def test_reject_unsupported_transforms(self):
+        import pymc
+        from pymc.distributions.transforms import ordered, ZeroSumTransform
+        from qmcpy import PyMCWrapper
+        with pymc.Model() as ordered_transform_model:
+            pymc.Normal("x", mu=np.array([0.0, 0.0]), sigma=np.array([1.0, 2.0]),
+                        transform=ordered)
+        with self.assertRaisesRegex(ValueError, r".*unsupported transform.*"):
+            PyMCWrapper(self._make_sampler(2), ordered_transform_model)
+
+        with pymc.Model() as zerosum_transform_model:
+            pymc.Normal("x", mu=np.array([0.0, 0.0]), sigma=np.array([1.0, 2.0]),
+                        transform=ZeroSumTransform([-1]))
+        with self.assertRaisesRegex(ValueError, r".*unsupported transform.*"):
+            PyMCWrapper(self._make_sampler(2), zerosum_transform_model)
 
     def test_warn_dropping_potentials(self):
         import pymc
