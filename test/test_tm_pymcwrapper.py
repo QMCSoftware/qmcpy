@@ -289,6 +289,6 @@ class TestPyMC(unittest.TestCase):
             pymc.Potential("potential", pt.exp(x))
         with self.assertWarnsRegex(UserWarning, r'.*dropping potential.*'):
             PyMCWrapper(self._make_sampler(1), potentials_model)
-        
+
 if __name__ == "__main__":
     unittest.main()
