@@ -17,11 +17,15 @@ def _comb_flags_depracate(is_converged: Union[None, np.ndarray], **kwargs: np.nd
     Raise depracation warning for old code using comb_flags and return value passed by user.
     This is a no-op if `is_converged` was used and raises `TypeError` if both were passed in.
     """
+    allowed_kwargs = ["comb_flags"]
+    bad_kwargs = [k for k in kwargs.keys() if k not in allowed_kwargs]
+    if bad_kwargs:
+        raise ParameterError(f"dependency: parameters {bad_kwargs} not supported")
     if "comb_flags" in kwargs:
         warnings.warn(
             "'comb_flags' is deprecated; use 'is_converged' instead.",
             DeprecationWarning,
-            stacklevel=2,
+            stacklevel=3,
         )
         if is_converged is not None:
             raise TypeError("Cannot specify both 'comb_flags' and 'is_converged'")
@@ -375,7 +379,7 @@ class AbstractIntegrand(object):
         combined integrands have converged.
 
         qmcpy-2.5: `comb_flags` parameter is replaced by `is_converged` with the same functionality, but clearer meaning.
-                   Existing code using `comb_flags` as a keyword will raise `DepracationWarning` to warn of future depracation of
+                   Existing code using `comb_flags` as a keyword will raise `DeprecationWarning` to warn of future depracation of
                    such usage.
 
         Args:

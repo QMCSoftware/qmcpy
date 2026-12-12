@@ -15,6 +15,7 @@ from qmcpy import (
     Kumaraswamy,
     Linear0,
     Multimodal2d,
+    SensitivityIndices,
     Sin1d,
     stopping_criterion,
     Uniform,
@@ -44,13 +45,25 @@ class TestIntegrand(unittest.TestCase):
         sampler = DigitalNetB2(2, seed=7)
         flags = np.array([True, False])
         custom = CustomFun(Uniform(sampler), lambda x: x.T, dimension_indv=(2,))
-        for integrand in (custom, BoxIntegral(sampler, s=[1, 2])):
+        bayeslrcoeffs = BayesianLRCoeffs(
+            DigitalNetB2(3, seed=7),
+            feature_array=np.arange(8).reshape((4, 2)),
+            response_vector=[0, 0, 1, 1],
+        )
+        for integrand in (custom, BoxIntegral(sampler, s=[1, 2]),
+                          SensitivityIndices(custom), bayeslrcoeffs):
             with self.subTest(integrand=type(integrand).__name__+" no input"):
                 with self.assertRaisesRegex(TypeError, "convergence flags missing"):
                     integrand.dependency()
-        with self.subTest(integrand=type(integrand).__name__+" misspelled input"):
-            with self.assertRaisesRegex(TypeError, "convergence flags missing"):
-                integrand.dependency(is_convereged=flags)
+            with self.subTest(integrand=type(integrand).__name__+" misspelled input"):
+                with self.assertRaisesRegex(ParameterError, "not supported"):
+                    integrand.dependency(is_convereged=flags)
+            with self.subTest(integrand=type(integrand).__name__+" both given"):
+                with self.assertRaisesRegex(TypeError, "Cannot specify both"):
+                    integrand.dependency(is_converged=flags, comb_flags=flags)
+            with self.subTest(integrand=type(integrand).__name__+" both given w misspell"):
+                with self.assertRaisesRegex(ParameterError, "not supported"):
+                    integrand.dependency(is_converged=flags, is_convereged=flags)
 
     def test_chained_true_measure_uses_full_recursive_transform(self):
         inner = Uniform(DigitalNetB2(1, seed=7), 0.25, 0.75)
