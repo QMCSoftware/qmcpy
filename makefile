@@ -925,16 +925,15 @@ strip_notebook_execution_metadata:
 # instead runs read-only formatting checks and the two strict checks that
 # catch the most common recurring mistakes (a notebook saved
 # without being fully re-run; a citation added without updating
-# References, or vice versa), scoped to files changed relative to develop,
-# in STRICT mode: a check that can only fail because of something this
-# branch actually introduced. It then runs `make check` for broad visibility.
+# References, or vice versa), strictly on changed files. Bases default to develop;
+# the hook uses outgoing refs. `make check` then gives whole-repo feedback.
 # Static checks run first (seconds) so a doc mistake fails fast before paying
 # for the slower test suite below.
 prepush:
 	@time $(MAKE) check_format
 	@echo
 	@echo "$(RULE)"
-	@echo "make prepush: enforcing on files changed relative to develop"
+	@echo "make prepush: enforcing on changed notebooks and references"
 	@echo "$(RULE)"
 	@time $(MAKE) check_notebook_execution_changed STRICT=--strict
 	@time $(MAKE) check_ref_style_changed STRICT=--strict

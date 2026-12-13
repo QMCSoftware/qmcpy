@@ -413,12 +413,18 @@ def _notebook_markdown_cells(notebook):
             yield idx, cell
 
 
+def _notebook_source_lines(cell):
+    """Normalize either notebook source representation to a list of lines."""
+    source = cell.get("source", [])
+    return source.splitlines(keepends=True) if isinstance(source, str) else source
+
+
 def check_notebook_file(path):
     notebook = json.loads(path.read_text(encoding="utf-8"))
     findings = []
     sections_by_cell = []  # (idx, section)
     for idx, cell in _notebook_markdown_cells(notebook):
-        lines = cell.get("source", [])
+        lines = _notebook_source_lines(cell)
         for section in _find_sections_in_lines(lines, is_docstring=False):
             for lineno, cat, detail in _check_section(path, section):
                 findings.append((f"cell {idx}, line {lineno}", cat, detail))
@@ -434,7 +440,7 @@ def check_notebook_file(path):
     scan_lines = []
     for idx, cell in _notebook_markdown_cells(notebook):
         cell_lines = []
-        for j, line in enumerate(cell.get("source", [])):
+        for j, line in enumerate(_notebook_source_lines(cell)):
             if (idx, j + 1) not in definition_locs:
                 cell_lines.append((f"cell {idx}, line {j + 1}", line))
         # Markdown fences cannot span notebook cells, so reset fence state
@@ -448,10 +454,10 @@ def fix_notebook_file(path):
     notebook = json.loads(path.read_text(encoding="utf-8"))
     changed = False
     for _, cell in _notebook_markdown_cells(notebook):
-        lines = cell.get("source", [])
+        lines = _notebook_source_lines(cell)
         new_lines, cell_changed = _fix_lines(lines, is_docstring=False)
         if cell_changed:
-            cell["source"] = new_lines
+            cell["source"] = "".join(new_lines) if isinstance(cell.get("source"), str) else new_lines
             changed = True
     if changed:
         # ensure_ascii=False: keep existing unicode bytes as-is (matches how

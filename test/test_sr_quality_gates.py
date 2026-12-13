@@ -81,6 +81,7 @@ class TestQualityGates(unittest.TestCase):
                 ["sh", str(REPO_ROOT / ".githooks/pre-push")],
                 cwd=REPO_ROOT,
                 env=env,
+                stdin=subprocess.DEVNULL,
             )
 
         self.assertEqual(result.returncode, 17)
@@ -130,6 +131,7 @@ class TestQualityGates(unittest.TestCase):
                 ("undefined-citation", 1, True),
             ):
                 with self.subTest(category=category):
+                    git("checkout", "-q", "-B", "develop", "HEAD")
                     notebook.write_text(json.dumps({"cells": [{
                         "cell_type": "code", "source": ["1 + 1"], "outputs": [],
                         "execution_count": count,
@@ -137,20 +139,24 @@ class TestQualityGates(unittest.TestCase):
                     reference.write_text("See [1].\n" if citation else "Example.\n", encoding="utf-8")
                     git("add", ".")
                     git("commit", "-qm", "example")
+                    head = git("rev-parse", "HEAD")
+                    hook = ["sh", str(REPO_ROOT / ".githooks/pre-push"), "origin"]
                     commands = [
-                        (["bash", "-c", script], base),  # push to develop
-                        (["bash", "-c", script], ""),
-                        (["bash", "-c", script], "0" * 40),
-                        (["sh", str(REPO_ROOT / ".githooks/pre-push")], base),
+                        (["bash", "-c", script], base, ""),  # push to develop
+                        (hook, base, f"refs/heads/develop {head} refs/heads/develop {base}\n"),
+                        (["bash", "-c", script], "", ""),
+                        (["bash", "-c", script], "0" * 40, ""),
+                        (hook, base, f"refs/heads/feature {head} refs/heads/feature {base}\n"),
+                        (hook, base, f"refs/heads/feature {head} refs/heads/feature {'0' * 40}\n"),
                     ]
-                    for index, (command, comparison) in enumerate(commands):
-                        if index == 1:
+                    for index, (command, comparison, updates) in enumerate(commands):
+                        if index == 2:
                             git("branch", "-f", "feature", "HEAD")
                             git("checkout", "-q", "feature")
                             git("branch", "-f", "develop", base)
                         result = subprocess.run(
                             command, cwd=repo, env=dict(env, QUALITY_BASE=comparison),
-                            capture_output=True, text=True,
+                            input=updates, capture_output=True, text=True,
                         )
                         self.assertEqual(result.returncode == 0, category is None, result.stdout + result.stderr)
                         if category:
@@ -158,6 +164,18 @@ class TestQualityGates(unittest.TestCase):
                     self.assertEqual(git("status", "--porcelain"), "")
                     git("branch", "-f", "develop", "HEAD")
                     git("checkout", "-q", "develop")
+            result = subprocess.run(
+                hook, cwd=repo, env=env, capture_output=True, text=True,
+                input=f"(delete) {'0' * 40} refs/heads/feature {head}\n",
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(result.stdout, "")
+            result = subprocess.run(
+                hook, cwd=repo, env=env, capture_output=True, text=True,
+                input=f"refs/heads/other {base} refs/heads/other {'0' * 40}\n",
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("check out", result.stderr)
 
 
 if __name__ == "__main__":

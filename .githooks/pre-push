@@ -4,4 +4,24 @@
 # (git won't auto-enable hooks from a cloned repo for security reasons, so
 # every contributor who wants this needs to run that command themselves.)
 
-make prepush
+set -e
+
+zero=0000000000000000000000000000000000000000
+has_updates=false
+# Git supplies: local ref, local object, remote ref, remote object.
+while read -r local_ref local_oid remote_ref remote_oid; do
+    has_updates=true
+    [ "$local_oid" != "$zero" ] || continue  # Deleted ref.
+    if [ "$(git rev-parse "$local_oid^{commit}")" != "$(git rev-parse HEAD)" ]; then
+        echo "pre-push: check out $local_ref to check its files before pushing." >&2
+        exit 1
+    fi
+    base=$remote_oid
+    # New branches use their merge base with remote develop.
+    [ "$base" != "$zero" ] ||
+        base=$(git merge-base "$local_oid" "refs/remotes/${1:-origin}/develop")
+    make prepush NOTEBOOK_EXECUTION_DIFF_BASE="$base" REFERENCES_STYLE_DIFF_BASE="$base" </dev/null
+done
+
+# Preserve direct invocation without Git's ref-update input.
+[ "$has_updates" = true ] || make prepush

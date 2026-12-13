@@ -1,9 +1,11 @@
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 from pathlib import Path
 import tempfile
 import unittest
 
-from scripts.check_ref_style import check_markdown_file, check_notebook_file
+from scripts.check_ref_style import check_markdown_file, check_notebook_file, fix_notebook_file, main
 
 
 class TestCheckRefStyle(unittest.TestCase):
@@ -64,6 +66,40 @@ class TestCheckRefStyle(unittest.TestCase):
             )
 
             self.assertEqual(check_notebook_file(path), [])
+
+    def test_notebook_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "example.ipynb"
+            for as_string in (False, True):
+                for citation, expected in ((1, []), (2, ["undefined-citation", "unused-reference"])):
+                    with self.subTest(as_string=as_string, citation=citation):
+                        text = f"See [{citation}].\n\n## References\n\n[1] A. Author, Example, 2024.\n"
+                        source = text if as_string else text.splitlines(keepends=True)
+                        notebook = {"cells": [{"cell_type": "markdown", "source": source}]}
+                        path.write_text(json.dumps(notebook), encoding="utf-8")
+                        findings = check_notebook_file(path)
+                        self.assertEqual([finding[1] for finding in findings], expected)
+                        if expected:
+                            self.assertEqual(findings[0][0], "cell 0, line 1")
+                        with redirect_stdout(StringIO()):
+                            status = main([str(path), "--strict"])
+                        self.assertEqual(status, int(bool(expected)))
+
+    def test_notebook_fix_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "example.ipynb"
+            for as_string in (False, True):
+                with self.subTest(as_string=as_string):
+                    text = "See $[1]$.\n\n## References\n\n$[1]$ A. Author, Example, 2024.\n"
+                    source = text if as_string else text.splitlines(keepends=True)
+                    notebook = {"cells": [{"cell_type": "markdown", "source": source}]}
+                    path.write_text(json.dumps(notebook), encoding="utf-8")
+                    self.assertTrue(fix_notebook_file(path))
+                    fixed = json.loads(path.read_text())["cells"][0]["source"]
+                    expected = text.replace("$[1]$", "[1]")
+                    self.assertEqual(fixed, expected if as_string else expected.splitlines(keepends=True))
+                    self.assertEqual(check_notebook_file(path), [])
+                    self.assertFalse(fix_notebook_file(path))
 
 
 if __name__ == "__main__":
