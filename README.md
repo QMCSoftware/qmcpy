@@ -45,9 +45,9 @@ https://doi.org/10.21105/joss.09705
 
 <!-- software citation: written by make qmcpy_bib -->
 ~~~
-Aleksei G. Sorokin, Sou-Cheng T. Choi, Fred J. Hickernell, Jagadeeswaran Rathinavel, Laasya Priya Vemuri, Aadit Jain, Joshua Park, David Zhang, Joshua Herman, Pieterjan Robbe, Lijia Lin, Jiangrui Kang, Samuel Vangu, Dylan Xu, Joseph Coco, Ally Pascual Kwan, Larysa Matiukha, Brandon Sharp, Sanjana Waghray, Abdul-Lateef Haji-Ali, B. P. Gayathri Ananya, Lynn Matar, and Michael J. McCourt,
-QMCPy: A Quasi-Monte Carlo Python Library (versions 1.0 to 2.4). Zenodo, 2026.
-https://doi.org/10.5281/zenodo.3964489
+Sou-Cheng T. Choi, Fred J. Hickernell, Aadit Jain, Jagadeeswaran Rathinavel, Pieterjan Robbe, and Aleksei G. Sorokin,
+QMCPy: A Quasi-Monte Carlo Python Library. 2026.
+https://qmcsoftware.github.io/QMCSoftware/
 ~~~
 <!-- end of software citation -->
 

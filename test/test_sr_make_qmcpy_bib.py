@@ -92,6 +92,14 @@ def seed(cache, versions):
     put(SITE + "/listings.json", [{"listing": "/blogs/index.html", "items": []}])
 
 
+def citation_approval():
+    decisions = {p: {"*": {"add": [], "contributors": [], "group": None, "approved_by": ["reviewer"]}}
+                 for p in ("software", "docs", "blog", "website")}
+    decisions["blog"]["*"].update(add=["Sou-Cheng T. Choi"], count_editors=False)
+    decisions["website"]["*"]["webmasters"] = True
+    return dict(BASE, approvers={p: ["reviewer"] for p in decisions}, decisions=decisions)
+
+
 class TestMakeQmcpyBib(unittest.TestCase):
 
     def test_splits_bylines(self):
@@ -318,13 +326,13 @@ class TestRuns(unittest.TestCase):
     def scratch(self):
         return Path(tempfile.mkdtemp(dir=self.root))
 
-    def run_main(self, *args, repo=None, people=None, cache=None):
+    def run_main(self, *args, repo=None, people=None, cache=None, cache_flags=("--offline",)):
         path = self.scratch() / "people.json"
         path.write_text(json.dumps(people or {"aliases": {"schoi32": "Sou-Cheng T. Choi"}}), encoding="utf-8")
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             code = main(["--repo", str(repo or self.repo), "--people", str(path), "--cache", str(cache or self.cache),
-                         "--offline"] + list(args))
+                         *cache_flags, *args])
         return code, err.getvalue()
 
     def approval(self, commit_id, creators):
@@ -357,11 +365,43 @@ class TestRuns(unittest.TestCase):
                 self.run_main(cache=stale)
             self.assertIn("cached %s predates tag v1.1" % what, str(cm.exception.code))
 
+    def test_refresh_after_deposit(self):
+        cache, out = self.scratch() / "cache", self.scratch() / "q.bib"
+        seed(cache, [(1, "1.0", git_out(self.repo, "rev-parse", "v1.0"))])
+        with mock.patch("scripts.make_qmcpy_bib.download", side_effect=Fetcher(self.cache, offline=True).get) as download:
+            doi = "https://doi.org/10.5281/zenodo.2}"
+            for flags, link in (((), "tree/v1.1}"), (("--refresh",), doi), (("--offline",), doi)):
+                self.assertEqual(self.run_main("--out", str(out), cache=cache, cache_flags=flags)[0], 0)
+                self.assertIn(link, out.read_text(encoding="utf-8"))
+                if not flags:
+                    download.assert_not_called()
+        release = Path(__file__).resolve().parents[1] / "docs/RELEASE.md"
+        self.assertIn("make qmcpy_bib BIB_ARGS=--refresh", release.read_text(encoding="utf-8"))
+
     def test_links_tagged_docs(self):
         folder = self.scratch() / "all"
         self.assertEqual(self.run_main("--release", "all", "--out", str(folder))[0], 0)
         self.assertIn("tree/v1.0/sphinx}", (folder / "qmcpy_v1.0.bib").read_text(encoding="utf-8"))
         self.assertIn(SITE + "/qmcpy/}", (folder / "qmcpy_v1.1.bib").read_text(encoding="utf-8"))
+        self.assertIn("Candidate author lists", (folder / "qmcpy_v1.1.bib").read_text(encoding="utf-8"))
+
+    @unittest.skipUnless(shutil.which("bibtex") and shutil.which("pdflatex"), "needs TeX")
+    def test_combined_bib(self):
+        d = self.scratch()
+        args = ("--cite-file", str(d / "canonical.bib"), "--out", str(d / "release.bib"))
+        self.assertEqual(self.run_main(*args, people=citation_approval())[0], 0)
+        shutil.copyfile(Path(__file__).resolve().parents[1] / "cite_qmcpy.bib", d / "published.bib")
+        latex = ["pdflatex", "-halt-on-error", "s.tex"]
+        for sources in ("published", "canonical,release"):
+            entries = "\n".join((d / (s + ".bib")).read_text(encoding="utf-8") for s in sources.split(","))
+            package = r"\usepackage{url}" if r"\url{" in entries else ""
+            (d / "s.tex").write_text("\\documentclass{article}\n%s\n\\begin{document}\\nocite{*}\\bibliographystyle{plain}"
+                                     "\\bibliography{%s}\\end{document}\n" % (package, sources), encoding="utf-8")
+            for command in (latex, ["bibtex", "s"], latex):
+                subprocess.run(command, cwd=d, check=True, capture_output=True)
+            self.assertNotIn("Warning", (d / "s.blg").read_text(encoding="utf-8"))
+            self.assertEqual((d / "s.bbl").read_text(encoding="utf-8").count("\\bibitem"), len(bib_spans(entries)))
+        self.assertIn(r"\usepackage{url}", CITE_NOTE)
 
     def test_zenodo_needs_approval(self):
         zj, out = self.scratch() / ".zenodo.json", self.scratch() / "q.bib"
@@ -378,19 +418,34 @@ class TestRuns(unittest.TestCase):
     def test_updates_cite_files(self):
         d = self.scratch()
         cite, readme = d / "cite.bib", d / "README.md"
+        args = ("--cite-file", str(cite), "--readme", str(readme))
         cite.write_text(CITE, encoding="utf-8")
         readme.write_text("%s\n%s\n" % (README_START, README_END), encoding="utf-8")
-        code, report = self.run_main("--cite-file", str(cite), "--readme", str(readme))
+        preview, people = d / "preview.bib", citation_approval()
+        software_only = dict(people, decisions={"software": people["decisions"]["software"]})
+        for flag, target, pending in (("--cite-file", cite, software_only), ("--readme", readme, None)):
+            with self.subTest(flag=flag):
+                original = target.read_bytes()
+                code, report = self.run_main(flag, str(target), "--out", str(preview), people=pending)
+                self.assertEqual((code, target.read_bytes(), preview.exists()), (1, original, False))
+                self.assertIn("not approved", report)
+        self.assertEqual(self.run_main("--readme", str(readme), people=software_only)[0], 0)
+        code, report = self.run_main(*args, "--all-contributors", people=people)
         text = cite.read_text(encoding="utf-8")
         self.assertEqual(code, 0)
+        self.assertIn("@misc{QMCPy,\n  author = {Choi, Sou-Cheng T. and Sorokin, Aleksei G.}", text)
         self.assertIn(OTHER, text)
         self.assertIn(JOSS, text)
         self.assertIn(r"(versions 1.0 to 1.1)}," + "\n  howpublished = {Python software, Zenodo, \\url{https://doi.org/10.5281/zenodo.3964489}}", text)
         self.assertIn("\nSou-Cheng T. Choi and Aleksei G. Sorokin,\n", readme.read_text(encoding="utf-8"))
         self.assertNotIn("qmcpy_v1.1.bib", report)
+        approved_readme = readme.read_bytes()
+        self.assertEqual(self.run_main(*args, "--all-contributors", "--out", str(preview), people=people)[0], 0)
+        self.assertEqual((cite.read_text(encoding="utf-8"), readme.read_bytes()), (text, approved_readme))
+        self.assertIn("Ding, Yuhan", preview.read_text(encoding="utf-8").split("  title =", 1)[0])
         cite.write_text(CITE, encoding="utf-8")
         readme.write_text("no markers\n", encoding="utf-8")
-        code, report = self.run_main("--cite-file", str(cite), "--readme", str(readme))
+        code, report = self.run_main(*args, people=people)
         self.assertEqual((code, cite.read_text(encoding="utf-8")), (1, CITE))
         with self.assertRaises(SystemExit):
             self.run_main("--release", "v1.0", "--cite-file", str(cite))

@@ -41,11 +41,10 @@ GITHUB = "QMCSoftware/qmcpy"
 RELEASES = "https://api.github.com/repos/%s/releases?per_page=100" % GITHUB
 SITE = "https://qmcsoftware.org"
 KEYS = {"software": "QMCPy2020a", "docs": "QMCPyDocs", "blog": "QMCBlog", "website": "QMCPyWebsite"}
-CITE_KEYS = dict(KEYS, software="QMCPy")
+CITE_KEYS = {p: "QMCPy" if p == "software" else key + "Canonical" for p, key in KEYS.items()}
 FIRST_VERSION = "1.0"  # the cite file's software entry names versions 1.0 to the newest (maintainers' choice)
-CITE_NOTE = ("% make qmcpy_bib writes the JOSS paper Sorokin2026 and the entries QMCPy, QMCPyDocs, QMCBlog, and\n"
-             "% QMCPyWebsite (docs/citing.md). Change their authors in scripts/qmcpy_people.json, not here.\n"
-             "% It keeps any other entries as they are.")
+CITE_NOTE = ("% make qmcpy_bib uses the approvals in scripts/qmcpy_people.json (docs/citing.md).\n"
+             r"% Load \usepackage{url} or hyperref for entries containing \url.")
 JOSS = """@article{Sorokin2026,
   Author = {
     Aleksei G. Sorokin and
@@ -783,8 +782,7 @@ def main(argv=None):
     ap.add_argument("--zenodo-json", metavar="PATH",
                     help="also write the approved Zenodo creators of the newest requested release (.zenodo.json)")
     ap.add_argument("--cite-file", metavar="PATH",
-                    help="update the QMCPy, QMCPyDocs, QMCBlog, and QMCPyWebsite entries of this .bib file "
-                         "(cite_qmcpy.bib) for the newest release, and keep its other entries")
+                    help="update the approved entries for the newest release in cite_qmcpy.bib or another .bib file")
     ap.add_argument("--readme", metavar="PATH", help="update the software citation between the markers of this file (README.md)")
     args = ap.parse_args(argv)
 
@@ -818,6 +816,8 @@ def main(argv=None):
     if (args.cite_file or args.readme) and wanted[-1] != newest:
         ap.error("--cite-file and --readme need the newest release, %s, or a release candidate" % newest)
     per_release = args.out or args.release == "all" or not (args.cite_file or args.readme)
+    canonical_options = (ap.parse_args([]), {})
+    author_options = (args, renames) if per_release else canonical_options
     when = dict(line.split() for line in git(repo, "for-each-ref", "--format=%(refname:short) %(creatordate:unix)", "refs/tags/").splitlines())
     times = {t: int(when[t]) for t in tags if t in when}
     late, late_gh = stale_index(fetch, times), stale_index(fetch, times, RELEASES)
@@ -832,15 +832,22 @@ def main(argv=None):
     first = FIRST_VERSION
     for tag in wanted:
         rel = build_release(tag, repo, people, commits, found, gh, newest, is_tag=not candidate)
-        fields, software, lines, open_ = render(rel, people, args, renames, posts if tag == newest else None)
+        fields, software, lines, open_ = render(rel, people, *author_options, posts=posts if tag == newest else None)
         report += lines
         if args.strict and open_:
             blocked.append("open decisions for " + tag)
-        head = ("%% QMCPy citation entries for %s (commit %s), written by scripts/make_qmcpy_bib.py.\n"
+        head = ("%% QMCPy citation candidates for %s (commit %s), written by scripts/make_qmcpy_bib.py.\n"
                 "%% Rules in docs/citing.md. \\url needs the url or hyperref package.\n\n" % (tag, rel["commit"][:8]))
+        if open_:
+            head += "% Candidate author lists pending maintainer approval.\n\n"
         if per_release:
             outputs.append((folder / ("qmcpy_%s.bib" % tag) if folder else Path(args.out or "qmcpy_%s.bib" % tag),
                             head + "\n".join(bib_entry(KEYS[p], *f) for p, f in fields.items())))
+        if tag == newest and (args.cite_file or args.readme):
+            if open_ and (args.cite_file or "software" in open_):
+                blocked.append("citation author lists are not approved for " + tag)
+            elif per_release:
+                fields, software, _, _ = render(rel, people, *canonical_options, posts=posts)
         if tag == newest and args.cite_file:
             path = Path(args.cite_file)
             try:
