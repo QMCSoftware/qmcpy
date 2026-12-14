@@ -2222,8 +2222,11 @@ class TestResumeFeature(unittest.TestCase):
                 f = FinancialOption(_TM)
                 _, old = _SC(f, abs_tol=.1, levels_min=2, levels_max=5).integrate()
                 old_rows = len(old.iteration_history)
-                if "rmse_estimate" in old.iteration_history._columns.keys():
-                    del old.iteration_history._columns["rmse_estimate"] # absent in histories saved on develop
+                if "rmse_estimate" in old.iteration_history._columns.keys() or hasattr(old, "rmse_estimate"):
+                    if "rmse_estimate" in old.iteration_history._columns:
+                        del old.iteration_history._columns["rmse_estimate"] # absent in histories saved on develop
+                    if hasattr(old, "rmse_estimate"):
+                        del old.rmse_estimate # absent in data saved on develop
                     rule = _SC(f, abs_tol=.01, levels_min=2, levels_max=5)
                     _, new = rule.integrate(resume=old)
                     history = new.iteration_history

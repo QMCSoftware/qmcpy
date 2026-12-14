@@ -34,6 +34,14 @@ _ITERATION_HISTORY_COLUMNS = (
     "printed",
 )
 
+_ERROR_FIELDS = ["bound_diff", "comb_bound_diff", "bound_half_width", "rmse_estimate"]
+def _set_dummy_error_fields(data):
+    cond = lambda data, col: hasattr(data, col) and getattr(data, col) is not None
+    if len([getattr(data, err_col) for err_col in _ERROR_FIELDS if cond(data, err_col)]) == 0:
+        # set dummy values for errors so diagnostics can print
+        for err_col in _ERROR_FIELDS:
+            setattr(data, err_col, 0.0)
+    return data
 
 class _IterationHistoryTable(object):
     """Column-oriented storage for iteration trace rows."""
@@ -201,9 +209,10 @@ def _fill_data_from_stopping_criterion(data, stopping_criterion):
                 getattr(stopping_criterion, "rmse_tol"),
             )
         )
-    for attr in ["bound_diff", "comb_bound_diff", "bound_half_width", "rmse_estimate"]:
+    for attr in _ERROR_FIELDS:
         if getattr(data, attr, None) is None and hasattr(stopping_criterion, attr):
             setattr(data, attr, getattr(stopping_criterion, attr))
+    data = _set_dummy_error_fields(data)
     return data
 
 
@@ -459,13 +468,7 @@ def _print_iteration_log(
         for offset, index in enumerate(indices):
             stage, data = _build_history_data(history, index, stopping_criterion)
             if stopping_criterion is not None:
-                # fill missing error estimates
-                cond = lambda data, col: hasattr(data, col) and getattr(data, col) is not None
-                error_fields = ["bound_diff", "comb_bound_diff", "bound_half_width", "rmse_estimate"]
-                if len([getattr(data, err_col) for err_col in error_fields if cond(data, err_col)]) == 0:
-                    # set dummy values for errors so diagnostics can print
-                    for err_col in error_fields:
-                        setattr(data, err_col, 0.0)
+                data = _set_dummy_error_fields(data) 
             _print_diagnostic(
                 stage,
                 data,
