@@ -458,6 +458,14 @@ def _print_iteration_log(
             print(f"=== {label} iteration log ===")
         for offset, index in enumerate(indices):
             stage, data = _build_history_data(history, index, stopping_criterion)
+            if stopping_criterion is not None:
+                # fill missing error estimates
+                cond = lambda data, col: hasattr(data, col) and getattr(data, col) is not None
+                error_fields = ["bound_diff", "comb_bound_diff", "bound_half_width", "rmse_estimate"]
+                if len([getattr(data, err_col) for err_col in error_fields if cond(data, err_col)]) == 0:
+                    # set dummy values for errors so diagnostics can print
+                    for err_col in error_fields:
+                        setattr(data, err_col, 0.0)
             _print_diagnostic(
                 stage,
                 data,

@@ -238,59 +238,6 @@ class TestAbstractStoppingCriterion(unittest.TestCase):
         self.assertNotIn("n_min", output)
         self.assertNotIn("xfull.shape", output)
 
-    def test_resume_trace_iter_count(self):
-        logger = _IterationTraceLogger(
-            type(
-                "SC",
-                (),
-                {
-                    "trace_iterations": True,
-                    "trace_label": "resume-test",
-                    "verbose": True,
-                },
-            )()
-        )
-        data = type(
-            "Data",
-            (),
-            {
-                "_iter_count": 6,
-                "solution": [1.25],
-                "n_total": 16,
-                "n_min": 8,
-                "m": 13,
-                "xfull": np.zeros((16, 2)),
-                "abs_tol": 1e-3,
-                "bound_diff": np.array([1e-5]),
-                "non_conv_ind": 0,
-            },
-        )()
-        stream = io.StringIO()
-        with redirect_stdout(stream):
-            logger.resume(data, step_value=13)
-            # Simulate new samples being drawn: update n_total so state differs
-            data.n_total = 20
-            data.xfull = np.zeros((20, 2))
-            logger.iteration(data, step_value=14)
-        output = stream.getvalue()
-        self.assertRegex(output, r"RESUME\s+6\s+1\.2500000\s+1\.000e-05\s+0\s+8\s+16\s+13")
-        self.assertNotIn("RESUME       None", output)
-        self.assertRegex(output, r"ITER\s+7\s+1\.2500000\s+1\.000e-05\s+0\s+8\s+20\s+14")
-
-    def test_resume_missing_data_fields(self):
-        f = Keister(DigitalNetB2(2, seed=7))
-        _, old = CubQMCNetG(f, abs_tol=.01).integrate()
-        old_rows = len(old.iteration_history)
-        del old.iteration_history._columns["non_conv_ind"]  # absent in histories saved on develop
-        rule = CubQMCNetG(f, abs_tol=.001)
-        _, new = rule.integrate(resume=old)
-        history = new.iteration_history
-        self.assertTrue(new.comb_flags)
-        self.assertGreater(new.n_total, old.n_total)
-        self.assertEqual(len(history["non_conv_ind"]), len(history))
-        self.assertEqual(history["non_conv_ind"][:old_rows], [None] * old_rows)
-        self.assertIn("RESUME", rule.format_iteration_log(printed_only=False))
-
     def test_trace_history_marks_flushed_rows(self):
         logger = _IterationTraceLogger(
             type(
@@ -2216,6 +2163,76 @@ class TestResumeFeature(unittest.TestCase):
             )
             self.assertFalse(repeated_previous_sample)
 
+    def test_resume_trace_iter_count(self):
+        logger = _IterationTraceLogger(
+            type(
+                "SC",
+                (),
+                {
+                    "trace_iterations": True,
+                    "trace_label": "resume-test",
+                    "verbose": True,
+                },
+            )()
+        )
+        data = type(
+            "Data",
+            (),
+            {
+                "_iter_count": 6,
+                "solution": [1.25],
+                "n_total": 16,
+                "n_min": 8,
+                "m": 13,
+                "xfull": np.zeros((16, 2)),
+                "abs_tol": 1e-3,
+                "bound_diff": np.array([1e-5]),
+                "non_conv_ind": 0,
+            },
+        )()
+        stream = io.StringIO()
+        with redirect_stdout(stream):
+            logger.resume(data, step_value=13)
+            # Simulate new samples being drawn: update n_total so state differs
+            data.n_total = 20
+            data.xfull = np.zeros((20, 2))
+            logger.iteration(data, step_value=14)
+        output = stream.getvalue()
+        self.assertRegex(output, r"RESUME\s+6\s+1\.2500000\s+1\.000e-05\s+0\s+8\s+16\s+13")
+        self.assertNotIn("RESUME       None", output)
+        self.assertRegex(output, r"ITER\s+7\s+1\.2500000\s+1\.000e-05\s+0\s+8\s+20\s+14")
+
+    def test_resume_missing_data_fields(self):
+        f = Keister(DigitalNetB2(2, seed=7))
+        _, old = CubQMCNetG(f, abs_tol=.01).integrate()
+        old_rows = len(old.iteration_history)
+        del old.iteration_history._columns["non_conv_ind"]  # absent in histories saved on develop
+        rule = CubQMCNetG(f, abs_tol=.001)
+        _, new = rule.integrate(resume=old)
+        history = new.iteration_history
+        self.assertTrue(new.comb_flags)
+        self.assertGreater(new.n_total, old.n_total)
+        self.assertEqual(len(history["non_conv_ind"]), len(history))
+        self.assertEqual(history["non_conv_ind"][:old_rows], [None] * old_rows)
+        self.assertIn("RESUME", rule.format_iteration_log(printed_only=False))
+
+    def test_resume_missing_rmse_estimate_MLMC(self):
+        for _SC, _TM in zip([CubMLMCCont, CubMLQMCCont], [IIDStdUniform(2, seed=7), DigitalNetB2(2, replications=8, seed=7)]):
+            with self.subTest(stopping_criteria=str(_SC)):
+                f = FinancialOption(_TM)
+                _, old = _SC(f, abs_tol=.1, levels_min=2, levels_max=5).integrate()
+                old_rows = len(old.iteration_history)
+                if "rmse_estimate" in old.iteration_history._columns.keys():
+                    del old.iteration_history._columns["rmse_estimate"] # absent in histories saved on develop
+                    rule = _SC(f, abs_tol=.01, levels_min=2, levels_max=5)
+                    _, new = rule.integrate(resume=old)
+                    history = new.iteration_history
+                    self.assertGreater(new.n_total, old.n_total)
+                    self.assertEqual(len(history["rmse_estimate"]), len(history))
+                    self.assertEqual(history["rmse_estimate"][:old_rows], [None] * old_rows)
+                    self.assertIn("RESUME", rule.format_iteration_log(printed_only=False))
+                else:
+                    self.skipTest(f"rmse_estimate not present in {_SC} history on current version")
 
 ########################################################################
 # Resume Validation Helper Tests
