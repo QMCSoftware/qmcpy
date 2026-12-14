@@ -10,6 +10,7 @@ class NotebookTests(BaseNotebookTest):
             "pm.sample()": "pm.sample(draws=10, tune=10)",
             "pm.sample(initvals=": "pm.sample(draws=10, tune=10, initvals=",
             "n_replications=2**7": "n_replications=2",
+            "pm.ADVI().fit(n=20000, obj_n_mc=10)": "pm.ADVI().fit(n=10, obj_n_mc=10)"
         }
         self.run_notebook(notebook_path, replacements)
 
