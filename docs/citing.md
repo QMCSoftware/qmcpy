@@ -51,7 +51,7 @@ The people file holds one decision record per product (`software`, `docs`, `blog
 
 Zenodo reads `.zenodo.json` from the tagged commit before `CITATION.cff`. Without software approval, `--zenodo-json` exits with an error, writes nothing, and prints the proposed decisions, commit, and creators. Follow the approval and tagging steps in the [Release Manual](RELEASE.md#citations-and-zenodo-metadata).
 
-The script counts commits through the approved commit and checks that the computed creators match the approved list. Later changes may touch only `.zenodo.json`, `scripts/qmcpy_people.json`, `cite_qmcpy.bib`, and `README.md`. Other changes require fresh approval. Author options such as `--all-contributors` apply only to per-release candidate files.
+Before updating the canonical BibTeX, README, or Zenodo metadata, the script checks the approved candidate commit and ordered list of software creators. It counts contributions through that commit. Later commits may touch only `.zenodo.json`, `scripts/qmcpy_people.json`, `cite_qmcpy.bib`, and `README.md`. Editing any other file requires fresh approval, even if the edit is later reverted. Author options such as `--all-contributors` apply only to per-release candidate files.
 
 For an already published release such as v2.4, use the printed record to edit the Zenodo deposit by hand. To update only the local citations, run `make qmcpy_bib` without `--zenodo-json`.
 

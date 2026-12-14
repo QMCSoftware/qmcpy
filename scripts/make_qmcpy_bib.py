@@ -332,8 +332,12 @@ def approved_base(repo, rec, head):
     if subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", approved, head],
                       capture_output=True, check=False).returncode:
         return head, None
-    changed = git(repo, "diff", "--name-only", approved, head).split()
-    return (head if set(changed) - APPROVAL_FILES else approved), changed
+    history = f"{approved}..{head}"
+    changed = set(git(repo, "log", "--format=", "--name-only", "--no-renames", "-c", history).splitlines())
+    # A merge may take a file verbatim from another parent. Compare its result to the approved tree.
+    for merge in git(repo, "rev-list", "--ancestry-path", "--merges", history).splitlines():
+        changed.update(git(repo, "diff", "--name-only", "--no-renames", approved, merge).splitlines())
+    return (head if changed - APPROVAL_FILES else approved), sorted(changed)
 
 
 def parse_log(text, people):
@@ -451,9 +455,9 @@ def match_deposits(tags, commits, deps):
     found, unmatched = {t: [] for t in tags}, []
     for dep in deps:
         md, commit = dep["metadata"], dep.get("_commit")
+        named = labels(dep)
         if commit:
             tagged = [t for t in tags if commits[t] == commit]
-            named = labels(dep)
             hit = [t for t in tagged if all(t.lstrip("v") == v for v in named.values())]
             if hit:
                 found[hit[0]].append((dep, "archive commit"))
@@ -463,10 +467,11 @@ def match_deposits(tags, commits, deps):
             else:
                 unmatched.append((dep, "its archive commit %s is no release tag's commit" % commit[:8]))
             continue
-        hit, how = [t for t in tags if md.get("version") == t], "version field"
+        hit, how = [t for t in tags if md.get("version") in (t, t.lstrip("v"))], "version field"
         if not hit:
-            v = own_version(dep)
-            hit, how = [t for t in tags if v and t.lstrip("v") == v], "title"
+            hit = [t for t in tags if t.lstrip("v") == named.get("version field")]
+        if not hit:
+            hit, how = [t for t in tags if t.lstrip("v") == named.get("title")], "title"
         if not hit:
             unmatched.append((dep, "its ZIP has no commit ID, and neither its version field nor its title names a release tag"))
         for t in hit:
@@ -862,16 +867,17 @@ def main(argv=None):
                 outputs.append((path, update_readme(path.read_text(encoding="utf-8"), text)))
             except (OSError, ValueError) as e:
                 blocked.append("%s: %s" % (path, e))
-        if args.zenodo_json and tag == wanted[-1]:
+        if tag == wanted[-1] and (args.zenodo_json or args.cite_file or args.readme):
             rec = people.decision("software", tag)
             publish = software_authors(rel, people)
             why = approval_problems(rec, people.approvers.get("software", []), rel["changed"], publish)
             if why:
-                blocked.append("%s is not approved for %s" % (args.zenodo_json, tag))
-                report.append("  %s not approved: %s" % (args.zenodo_json, ", ".join(why)))
+                target = args.zenodo_json or "software citation"
+                blocked.append("%s is not approved for %s" % (target, tag))
+                report.append("  %s not approved: %s" % (target, ", ".join(why)))
                 report.append("  record to approve, under decisions.software in the people file:")
                 report.append(json.dumps({tag: proposal(rec, rel, publish)}, indent=2, ensure_ascii=False))
-            else:
+            elif args.zenodo_json:
                 outputs.append((Path(args.zenodo_json), json.dumps(zenodo_json(rec, people), indent=2, ensure_ascii=False) + "\n"))
     for dep, why in unmatched:
         report.append("Zenodo %s left unmatched: %s" % (dep["doi"], why))

@@ -92,9 +92,11 @@ def seed(cache, versions):
     put(SITE + "/listings.json", [{"listing": "/blogs/index.html", "items": []}])
 
 
-def citation_approval():
+def citation_approval(commit=None):
     decisions = {p: {"*": {"add": [], "contributors": [], "group": None, "approved_by": ["reviewer"]}}
                  for p in ("software", "docs", "blog", "website")}
+    if commit:
+        decisions["software"]["*"].update(commit=commit, creators=["Sou-Cheng T. Choi", "Aleksei G. Sorokin"])
     decisions["blog"]["*"].update(add=["Sou-Cheng T. Choi"], count_editors=False)
     decisions["website"]["*"]["webmasters"] = True
     return dict(BASE, approvers={p: ["reviewer"] for p in decisions}, decisions=decisions)
@@ -227,6 +229,14 @@ class TestMakeQmcpyBib(unittest.TestCase):
                           "v2.3": [20297697, 20276350]})
         self.assertEqual(found["v1.5"][0][1], "title")
         self.assertEqual(unmatched, [])
+
+    def test_version_source(self):
+        tags = {"v2.3": "abcd", "v2.4": "ef01"}
+        for version, title, source in (("2.4", "", "version field"), ("2.4", "v2.3", "version field"),
+                                       ("v9.9", "QMCPy v2.4", "title")):
+            item = deposit(1, ["archive.zip"], version=version, title=title)
+            found, unmatched = match_deposits(list(tags), tags, [item])
+            self.assertEqual((found, unmatched), ({"v2.3": [], "v2.4": [(item, source)]}, []))
 
     def test_leaves_conflicts_unmatched(self):
         deps = [deposit(1, ["QMCSoftware-v2.4.zip"], version="v2.4", commit="cdc0"),
@@ -389,7 +399,7 @@ class TestRuns(unittest.TestCase):
     def test_combined_bib(self):
         d = self.scratch()
         args = ("--cite-file", str(d / "canonical.bib"), "--out", str(d / "release.bib"))
-        self.assertEqual(self.run_main(*args, people=citation_approval())[0], 0)
+        self.assertEqual(self.run_main(*args, people=citation_approval(self.c3))[0], 0)
         shutil.copyfile(Path(__file__).resolve().parents[1] / "cite_qmcpy.bib", d / "published.bib")
         latex = ["pdflatex", "-halt-on-error", "s.tex"]
         for sources in ("published", "canonical,release"):
@@ -421,7 +431,7 @@ class TestRuns(unittest.TestCase):
         args = ("--cite-file", str(cite), "--readme", str(readme))
         cite.write_text(CITE, encoding="utf-8")
         readme.write_text("%s\n%s\n" % (README_START, README_END), encoding="utf-8")
-        preview, people = d / "preview.bib", citation_approval()
+        preview, people = d / "preview.bib", citation_approval(self.c3)
         software_only = dict(people, decisions={"software": people["decisions"]["software"]})
         for flag, target, pending in (("--cite-file", cite, software_only), ("--readme", readme, None)):
             with self.subTest(flag=flag):
@@ -450,6 +460,22 @@ class TestRuns(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.run_main("--release", "v1.0", "--cite-file", str(cite))
 
+    def test_citation_drift(self):
+        d = self.scratch()
+        cite, readme = d / "cite.bib", d / "README.md"
+        cite.write_text(CITE, encoding="utf-8")
+        readme.write_text(f"{README_START}\nold\n{README_END}\n", encoding="utf-8")
+        before = cite.read_bytes(), readme.read_bytes()
+        for change, why in (({"creators": ["Aleksei G. Sorokin", "Sou-Cheng T. Choi"]}, "creators differ"),
+                            ({"commit": "0" * 40}, "not in this release's history")):
+            people = citation_approval(self.c3)
+            people["decisions"]["software"]["*"].update(change)
+            for flags in (("--cite-file", str(cite)), ("--readme", str(readme))):
+                with self.subTest(change=change, flag=flags[0]):
+                    code, report = self.run_main(*flags, people=people)
+                    self.assertEqual((code, cite.read_bytes(), readme.read_bytes()), (1, *before))
+                    self.assertIn(why, report)
+
     def test_candidate_approval(self):
         clone = self.scratch() / "rc"
         subprocess.run(["git", "clone", "-q", self.repo.as_uri(), str(clone)], check=True, capture_output=True)
@@ -458,12 +484,19 @@ class TestRuns(unittest.TestCase):
         zj = clone / ".zenodo.json"
         args = ("--release", "HEAD", "--tag", "v1.2", "--zenodo-json", str(zj), "--out", str(self.scratch() / "q.bib"))
         self.assertEqual(self.run_main(*args, repo=clone, people=people)[0], 0)
-        add_commit(clone, "Aleksei G. Sorokin", 5, {".zenodo.json": zj.read_text(encoding="utf-8"), "cite_qmcpy.bib": "x", "README.md": "x"})
-        self.assertEqual(self.run_main(*args, repo=clone, people=people)[0], 0)
-        add_commit(clone, "Aleksei G. Sorokin", 6, {"c.py": "3"})
-        code, report = self.run_main(*args, repo=clone, people=people)
-        self.assertEqual(code, 1)
-        self.assertIn("change c.py", report)
+        metadata = add_commit(clone, "Aleksei G. Sorokin", 5, {
+            ".zenodo.json": zj.read_text(encoding="utf-8"), "cite_qmcpy.bib": "x", "README.md": "x"})
+        # Merging into the older release branch must retain the approved source.
+        for options, expected in ((("-s", "ours"), 1), ((), 0)):
+            git_out(clone, "checkout", "-q", "--detach", self.c3)
+            git_out(clone, "-c", "user.name=Release", "-c", "user.email=release@example.org", "-c", "commit.gpgsign=false",
+                    "merge", "--no-ff", "-qm", "release", *options, metadata)
+            self.assertEqual(self.run_main(*args, repo=clone, people=people)[0], expected)
+        for day, value in ((6, "3"), (7, "2")):
+            add_commit(clone, "Aleksei G. Sorokin", day, {"b.py": value})
+            code, report = self.run_main(*args, repo=clone, people=people)
+            self.assertEqual(code, 1)
+            self.assertIn("change b.py", report)
 
 
 if __name__ == "__main__":
