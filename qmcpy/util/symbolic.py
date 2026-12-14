@@ -739,7 +739,17 @@ def max_norm(psi_function, dimensions):
         # over silently doing the wrong thing.
         import dis
 
-        return bool(dis.Bytecode(func).exception_entries)
+         bytecode = dis.Bytecode(func)
+         if hasattr(bytecode, "exception_entries"):
+             return bool(bytecode.exception_entries)
+         else:
+             # Backwards compatibility with pre Python 3.11
+             return any(
+                 instruction.opname in (
+                     "SETUP_FINALLY", "SETUP_EXCEPT", "SETUP_WITH", "SETUP_ASYNC_WITH"
+                 )
+                 for instruction in bytecode
+             )
 
     if has_exception_handler(psi_function):
         raise ParameterError("Exceptions as control flow are not supported.")
