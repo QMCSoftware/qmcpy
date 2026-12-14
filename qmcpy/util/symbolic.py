@@ -510,12 +510,16 @@ class SymbolicProxy:
 
 
 class SymbolicInput:
+    """A proxy for a (Data, dimensions) numpy array that gives out
+    SymbolicProxy objects when asked for slices.
+
+    """
     def __init__(self, symbols):
         if isinstance(symbols, int):
             self.symbols = [sp.Symbol(f"x{i}", real=True) for i in range(symbols)]
         else:
             self.symbols = list(symbols)
-        self.shape = (len(self.symbols), 1)
+        self.shape = (1, len(self.symbols))
 
     def __getitem__(self, key):
         # Support the x[:, 0] convention.  Return a proxy so comparisons
@@ -727,6 +731,8 @@ def symbolic_to_maximum(psi, x):
 
 
 # TODO: Give this a better name
+# TODO: Split this interface into three parts, so that the user can
+# choose to only take one of the two paths. (to_symbolic, max, norm)
 def max_norm(psi_function, dimensions):
     def has_exception_handler(func):
         # I'm not a fan of inspecting the function; but, I prefer it

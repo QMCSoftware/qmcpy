@@ -55,10 +55,11 @@ license = {file = "LICENSE"}
 dynamic = ["version"]
 # Deliberate QMCPy support-policy floor, not a source-language or transitive
 # dependency floor. CI verifies the built wheel on 3.9; see CONTRIBUTING.md.
-requires-python = ">= 3.9"
+requires-python = ">= 3.11"
 dependencies = [
     "numpy >= 1.17.0",
     "scipy >= 1.1.0",
+    "sympy >= 1.14.0",
     "qmctoolscl >= 1.2.1",
     ]
 
