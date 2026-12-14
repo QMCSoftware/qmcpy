@@ -58,6 +58,25 @@ class MultilevelBiasEstimateTest(unittest.TestCase):
                 expected = means[-1] / (2**alpha - 1)
                 self.assertAlmostEqual(float(sc._bias(data, levels - 1)), expected, places=12)
 
+    def test_mlmc_bias_estimate(self):
+        # CubMLMC uses the max over the three finest corrections extrapolated to
+        # level L (Giles 2015, Sec. 3.1); data.levels is the finest level index.
+        sc = CubMLMC(FinancialOption(IIDStdUniform(seed=7)), abs_tol=1e-2)
+        for alpha in [1.0, 1.5, 2.0]:
+            for finest in [3, 5]:
+                with self.subTest(alpha=alpha, finest=finest, case="geometric"):
+                    means = self._level_means(finest + 1, alpha)
+                    data = SimpleNamespace(levels=finest, mean_level=means, alpha=alpha)
+                    expected = means[-1] / (2**alpha - 1)
+                    self.assertAlmostEqual(float(sc._bias(data)), expected, places=12)
+                with self.subTest(alpha=alpha, finest=finest, case="small_finest"):
+                    # If Y_L is unusually small, Y_{L-1} extrapolated to L dominates.
+                    means = self._level_means(finest + 1, alpha)
+                    means[-1] *= 1e-3
+                    data = SimpleNamespace(levels=finest, mean_level=means, alpha=alpha)
+                    expected = means[-2] / 2**alpha / (2**alpha - 1)
+                    self.assertAlmostEqual(float(sc._bias(data)), expected, places=12)
+
     def test_mlqmc_cont_theta_uses_finest_level_bias(self):
         # theta = clamp((bias / step_tol)^2, 0.01, 0.125). step_tol is chosen so
         # that (bias / step_tol)^2 = 0.09 lies inside the clamp; the old
