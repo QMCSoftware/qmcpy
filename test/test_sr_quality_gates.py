@@ -68,6 +68,18 @@ class TestQualityGates(unittest.TestCase):
         self.assertIn("$(MAKE) check_notebook_execution_changed STRICT=--strict", recipe)
         self.assertIn("$(MAKE) check_ref_style_changed STRICT=--strict", recipe)
 
+    @unittest.skipUnless(shutil.which("make"), "requires make")
+    def test_link_builds_uml(self):
+        with tempfile.TemporaryDirectory() as checkout:
+            for target in ("check_links", "check_links_external"):
+                with self.subTest(target=target):
+                    plan = subprocess.check_output(
+                        ["make", "-nf", str(REPO_ROOT / "makefile"), target,
+                         f"PYTHON={sys.executable}", "MKDOCS=mkdocs"],
+                        cwd=checkout, text=True,
+                    )
+                    self.assertIn("docs/api/umls/", plan[:plan.index("mkdocs build")])
+
     @unittest.skipIf(os.name == "nt" or shutil.which("sh") is None, "POSIX hook")
     def test_prepush_hook_propagates_failure(self):
         with tempfile.TemporaryDirectory() as directory:

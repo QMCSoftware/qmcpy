@@ -631,6 +631,9 @@ delcoverage:
 ##########################################################
 # Make UML class diagrams
 ##########################################################
+# Look up pyreverse alongside the selected Python only when building diagrams.
+uml: parent_path := $(PATH)
+uml: export PATH = $(dir $(shell command -v "$(PYTHON)")):$(parent_path)
 uml:
 	# UML Diagrams
 	#	Discrete Distributions
@@ -728,11 +731,11 @@ doc: uml copydocs runmkdocserve
 
 docnouml: copydocs runmkdocserve
 
-check_links: copydocs  # internal links + anchors only; fast, no network, safe for CI
+check_links: uml copydocs  # internal links + anchors only; no network
 	@NO_MKDOCS_2_WARNING=1 $(MKDOCS) build -q -d site
 	@$(PYTHON) scripts/check_links.py site
 
-check_links_external: copydocs  # also checks http/https links; slow and network-flaky, run locally
+check_links_external: uml copydocs  # also checks http/https links; slow and network-flaky, run locally
 	@NO_MKDOCS_2_WARNING=1 $(MKDOCS) build -q -d site
 	@$(PYTHON) scripts/check_links.py site --external
 
