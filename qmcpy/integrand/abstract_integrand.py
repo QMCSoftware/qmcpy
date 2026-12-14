@@ -1,4 +1,5 @@
 from typing import Union
+import warnings
 from ..util import MethodImplementationError, _univ_repr, ParameterError
 from ..true_measure.abstract_true_measure import AbstractTrueMeasure
 from ..true_measure.importance_sampling import ImportanceSampling
@@ -11,6 +12,28 @@ from multiprocessing import get_context
 from multiprocessing.pool import ThreadPool
 from itertools import repeat
 
+def _comb_flags_depracate(is_converged: Union[None, np.ndarray], **kwargs: np.ndarray) -> np.ndarray:
+    """
+    Raise depracation warning for old code using comb_flags and return value passed by user.
+    This is a no-op if `is_converged` was used and raises `TypeError` if both were passed in.
+    """
+    allowed_kwargs = ["comb_flags"]
+    bad_kwargs = [k for k in kwargs.keys() if k not in allowed_kwargs]
+    if bad_kwargs:
+        raise ParameterError(f"dependency: parameters {bad_kwargs} not supported")
+    if "comb_flags" in kwargs:
+        warnings.warn(
+            "'comb_flags' is deprecated; use 'is_converged' instead.",
+            DeprecationWarning,
+            stacklevel=3,
+        )
+        if is_converged is not None:
+            raise TypeError("Cannot specify both 'comb_flags' and 'is_converged'")
+        else:
+            is_converged = kwargs.pop("comb_flags")
+    if is_converged is None:
+        raise TypeError("convergence flags missing, provide `is_converged` parameter to `dependency` method.")
+    return is_converged
 
 class AbstractIntegrand(object):
     """Base class for integrands.
@@ -341,8 +364,8 @@ class AbstractIntegrand(object):
             )
         return bound_low, bound_high
 
-    def dependency(self, comb_flags: np.ndarray) -> np.ndarray:
-        """Takes a vector of indicators of whether the error bound is
+    def dependency(self, is_converged: Union[np.ndarray, None] =None, **kwargs: np.ndarray) -> np.ndarray:
+        """Takes a vector of indicators of whether of not the error bound is
         satisfied for combined integrands and returns flags for individual
         integrands.
 
@@ -355,18 +378,24 @@ class AbstractIntegrand(object):
         The default behavior is to keep calculating all integrals until all
         combined integrands have converged.
 
+        qmcpy-2.5: `comb_flags` parameter is replaced by `is_converged` with the same functionality, but clearer meaning.
+                   Existing code using `comb_flags` as a keyword will raise `DeprecationWarning` to warn of future depracation of
+                   such usage.
+
         Args:
-            comb_flags (np.ndarray): Flags of shape `integrand.d_comb`
+            is_converged (Union[np.ndarray, None]): Flags of shape `integrand.d_comb`
                 indicating whether the combined outputs are converged.
+            **kwargs (np.ndarray):
 
         Returns:
             np.ndarray: Flags of shape `integrand.d_indv` indicating True where the individual
                 integrands are converged.
         """
+        is_converged = _comb_flags_depracate(is_converged, **kwargs)
         return (
-            comb_flags
+            is_converged
             if self.d_indv == self.d_comb
-            else np.tile(comb_flags.all(), self.d_indv)
+            else np.tile(is_converged.all(), self.d_indv)
         )
 
     def spawn(self, levels: np.ndarray) -> list:

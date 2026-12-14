@@ -2,7 +2,7 @@ from warnings import warn
 
 from ..true_measure.abstract_true_measure import AbstractTrueMeasure
 from typing import Union, Callable
-from .abstract_integrand import AbstractIntegrand
+from .abstract_integrand import AbstractIntegrand, _comb_flags_depracate
 from ..discrete_distribution import DigitalNetB2  #pylint: disable=unused-import
 from ..true_measure import Gaussian, Uniform  #pylint: disable=unused-import
 import numpy as np  #pylint: disable=unused-import
@@ -226,8 +226,8 @@ class CustomFun(AbstractIntegrand):
         elif self._bound_fun is not None:
             return self._bound_fun(bound_low, bound_high)
 
-    def dependency(self, comb_flags: np.ndarray) -> np.ndarray:
-        """Takes a vector of indicators of whether the error bound is
+    def dependency(self, is_converged: Union[np.ndarray, None] =None, **kwargs: np.ndarray) -> np.ndarray:
+        """Takes a vector of indicators of whether of not the error bound is
         satisfied for combined integrands and returns flags for individual
         integrands.
 
@@ -240,20 +240,26 @@ class CustomFun(AbstractIntegrand):
         The default behavior is to keep calculating all integrals until all
         combined integrands have converged.
 
+        qmcpy-2.5: `comb_flags` parameter is replaced by `is_converged` with the same functionality, but clearer meaning.
+                   Existing code using `comb_flags` as a keyword will raise `DepracationWarning` to warn of future depracation of
+                   such usage.
+
         Args:
-            comb_flags (np.ndarray): Flags of shape `integrand.d_comb`
+            is_converged (Union[np.ndarray, None]): Flags of shape `integrand.d_comb`
                 indicating whether the combined outputs are converged.
+            **kwargs (np.ndarray):
 
         Returns:
             np.ndarray: Flags of shape `integrand.d_indv` indicating True where the individual
                 integrands are converged.
         """
+        is_converged = _comb_flags_depracate(is_converged, **kwargs)
         is_combined_integrals = self._bound_fun is not None or self._comb_func is not None
         if is_combined_integrals and self._dependency_fun is None and self.d_comb == self.d_indv:
-            return np.tile(comb_flags.all(), self.d_indv)
+            return np.tile(is_converged.all(), self.d_indv)
         if self._dependency_fun is not None:
-            return self._dependency_fun(comb_flags)
-        return super().dependency(comb_flags)
+            return self._dependency_fun(is_converged)
+        return super().dependency(is_converged)
 
     def _spawn(self, level, sampler):
         return CustomFun(
