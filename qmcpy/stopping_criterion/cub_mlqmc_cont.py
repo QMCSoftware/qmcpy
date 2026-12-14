@@ -25,13 +25,13 @@ class CubMLQMCCont(AbstractCubMLQMC):
         >>> solution,data = sc.integrate()
         >>> data
         Data (Data)
-            solution        1.784
-            n_total         4718592
-            levels          2^(2)
-            n_level         [65536 32768 32768 16384]
-            mean_level      [1.718 0.051 0.012 0.003]
-            var_level       [1.169e-08 2.569e-08 1.850e-08 5.209e-08]
-            bias_estimate   2.78e-04
+            solution        1.785
+            n_total         6291456
+            levels          5
+            n_level         [65536 65536 32768 16384 16384]
+            mean_level      [1.718e+00 5.059e-02 1.243e-02 3.174e-03 7.981e-04]
+            var_level       [1.169e-08 4.929e-09 1.850e-08 5.209e-08 2.853e-08]
+            bias_estimate   2.68e-04
             time_integrate  ...
         CubMLQMCCont (AbstractStoppingCriterion)
             rmse_tol        3.88e-04
@@ -362,7 +362,7 @@ class CubMLQMCCont(AbstractCubMLQMC):
         y[1] = np.log2(abs(data.mean_level_reps[max_levels - 1].mean()))
         x = np.linalg.lstsq(A, y, rcond=None)[0]
         alpha = max(0.5, -x[0])
-        real_bias = 2 ** (x[1] + max_levels * x[0]) / (2**alpha - 1)
+        real_bias = 2 ** (x[1] + (max_levels - 1) * x[0]) / (2**alpha - 1)
         self.theta = max(0.01, min(0.125, (real_bias / step_tol) ** 2))
 
     def _rmse(self, data):
