@@ -355,12 +355,16 @@ class AcceptanceRejectionReal(AbstractTrueMeasure):
         self.target_density = target_density
         self.inv_cdfs = inv_cdfs
         self.H_func = H_func
+        symbolic_work = None
         if upper_bound is None:
-            raise NotImplementedError("upper_bound = None")
+            symbolic_work = max_norm(self.target_density, self.target_dim)
+            self.upper_bound = symbolic_work[0][1]
         else:
             self.upper_bound = float(upper_bound)
         if density_integral is None:
-            raise NotImplementedError("density_integral = None")
+            if symbolic_work is None:
+                symbolic_work = max_norm(self.target_density, self.target_dim)
+            self.density_integral = symbolic_work[1]
         else:
             self.density_integral = float(density_integral)
         if self.upper_bound <= 0:
