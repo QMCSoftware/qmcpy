@@ -561,11 +561,10 @@ class PyMCWrapper(AbstractTrueMeasure):
             model (Model): A single PyMC model.
             unconstrained_samples (bool): (default `False`), if True, samples and weights are returned in unconstrained space.
         """
-        self.domain = np.tile([0, 1], (sampler.d, 1))
-        for rv,transform in model.rvs_to_transforms.items():
-            if isinstance(transform,_unsupported_transforms):
-                raise ValueError(f"PyMCWrapper: model contains unsupported transform {transform.name} in the {rv.name} random variable.")
-
+        if not isinstance(model, pymc.Model):
+            raise ParameterError(
+                "model parameter must be a pymc.Model object."
+            )
         if not isinstance(sampler, AbstractDiscreteDistribution):
             if not (
                 hasattr(sampler, "d")
@@ -575,10 +574,10 @@ class PyMCWrapper(AbstractTrueMeasure):
                 raise ParameterError(
                     "PyMCWrapper requires sampler to be an AbstractDiscreteDistribution."
                 )
-        if not isinstance(model, pymc.Model):
-            raise ParameterError(
-                "model parameter must be a pymc.Model object."
-            )
+        self.domain = np.tile([0, 1], (sampler.d, 1))
+        for rv,transform in model.rvs_to_transforms.items():
+            if isinstance(transform,_unsupported_transforms):
+                raise ValueError(f"PyMCWrapper: model contains unsupported transform {transform.name} in the {rv.name} random variable.")
         self._parse_sampler(sampler)
         self.unconstrained_samples = unconstrained_samples
         # remember original ordering of the model random variables because the transformations used here can reorder them
