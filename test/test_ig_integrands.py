@@ -345,6 +345,8 @@ class TestCustomVector(unittest.TestCase):
     """Tests CustomFun vector integration."""
     def setUp(self):
         self.true_measure = Gaussian(DigitalNetB2(2, seed=7, replications=2**5))
+        self.true_measure_matrix = Gaussian(DigitalNetB2(4, seed=7))
+        self.true_measure_scalar = Gaussian(DigitalNetB2(1, seed=7))
         self.true_measure_e2e = Gaussian(DigitalNetB2(2, seed=7))
         # compute covariance matrix integrals
         self.integrands = lambda x: np.stack([x[..., 0],
@@ -353,6 +355,8 @@ class TestCustomVector(unittest.TestCase):
                                               x[...,1]**2,
                                               x[...,0]*x[...,1],
                                               ])
+        self.matrix_integrands = lambda x: x.reshape(2,2,-1) # just the matrix elements themselves
+        self.scalar_integrands = lambda x: x.ravel() # just the scalar itself
         # compute correlation matrix and means
         def comb_func(bad: bool, ys):
             mean0 = ys[:,0]
@@ -365,6 +369,8 @@ class TestCustomVector(unittest.TestCase):
             return np.stack([mean0, var1, corr], axis=axis) # return subset so that d_indv != d_comb
         self.comb_func = partial(comb_func, False)
         self.bad_comb_func = partial(comb_func, True)
+        self.trace_comb_func = np.linalg.trace
+        self.scalar_comb_func = lambda x: x
 
         def uniform():
             return Uniform(DigitalNetB2(1, seed=7))
@@ -520,6 +526,27 @@ class TestCustomVector(unittest.TestCase):
         self.assertEqual(data.comb_bounds_heuristic, True)
         np.testing.assert_allclose(results, np.array([0]), 1e-4, 1e-4)
 
+        # test case with dimension_indv=(2,2)
+        integrand = CustomFun(self.true_measure_matrix, self.matrix_integrands,
+                        dimension_indv=(2,2),
+                        comb_fun=self.trace_comb_func,
+                        dimension_comb=(),
+                        )
+        sr = stopping_criterion.CubQMCDigitalNetB2G(integrand, 1e-5, 1e-5)
+        results, data = sr.integrate()
+        self.assertEqual(data.comb_bounds_heuristic, True)
+        np.testing.assert_allclose(results, 0, 1e-4, 1e-4)
+
+        # test case with dimension_indv=()
+        integrand = CustomFun(self.true_measure_scalar, self.scalar_integrands,
+                        dimension_indv=(),
+                        comb_fun=self.scalar_comb_func,
+                        dimension_comb=(),
+                        )
+        sr = stopping_criterion.CubQMCDigitalNetB2G(integrand, 1e-5, 1e-5)
+        results, data = sr.integrate()
+        self.assertEqual(data.comb_bounds_heuristic, True)
+        np.testing.assert_allclose(results, np.array(0), 1e-4, 1e-4)
 
 class TestBayesianLRCoeffs(unittest.TestCase):
     """Tests for BayesianLRCoeffs methods not covered by unit tests."""

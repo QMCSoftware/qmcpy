@@ -122,8 +122,8 @@ class CustomFun(AbstractIntegrand):
                 into quantities of interest. StoppingCriteria use this to check convergence if `dimension_indv != dimension_comb` and
                 `bound_fun` is not given.
                 Default is identity function.
-                Inputs to this function has shape [num_samples,dimension_indv]
-                Outputs should have shape [num_samples, dimension_comb]
+                Inputs to this function has shape [num_samples, *dimension_indv]
+                Outputs should have shape [num_samples, *dimension_comb]
             comb_fun_n_samples (int): Number of samples used when sampling `comb_fun` to derive bounds on itegrands.
 
                 - When `parallel = 0` or `parallel = 1` then function evaluation is done in serial fashion.
@@ -213,10 +213,10 @@ class CustomFun(AbstractIntegrand):
             self.comb_bounds_heuristic = True
             # TODO: allow specifying tolerance, stopping criteria etc?
             # sample in the space [bound_low, bound_high]^N to find approximate bounds
-            uniform_sampler = Uniform(DigitalNetB2(self.d_indv[0]), bound_low, bound_high)
+            uniform_sampler = Uniform(DigitalNetB2(np.prod(self.d_indv)), bound_low.ravel(), bound_high.ravel())
             uniform_samples: np.ndarray = uniform_sampler(self.comb_fun_n_samples, return_weights=False)
             # uniform_samples.shape == [num_samples, dimension_indv]
-            comb_samples = self._comb_func(uniform_samples) # [num_samples, dimension_comb]
+            comb_samples = self._comb_func(uniform_samples.reshape(self.comb_fun_n_samples, *self.d_indv)) # [num_samples, *dimension_comb]
             expected_shape = (self.comb_fun_n_samples,)+(*self.d_comb,)
             if comb_samples.shape != expected_shape:
                 raise ValueError(f"CustomFun.bound_fun: expected `comb_fun` output shape of {expected_shape}, but got {comb_samples.shape}")
