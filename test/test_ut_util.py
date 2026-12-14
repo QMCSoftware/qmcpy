@@ -461,6 +461,27 @@ class TestSymbolicSolver(unittest.TestCase):
         self.assertEqual(density_integral, calc_density)
 
 
+    def test_maximum_on_open_set(self):
+        """With the function $y = \\begin{cases} x & x < 0.5 \\\\ 0 &
+        otherwise \\end{cases}$, the maximum value of 0.5 is not quite
+        reached; but, arbitrarily close to it is.  This open set
+        should still be reported as the maximum value and location.
+
+        """
+
+        def psi(x):
+            return (x[:, 0]<.5) * x[:, 0]
+        dimension = 1
+        max_at = (.5,)
+        upper_bound = .5
+        density_integral = Rational(1/8)
+        
+        [upper_location, calc_upper], calc_density = max_norm(psi, dimension)
+
+        self.assertEqual(max_at, upper_location)
+        self.assertEqual(upper_bound, calc_upper)
+        self.assertEqual(density_integral, calc_density)
+
     def test_constant_density(self):
         """A constant density has no critical points.
 
