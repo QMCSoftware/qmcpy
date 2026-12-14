@@ -2,9 +2,10 @@ import importlib.util
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from io import BytesIO
 from pathlib import Path
 from threading import Barrier, local
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 
@@ -19,9 +20,60 @@ client = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(client)
 
 
+class TestArgonneHTTPMetadata(unittest.TestCase):
+    @patch.object(client.requests, "post")
+    @patch.object(client.requests, "get")
+    def test_bounded_metadata_requests(self, get, post):
+        get.return_value.json.return_value = {
+            "protocolVersion": 1.0,
+            "models": ["forward"],
+        }
+        post.return_value.json.side_effect = [
+            {"support": {"Evaluate": True}},
+            {"inputSizes": [3]},
+            {"outputSizes": [31]},
+        ]
+        url = "http://localhost:4243"
+        model = client.PooledHTTPModel(url, "forward")
+        self.assertTrue(model.supports_evaluate())
+        self.assertEqual(model.get_input_sizes({"d": 3}), [3])
+        self.assertEqual(model.get_output_sizes(), [31])
+
+        get.assert_called_once_with(f"{url}/Info", timeout=2)
+        self.assertEqual(
+            post.call_args_list,
+            [
+                call(f"{url}/ModelInfo", json={"name": "forward"}, timeout=2),
+                call(
+                    f"{url}/InputSizes",
+                    json={"name": "forward", "config": {"d": 3}},
+                    timeout=2,
+                ),
+                call(
+                    f"{url}/OutputSizes",
+                    json={"name": "forward", "config": {}},
+                    timeout=2,
+                ),
+            ],
+        )
+
+    @patch.object(client.requests, "post")
+    @patch.object(client.requests, "get")
+    def test_startup_read_timeout_propagates(self, get, post):
+        get.return_value.json.return_value = {
+            "protocolVersion": 1.0,
+            "models": ["forward"],
+        }
+        post.side_effect = client.requests.exceptions.ReadTimeout("still starting")
+        with self.assertRaisesRegex(client.requests.Timeout, "still starting"):
+            client.PooledHTTPModel("http://localhost:4243", "forward")
+
+
 class TestArgonneHTTP(unittest.TestCase):
     def setUp(self):
-        client.PooledHTTPModel._sessions = local()
+        sessions = patch.object(client.PooledHTTPModel, "_sessions", local())
+        sessions.start()
+        self.addCleanup(sessions.stop)
         self.model = object.__new__(client.PooledHTTPModel)
         self.model.url = "http://localhost:4243"
         self.model.name = "forward"
@@ -74,7 +126,7 @@ class TestArgonneHTTP(unittest.TestCase):
         response = client.requests.Response()
         response.url = f"{self.model.url}/Evaluate"
         response.status_code = 400
-        response._content = (
+        response.raw = BytesIO(
             b'{"error": {"type": "InvalidInput", "message": "Expected 3 parameters"}}'
         )
         self.factory.return_value.post.return_value = response
@@ -87,7 +139,7 @@ class TestArgonneHTTP(unittest.TestCase):
         response = client.requests.Response()
         response.url = f"{self.model.url}/Evaluate"
         response.status_code = 503
-        response._content = b"Service unavailable"
+        response.raw = BytesIO(b"Service unavailable")
         self.factory.return_value.post.return_value = response
         with self.assertRaises(client.requests.HTTPError) as error:
             self.model([[1.1]])

@@ -2,11 +2,17 @@ import json
 import subprocess
 import sys
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stdout
 from copy import deepcopy
+from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
+
+import numpy as np
+
+# These tests run committed notebook cells in isolated namespaces.
+# pylint: disable=exec-used
 
 
 NOTEBOOK = (
@@ -30,6 +36,7 @@ class TestArgonneDocker(unittest.TestCase):
 
         cls.setup_cell = compile_cell("beam-container-setup")
         cls.cleanup_cell = compile_cell("beam-container-cleanup")
+        cls.parallel_archive_cell = compile_cell("beam-parallel-archive")
 
     def setUp(self):
         self.namespace = {"deepcopy": deepcopy}
@@ -40,7 +47,9 @@ class TestArgonneDocker(unittest.TestCase):
             patch.dict(
                 sys.modules,
                 {
-                    "requests": SimpleNamespace(ConnectionError=ConnectionError),
+                    "requests": SimpleNamespace(
+                        ConnectionError=ConnectionError, Timeout=TimeoutError
+                    ),
                     "umbridge_util": SimpleNamespace(PooledHTTPModel=self.model),
                 },
             )
@@ -52,7 +61,11 @@ class TestArgonneDocker(unittest.TestCase):
         self.docker_output.side_effect = ["owned-container\n", "127.0.0.1:56789\n"]
 
     def test_connects_on_assigned_port_and_cleans_up_only_owned_container(self):
-        self.model.side_effect = [ConnectionError("starting"), Mock()]
+        self.model.side_effect = [
+            ConnectionError("starting"),
+            TimeoutError("starting"),
+            Mock(),
+        ]
         exec(self.setup_cell, self.namespace)
 
         launch, port_lookup = self.docker_output.call_args_list
@@ -64,9 +77,9 @@ class TestArgonneDocker(unittest.TestCase):
             call(["docker", "port", "owned-container", "4243/tcp"], text=True),
         )
         self.assertEqual(
-            self.model.call_args_list, [call("http://127.0.0.1:56789", "forward")] * 2
+            self.model.call_args_list, [call("http://127.0.0.1:56789", "forward")] * 3
         )
-        self.sleep.assert_called_once_with(1)
+        self.assertEqual(self.sleep.call_args_list, [call(1), call(1)])
         self.docker_run.assert_not_called()
 
         exec(self.cleanup_cell, self.namespace)
@@ -116,12 +129,26 @@ class TestArgonneDocker(unittest.TestCase):
         )
         self.model.assert_not_called()
 
-    def test_exhausted_connection_retries_remove_the_new_container(self):
-        self.model.side_effect = ConnectionError("server unavailable")
-        with self.assertRaisesRegex(ConnectionError, "server unavailable"):
+    def test_exhausted_startup_timeouts_remove_the_new_container(self):
+        self.model.side_effect = TimeoutError("server unavailable")
+        with self.assertRaisesRegex(TimeoutError, "server unavailable"):
             exec(self.setup_cell, self.namespace)
         self.assertEqual(self.model.call_count, 30)
         self.assertEqual(self.sleep.call_count, 29)
         self.docker_run.assert_called_once_with(
             ["docker", "rm", "-f", "owned-container"], check=True
         )
+
+    def test_parallel_archive_cell_reports_its_own_tip(self):
+        with np.load(NOTEBOOK.parent / "ld_parallel.npz", allow_pickle=False) as archive:
+            expected_tip = archive.get("best_solution")[-1]
+
+        plt = Mock()
+        plt.subplots.return_value = Mock(), [Mock(), Mock()]
+        output = StringIO()
+        with redirect_stdout(output):
+            exec(
+                self.parallel_archive_cell,
+                {"figpath": f"{NOTEBOOK.parent}/", "np": np, "plt": plt},
+            )
+        self.assertEqual(float(output.getvalue()), expected_tip)
