@@ -60,11 +60,13 @@ PATH defaults to the whole repository. ``--fix`` rewrites files in place and
 then reports what remains; combine with ``--strict`` to fail if anything is
 still flagged after fixing. ``--diff [REF]`` (REF defaults to ``develop``)
 restricts scanning/fixing to files that changed relative to REF -- committed
-on the branch, modified in the working tree, or untracked.
+on the branch, modified in the working tree, or untracked. A malformed
+Markdown cell in a selected notebook aborts ``--fix`` before any file is written.
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -419,6 +421,30 @@ def _notebook_source_lines(cell):
     return source.splitlines(keepends=True) if isinstance(source, str) else source
 
 
+def validate_markdown_notebooks(paths):
+    """Report malformed notebook inputs before either formatter writes files."""
+    for path in paths:
+        if path.suffix.lower() != ".ipynb":
+            continue
+        try:
+            with path.open(encoding="utf-8") as handle:
+                notebook = json.load(handle)
+            if not isinstance(notebook, dict) or not isinstance(notebook.get("cells"), list):
+                raise ValueError("expected a notebook with a list of cells")
+            for idx, cell in enumerate(notebook["cells"]):
+                if not isinstance(cell, dict):
+                    raise ValueError(f"cell {idx} must be an object")
+                if cell.get("cell_type") == "markdown":
+                    source = cell.get("source", [])
+                    if not (isinstance(source, str) or isinstance(source, list)
+                            and all(isinstance(line, str) for line in source)):
+                        raise ValueError(f"cell {idx} source must be a string or list of strings")
+        except (OSError, ValueError) as exc:
+            print(f"error: invalid notebook {path}: {exc}", file=sys.stderr)
+            return False
+    return True
+
+
 def check_notebook_file(path):
     notebook = json.loads(path.read_text(encoding="utf-8"))
     findings = []
@@ -502,11 +528,11 @@ def _changed_files(ref):
     for cmd in commands:
         try:
             out = subprocess.run(
-                cmd, capture_output=True, text=True, check=True, cwd=REPO_ROOT,
+                [*cmd, "-z"], capture_output=True, check=True, cwd=REPO_ROOT,
             ).stdout
         except (OSError, subprocess.CalledProcessError) as exc:
             raise RuntimeError(f"`{' '.join(cmd)}` failed: {exc}") from exc
-        names.update(out.splitlines())
+        names.update(os.fsdecode(name) for name in out.split(b"\0") if name)
     return {(REPO_ROOT / n).resolve() for n in names}
 
 
@@ -587,6 +613,9 @@ def main(argv):
             changed = _changed_files("develop")
         except RuntimeError:
             changed = None
+
+    if do_fix and not validate_markdown_notebooks(nb_files):
+        return 2
 
     checkers = (
         (py_files, check_python_file, fix_python_file),

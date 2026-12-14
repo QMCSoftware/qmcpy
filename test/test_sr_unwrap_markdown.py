@@ -154,18 +154,17 @@ class TestUnwrapMarkdown(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             markdown = root / "a.md"
-            original = "first line\nsecond line\n"
-            markdown.write_text(original, encoding="utf-8")
-            (root / "z.ipynb").write_text("not json", encoding="utf-8")
-
-            stderr = StringIO()
+            original = b"first line\nsecond line\n"
+            markdown.write_bytes(original)
+            bad = root / "z.ipynb"
             with patch.object(sys, "argv", ["unwrap_markdown.py", str(root)]):
-                with redirect_stderr(stderr):
-                    status = main()
-
-            self.assertEqual(status, 2)
-            self.assertIn("invalid notebook", stderr.getvalue())
-            self.assertEqual(markdown.read_text(encoding="utf-8"), original)
+                for invalid in ("not json", '{"cells":null}', '{"cells":[null]}',
+                                '{"cells":[{"cell_type":"markdown","source":[1]}]}'):
+                    with self.subTest(invalid=invalid), redirect_stderr(StringIO()) as stderr:
+                        bad.write_text(invalid, encoding="utf-8")
+                        self.assertEqual(main(), 2)
+                        self.assertIn(f"invalid notebook {bad}", stderr.getvalue())
+                        self.assertEqual(markdown.read_bytes(), original)
 
 
 if __name__ == "__main__":

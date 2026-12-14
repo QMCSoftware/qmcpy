@@ -34,10 +34,12 @@ jobs:
       - name: Check changed notebooks and references
         shell: bash
         env:
-          QUALITY_BASE: ${{ github.event.pull_request.base.sha || (github.ref_name == 'develop' && github.event.before) || '' }}
+          QUALITY_BASE: ${{ (github.ref_name == 'develop' && github.event.before) || '' }}
         run: |
           set -euo pipefail
-          if [[ -z "$QUALITY_BASE" || "$QUALITY_BASE" =~ ^0+$ ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            QUALITY_BASE=$(git rev-parse HEAD^1)  # Target parent of the merge actually checked out.
+          elif [[ -z "$QUALITY_BASE" || "$QUALITY_BASE" =~ ^0+$ ]]; then
             QUALITY_BASE=$(git merge-base HEAD origin/develop)
           elif ! git cat-file -e "$QUALITY_BASE^{commit}"; then
             git fetch --no-tags origin "$QUALITY_BASE"

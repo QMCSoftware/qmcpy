@@ -118,13 +118,15 @@ class TestQualityGates(unittest.TestCase):
             git("init", "-q", "-b", "develop")
             git("config", "user.name", "Test")
             git("config", "user.email", "test@example.invalid")
+            git("config", "core.quotePath", "true")
             git("add", ".")
             git("commit", "-qm", "base")
             base = git("rev-parse", "HEAD")
             git("update-ref", "refs/remotes/origin/develop", base)
-            env = dict(os.environ, PYTHON=sys.executable, QUALITY_BASE=base, PYTHONDONTWRITEBYTECODE="1")
-            notebook = repo / "demos" / "example.ipynb"
-            reference = repo / "example.md"
+            env = dict(os.environ, PYTHON=sys.executable, QUALITY_BASE=base,
+                       GITHUB_EVENT_NAME="push", PYTHONDONTWRITEBYTECODE="1")
+            notebook = repo / "demos" / "café.ipynb"
+            reference = repo / "cité.md"
             for category, count, citation in (
                 (None, 1, False),
                 ("execution-count-not-sequential", 2, False),
@@ -140,20 +142,29 @@ class TestQualityGates(unittest.TestCase):
                     git("add", ".")
                     git("commit", "-qm", "example")
                     head = git("rev-parse", "HEAD")
+                    if category == "execution-count-not-sequential":
+                        git("branch", "advanced-target", head)
                     hook = ["sh", str(REPO_ROOT / ".githooks/pre-push"), "origin"]
+                    feature_push = (hook, base, f"refs/heads/feature {head} refs/heads/feature {base}\n")
                     commands = [
                         (["bash", "-c", script], base, ""),  # push to develop
                         (hook, base, f"refs/heads/develop {head} refs/heads/develop {base}\n"),
                         (["bash", "-c", script], "", ""),
                         (["bash", "-c", script], "0" * 40, ""),
-                        (hook, base, f"refs/heads/feature {head} refs/heads/feature {base}\n"),
+                        feature_push,
                         (hook, base, f"refs/heads/feature {head} refs/heads/feature {'0' * 40}\n"),
                     ]
-                    for index, (command, comparison, updates) in enumerate(commands):
+                    for index, (command, comparison, updates) in enumerate([*commands, feature_push]):
                         if index == 2:
                             git("branch", "-f", "feature", "HEAD")
                             git("checkout", "-q", "feature")
                             git("branch", "-f", "develop", base)
+                        if index == len(commands):  # Replay the same push with a hidden edit.
+                            edited_notebook = '{"cells":[]}' if category else '{"cells":null}'
+                            notebook.write_text(edited_notebook)
+                            reference.write_text("Example.\n")
+                            git("update-index", "--assume-unchanged", str(notebook))
+                            worktrees = git("worktree", "list", "--porcelain")
                         result = subprocess.run(
                             command, cwd=repo, env=dict(env, QUALITY_BASE=comparison),
                             input=updates, capture_output=True, text=True,
@@ -161,6 +172,10 @@ class TestQualityGates(unittest.TestCase):
                         self.assertEqual(result.returncode == 0, category is None, result.stdout + result.stderr)
                         if category:
                             self.assertIn(category, result.stdout)
+                    self.assertEqual(notebook.read_text(), edited_notebook)
+                    self.assertEqual(git("worktree", "list", "--porcelain"), worktrees)
+                    git("update-index", "--no-assume-unchanged", str(notebook))
+                    git("restore", "--", str(notebook), str(reference))
                     self.assertEqual(git("status", "--porcelain"), "")
                     git("branch", "-f", "develop", "HEAD")
                     git("checkout", "-q", "develop")
@@ -176,6 +191,18 @@ class TestQualityGates(unittest.TestCase):
             )
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("check out", result.stderr)
+
+            # The target added a bad notebook after the PR event. The PR adds a valid page.
+            git("checkout", "-qb", "proposal", base)
+            (repo / "proposal.md").write_text("A valid PR change.\n")
+            git("add", "proposal.md")
+            git("commit", "-qm", "proposal")
+            git("checkout", "-q", "advanced-target")
+            git("merge", "-q", "--no-ff", "-m", "test merge", "proposal")
+            result = subprocess.run(["bash", "-c", script], cwd=repo, capture_output=True, text=True,
+                                    env=dict(env, GITHUB_EVENT_NAME="pull_request"))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("1 file(s) scanned", result.stdout)
 
 
 if __name__ == "__main__":

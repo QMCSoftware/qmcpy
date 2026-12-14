@@ -11,6 +11,11 @@ import re
 import subprocess
 import sys
 
+if __package__:
+    from .check_ref_style import validate_markdown_notebooks
+else:
+    from check_ref_style import validate_markdown_notebooks
+
 SUPPORTED_SUFFIXES = {".md", ".ipynb"}
 GENERATED_NOTEBOOK_DIRS = {".virtual_documents", ".ipynb_checkpoints"}
 FENCE_RE = re.compile(r"^\s*([`~]{3,})")
@@ -367,19 +372,8 @@ def main() -> int:
         print("error: no .md or .ipynb files found", file=sys.stderr)
         return 2
 
-    # Check every notebook before writing anything, so a malformed notebook
-    # cannot leave a directory-wide run only partly updated.
-    for path in targets:
-        if path.suffix.lower() != ".ipynb":
-            continue
-        try:
-            with path.open(encoding="utf-8") as handle:
-                notebook = json.load(handle)
-            if not isinstance(notebook, dict):
-                raise ValueError("expected a JSON object")
-        except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
-            print(f"error: invalid notebook {path}: {exc}", file=sys.stderr)
-            return 2
+    if not validate_markdown_notebooks(targets):
+        return 2
 
     changed_paths = []
     changed_cells = 0
