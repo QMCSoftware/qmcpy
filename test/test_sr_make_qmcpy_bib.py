@@ -385,6 +385,26 @@ class TestRuns(unittest.TestCase):
         code, _ = self.run_main("--out", str(path), "--cite-file", str(path), people=citation_approval(self.c3))
         self.assertEqual((code, path.read_text(encoding="utf-8")), (1, CITE))
 
+    def test_new_preview_paths(self):
+        repo = shutil.copytree(self.repo, self.scratch() / "repo")
+        insensitive = (repo / "A.PY").exists()  # The fixture contains a.py.
+        for name in ("Release.bib", "release.bib", "candidate.bib"):
+            with self.subTest(name=name):
+                folder = self.scratch()
+                preview, cite = folder / name, folder / "release.bib"
+                code, report = self.run_main("--out", str(preview), "--cite-file", str(cite),
+                                             people=citation_approval(self.c3))
+                if name == "release.bib" or (insensitive and name == "Release.bib"):
+                    self.assertEqual((code, list(folder.iterdir())), (1, []))
+                    self.assertIn("choose a preview destination", report)
+                else:
+                    self.assertEqual(code, 0)
+                    self.assertIn("citation candidates", preview.read_text(encoding="utf-8"))
+                    self.assertIn("QMCPyDocsCanonical", cite.read_text(encoding="utf-8"))
+        code, _ = self.run_main("--out", str(repo / ".ZENODO.JSON"), repo=repo)
+        self.assertEqual(code, int(insensitive))
+        self.assertFalse((repo / ".zenodo.json").exists())
+
     def test_needs_full_history(self):
         for flag, message in (("--depth=1", "shallow"), ("--no-tags", "no release tags")):
             clone = self.scratch() / "c"
