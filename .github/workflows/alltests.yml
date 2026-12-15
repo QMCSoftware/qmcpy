@@ -445,7 +445,7 @@ jobs:
               mpm --admin --update-db
             }
             # Matplotlib uses geometry and underscore for LaTeX labels, and psfrag for Argonne's EPS figures.
-            $packages = @('latexmk','dvipng','cm-super','lmodern','type1cm','tex-gyre','l3backend',
+            $packages = @('latexmk','dvipng','lmodern','type1cm','tex-gyre','l3backend',
                           'geometry','underscore','psfrag')
             foreach ($pkg in $packages) {
               Invoke-WithRetry -Description "Install MiKTeX package $pkg" -Script {
@@ -456,6 +456,16 @@ jobs:
 
           Invoke-WithRetry -Description "Refresh MiKTeX filename database" -Script {
             initexmf --admin --update-fndb
+          }
+          # Matplotlib checks for type1ec.sty. Repair missing cm-super even on a cache hit.
+          if (-not (kpsewhich type1ec.sty)) {
+            Invoke-WithRetry -Description "Install cm-super for Matplotlib" -Script {
+              mpm --admin --install=cm-super
+              initexmf --admin --update-fndb
+              if (-not (kpsewhich type1ec.sty)) {
+                throw "MiKTeX install did not provide type1ec.sty"
+              }
+            }
           }
           foreach ($file in @('l3backend-dvips.def','geometry.sty','underscore.sty','psfrag.sty')) {
             if (-not (kpsewhich $file)) {
