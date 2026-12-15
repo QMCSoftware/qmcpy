@@ -24,7 +24,7 @@ def kronecker_vector_search_mobius_transform(
         d_max (int): The maximum dimension for which to find the generating vector.
         searchsize (int): The number of primes to search over for each component of the generating vector.
         kernel (Union[None, Callable]): The kernel function to use in the search.
-        coord_weights (Union[None, list, np.ndarray]): An array of coordinate weights to use in the search. If None, weights are set to j^(-2).
+        coord_weights (Union[None, list, np.ndarray]): The search uses the first `d_max` coordinate weights. If None, weights are set to j^(-2).
         gen_vec_init (Union[None, float]): The initial value for the generating vector. If None, the golden ratio is used for the first component. Note that gen_vec_init is taken mod 1.
     
     Returns:
@@ -63,7 +63,7 @@ def kronecker_vector_search_mobius_transform(
     if coord_weights is None:
         coord_weights = np.array([j**(-2) for j in range(1, d_max + 1)], dtype=np.float64)
     else:
-        coord_weights = np.asarray(coord_weights, dtype=np.float64)
+        coord_weights = np.asarray(coord_weights[:d_max], dtype=np.float64)
 
     # use sympy if it's already installed, otherwise uses slower and recursive direct implementation
     try:

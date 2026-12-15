@@ -73,6 +73,16 @@ class TestLatKron(unittest.TestCase):
             atol=5e-14,
         )
 
+    def test_lat_vectors(self):
+        vectors = np.array([[1, 1], [1, 3]], dtype=np.uint64)
+        lattice = Lattice(2, randomize=False, replications=2, generating_vector=vectors, m_max=4)
+        points = lattice.gen_samples(8, warn=False)
+        expected = np.array([_direct_disc(x[:7], [1.0, 0.25]) for x in points])
+        npt.assert_allclose(
+            lattice.expected_squared_periodic_discrepancies(7), expected, rtol=0, atol=5e-15
+        )
+        npt.assert_allclose(lattice.wssd(7), expected @ np.arange(1, 8), rtol=0, atol=5e-14)
+
     def test_lat_valid(self):
         lattice = Lattice(2, randomize=False)
         with self.assertRaisesRegex(ValueError, "coord_weights"):
@@ -241,6 +251,13 @@ class TestLatKron(unittest.TestCase):
             )
         )
         self.assertGreater(wssd, 0)
+
+    def test_kron_extra_weights(self):
+        weights = np.array([1.0, 0.5, 0.25, 2.0])
+        search = kronecker_vector_search_mobius_transform
+        expected = search(8, 3, 3, coord_weights=weights[:3])
+        for actual, ref in zip(search(8, 3, 3, coord_weights=weights), expected):
+            npt.assert_array_equal(actual, ref)
 
     def test_kron_search_1d(self):
         # d_max == 1 skips the CBC loop; best_wssd was once left unbound (UnboundLocalError)

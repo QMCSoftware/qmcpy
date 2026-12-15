@@ -112,6 +112,10 @@ class Lattice(AbstractLDDiscreteDistribution):
                 [0.60605352, 0.13025643, 0.63630282],
                 [0.35605352, 0.38025643, 0.38630282],
                 [0.85605352, 0.88025643, 0.88630282]]])
+        >>> discrete_distrib.expected_squared_periodic_discrepancies(7).shape
+        (2, 7)
+        >>> discrete_distrib.wssd(7).shape
+        (2,)
 
     **References:**
 
@@ -433,7 +437,8 @@ class Lattice(AbstractLDDiscreteDistribution):
             kernel (Union[None, Callable]): Kernel function for the discrepancy calculation. If None, uses the second bernoulli polynomial.
         
         Returns:
-            discs (np.ndarray): The expected squared periodic discrepancies for the first n_max points.
+            np.ndarray: Expected squared discrepancies for prefixes of length 1 through `n_max`.
+                Shape `(n_max,)` for one generating vector or `(g, n_max)` for `g` vectors.
         """
 
         if coord_weights is not None and len(coord_weights) < self.d:
@@ -452,34 +457,23 @@ class Lattice(AbstractLDDiscreteDistribution):
         
         # generate the vdc points without any random shift
         r_x = np.uint64(self.gen_vec.shape[0])
-        n = np.uint64(2**(np.ceil(np.log2(n_max))))
+        m = int(np.ceil(np.log2(n_max)))
+        n = np.uint64(2**m)
         d = np.uint64(self.d)
         n_start = np.uint64(0)
         x = np.empty((r_x, n, d), dtype=np.float64)
         _ = qmctoolscl.lat_gen_natural(r_x, n, d, n_start, self.gen_vec, x, backend="c")
-        s = x
-
-        # evaluate the kernel on the sample points
-        k_vector = k_tilde(s)
-        k_vector = k_vector.reshape(-1)
-
-        # get the constant vector term of the summation
-        k_const = -1 + k_vector[0] / np.arange(1, n_max + 1, dtype=np.float64)
-
-        # group the kernel evaluations by powers of 2
-        k_sum = np.zeros(np.ceil(np.log2(n_max)).astype(int), dtype=np.float64)
-        for i in range(k_sum.size):
-            k_sum[i] = np.sum(k_vector[2**i:(2**(i+1))])
-
-        # k_sum @ freq_mtx in O(n_max) memory: the shared 1/(j+1)**2 factor collapses the
-        # (log2(n_max), n_max) frequency matrix to cumsum(2*w) / (j+1)**2, with w[j] the sum
-        # of k_sum over the set bits of j.
+        k_vector = k_tilde(x)
         idx = np.arange(n_max)
-        w = np.zeros(n_max, dtype=np.float64)
-        for l in range(k_sum.size):
-            w += k_sum[l] * ((idx >> l) & 1)
-        discs = k_const + np.cumsum(2.0 * w) / (idx + 1.0) ** 2
-        return discs
+        k_const = -1 + k_vector[:, :1] / (idx + 1.0)
+
+        # For each generating vector, add the dyadic block sums for the set bits of each index.
+        w = np.zeros_like(k_const)
+        for i in range(m):
+            block = k_vector[:, 2**i : 2**(i + 1)].sum(axis=1, keepdims=True)
+            w += block * ((idx >> i) & 1)
+        discs = k_const + np.cumsum(2.0 * w, axis=1) / (idx + 1.0) ** 2
+        return discs[0] if r_x == 1 else discs
 
 
     def wssd(
@@ -488,7 +482,7 @@ class Lattice(AbstractLDDiscreteDistribution):
         coord_weights: Union[None, np.ndarray] = None,
         sample_weights: Union[None, np.ndarray] = None,
         kernel: Union[None, Callable] = None,
-    ) -> float:
+    ) -> Union[float, np.ndarray]:
         """Returns the weighted sum of the expected squared periodic discrepancies for the first n_max points of the lattice sequence.
 
         Args:
@@ -498,7 +492,8 @@ class Lattice(AbstractLDDiscreteDistribution):
             kernel (Union[None, Callable]): Kernel function for the discrepancy calculation. If None, uses the second bernoulli polynomial.
 
         Returns:
-            wssd (float): The weighted squared periodic discrepancy.
+            Union[float, np.ndarray]: A scalar for one generating vector or
+                an array of shape `(g,)` for `g` vectors.
         """
         if coord_weights is not None and len(coord_weights) < self.d:
             raise ValueError("Length of coord_weights must be greater than or equal to the dimension of the lattice")
@@ -510,6 +505,4 @@ class Lattice(AbstractLDDiscreteDistribution):
             sample_weights = np.arange(1, n_max + 1, dtype=np.float64)
 
         discs = self.expected_squared_periodic_discrepancies(n_max, coord_weights=coord_weights, kernel=kernel)
-        wssd = np.dot(sample_weights, discs)
-
-        return wssd
+        return discs @ sample_weights
