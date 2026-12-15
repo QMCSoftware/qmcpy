@@ -444,7 +444,9 @@ jobs:
             Invoke-WithRetry -Description "Refresh MiKTeX package database" -Script {
               mpm --admin --update-db
             }
-            $packages = @('latexmk','dvipng','cm-super','lmodern','type1cm','tex-gyre','l3backend')
+            # Matplotlib uses geometry and underscore for LaTeX labels, and psfrag for Argonne's EPS figures.
+            $packages = @('latexmk','dvipng','cm-super','lmodern','type1cm','tex-gyre','l3backend',
+                          'geometry','underscore','psfrag')
             foreach ($pkg in $packages) {
               Invoke-WithRetry -Description "Install MiKTeX package $pkg" -Script {
                 mpm --admin --install=$pkg
@@ -455,9 +457,10 @@ jobs:
           Invoke-WithRetry -Description "Refresh MiKTeX filename database" -Script {
             initexmf --admin --update-fndb
           }
-          $L3BackendPath = kpsewhich l3backend-dvips.def
-          if ([string]::IsNullOrWhiteSpace($L3BackendPath)) {
-            throw "MiKTeX install did not provide l3backend-dvips.def"
+          foreach ($file in @('l3backend-dvips.def','geometry.sty','underscore.sty','psfrag.sty')) {
+            if (-not (kpsewhich $file)) {
+              throw "MiKTeX install did not provide $file"
+            }
           }
           latex --version
           latexmk -v
