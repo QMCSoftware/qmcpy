@@ -462,18 +462,22 @@ class TestRuns(unittest.TestCase):
 
     def test_citation_drift(self):
         d = self.scratch()
-        cite, readme = d / "cite.bib", d / "README.md"
+        cite, readme, zenodo = d / "cite.bib", d / "README.md", d / ".zenodo.json"
         cite.write_text(CITE, encoding="utf-8")
         readme.write_text(f"{README_START}\nold\n{README_END}\n", encoding="utf-8")
         before = cite.read_bytes(), readme.read_bytes()
         for change, why in (({"creators": ["Aleksei G. Sorokin", "Sou-Cheng T. Choi"]}, "creators differ"),
-                            ({"commit": "0" * 40}, "not in this release's history")):
+                            ({"commit": "0" * 40}, "not in this release's history"),
+                            ({"commit": "HEAD"}, "full commit ID"), ({"commit": "v1.1"}, "full commit ID"),
+                            ({"commit": self.c3[:8]}, "full commit ID")):
             people = citation_approval(self.c3)
             people["decisions"]["software"]["*"].update(change)
-            for flags in (("--cite-file", str(cite)), ("--readme", str(readme))):
+            for flags in (("--cite-file", str(cite)), ("--readme", str(readme)),
+                          ("--zenodo-json", str(zenodo), "--out", str(d / "preview.bib"))):
                 with self.subTest(change=change, flag=flags[0]):
                     code, report = self.run_main(*flags, people=people)
                     self.assertEqual((code, cite.read_bytes(), readme.read_bytes()), (1, *before))
+                    self.assertEqual(set(d.iterdir()), {cite, readme})
                     self.assertIn(why, report)
 
     def test_candidate_approval(self):

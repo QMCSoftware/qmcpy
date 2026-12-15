@@ -276,7 +276,7 @@ def approval_problems(rec, approvers, changed, names):
     if not rec.get("commit"):
         out.append("no approved release-candidate commit")
     elif changed is None:
-        out.append("the approved commit %s is not in this release's history" % rec["commit"][:8])
+        out.append("approval requires a full commit ID (%s is invalid or not in this release's history)" % rec["commit"])
     elif set(changed) - APPROVAL_FILES:
         out.append("commits after the approved %s change %s" % (rec["commit"][:8], ", ".join(sorted(set(changed) - APPROVAL_FILES))))
     if rec.get("creators") != names:
@@ -322,12 +322,14 @@ def approved_base(repo, rec, head):
     """The commit whose history counts, and the files changed since the record's commit.
 
     With an approved commit that `head` extends only by APPROVAL_FILES, counting stops at that
-    commit. The files are None when the record has no commit or it is not in head's history."""
+    commit. The file list is None unless the record gives a full commit ID in head's history."""
     if not rec.get("commit"):
         return head, None
     try:
         approved = git(repo, "rev-parse", "--verify", rec["commit"] + "^{commit}").strip()
     except subprocess.CalledProcessError:
+        return head, None
+    if rec["commit"].lower() != approved:
         return head, None
     if subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", approved, head],
                       capture_output=True, check=False).returncode:

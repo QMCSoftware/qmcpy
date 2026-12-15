@@ -51,22 +51,28 @@ The people file holds one decision record per product (`software`, `docs`, `blog
 
 Zenodo reads `.zenodo.json` from the tagged commit before `CITATION.cff`. Without software approval, `--zenodo-json` exits with an error, writes nothing, and prints the proposed decisions, commit, and creators. Follow the approval and tagging steps in the [Release Manual](RELEASE.md#citations-and-zenodo-metadata).
 
-Before updating the canonical BibTeX, README, or Zenodo metadata, the script checks the approved candidate commit and ordered list of software creators. It counts contributions through that commit. Later commits may touch only `.zenodo.json`, `scripts/qmcpy_people.json`, `cite_qmcpy.bib`, and `README.md`. Editing any other file requires fresh approval, even if the edit is later reverted. Author options such as `--all-contributors` apply only to per-release candidate files.
+Before updating the canonical BibTeX, README, or Zenodo metadata, the script checks the approved candidate commit and ordered list of software creators. Save the candidate's full Git commit ID in the approval record, even when using `--release HEAD`. The script counts contributions through that commit. Later commits may touch only `.zenodo.json`, `scripts/qmcpy_people.json`, `cite_qmcpy.bib`, and `README.md`. Editing any other file requires fresh approval, even if the edit is later reverted. Author options such as `--all-contributors` apply only to per-release candidate files.
 
 For an already published release such as v2.4, use the printed record to edit the Zenodo deposit by hand. To update only the local citations, run `make qmcpy_bib` without `--zenodo-json`.
 
 ## Regenerating the Entries
 
-`scripts/make_qmcpy_bib.py` writes the four entries from Zenodo, the release tag's git history, and the blog. `scripts/qmcpy_people.json` names GitHub handles, merges duplicate accounts, and records the maintainers' decisions. From the repository root:
+`scripts/make_qmcpy_bib.py` reads Zenodo metadata, the release tag's Git history, and blog bylines. `scripts/qmcpy_people.json` records name variants and the maintainers' credit decisions. Run these previews from the repository root.
 
 ```bash
-make qmcpy_bib                                        # latest release, updates cite_qmcpy.bib and README.md
-python scripts/make_qmcpy_bib.py                      # latest release, writes qmcpy_v2.4.bib
-python scripts/make_qmcpy_bib.py --release v2.3       # one release
-python scripts/make_qmcpy_bib.py --release all        # one file per release, in qmcpy_bib/
-python scripts/make_qmcpy_bib.py --help               # all options
+python scripts/make_qmcpy_bib.py                                # latest tag, default filename
+python scripts/make_qmcpy_bib.py --refresh --out preview.bib
+python scripts/make_qmcpy_bib.py --offline --out preview.bib
+python scripts/make_qmcpy_bib.py --release v2.3                 # writes qmcpy_v2.3.bib
+python scripts/make_qmcpy_bib.py --release HEAD --tag v2.5 --out v2.5-preview.bib
+python scripts/make_qmcpy_bib.py --release all --out qmcpy_bib/ # one file per release
+python scripts/make_qmcpy_bib.py --help
 ```
 
-The make target requires complete, approved decisions for all four products. It preserves unrelated BibTeX entries and updates the marked README citation. The Python commands can write candidate files while approvals are pending. Generated entries put links in `howpublished` so BibTeX's `plain` style prints them. Load `\usepackage{url}` or `\usepackage{hyperref}` for those entries.
+The default is the latest local release tag and a file named `qmcpy_<tag>.bib`. `--refresh` fetches fresh metadata and updates the cache. `--offline` reuses a complete, current cache. For one release, `--out` creates or replaces a file. With `--release all`, it names the output directory (default `qmcpy_bib/`). Use `--release HEAD --tag v2.5` to inspect the current commit before that tag exists. Previews can be written while approvals are pending.
+
+`make qmcpy_bib` updates the approved entries in `cite_qmcpy.bib` and the marked citation in `README.md`. It requires approved decisions for all four products. To refresh those files and also write a preview, use `make qmcpy_bib BIB_ARGS="--refresh --out preview.bib"`. Quote the whole multiword value. After the Zenodo deposit, `make qmcpy_bib BIB_ARGS=--refresh` refreshes the version DOI. [Release Manual](RELEASE.md#citations-and-zenodo-metadata)
+
+Generated entries put links in `howpublished` so BibTeX's `plain` style prints them. Load `\usepackage{url}` or `\usepackage{hyperref}` for those entries.
 
 The script needs the full history and tags (`git fetch --unshallow --tags`) and stops on a shallow clone or a checkout without release tags. Online, it fetches Zenodo's and GitHub's release lists again when a tag is newer than their cached copies. Offline, it stops instead. It prints a report of merged accounts, of people that one source credits and another omits, and of open decisions. When it names a GitHub handle without an alias, add the alias to the people file and run it again. With `--strict`, a handle without an alias, an open decision, or an unmatched Zenodo version makes it write nothing. Every requested file is checked before any is written.
