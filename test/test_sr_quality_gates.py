@@ -230,6 +230,16 @@ class TestQualityGates(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("1 file(s) scanned", result.stdout)
 
+            # A manual prepush sees the same PR files even when local develop is stale.
+            git("branch", "-f", "develop", base)
+            git("update-ref", "refs/remotes/origin/develop", "HEAD^1")
+            for has_remote in (True, False):
+                if not has_remote:
+                    git("update-ref", "-d", "refs/remotes/origin/develop")
+                result = subprocess.run(["make", "prepush"], cwd=repo, env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, has_remote, result.stdout + result.stderr)
+                self.assertIn("1 file(s) scanned" if has_remote else "execution-count-not-sequential", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

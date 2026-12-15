@@ -161,7 +161,9 @@ check_demo_references:
 
 NOTEBOOK_EXECUTION_PATH ?=
 NOTEBOOK_EXECUTION_ARGS ?=
-NOTEBOOK_EXECUTION_DIFF_BASE ?= develop
+# Prefer the fetched target when the local develop branch is stale or absent.
+QUALITY_DIFF_BASE = $(shell git rev-parse --verify refs/remotes/origin/develop 2>/dev/null || echo develop)
+NOTEBOOK_EXECUTION_DIFF_BASE ?= $(QUALITY_DIFF_BASE)
 
 # Check that every code cell in demos/**/*.ipynb has a sequential
 # execution_count (1, 2, 3, ... with no gaps or out-of-order numbers) and no
@@ -187,7 +189,7 @@ check_notebook_execution_changed:
 fix_ref_style:
 	$(PYTHON) scripts/check_ref_style.py $(REFERENCES_STYLE_PATH) --fix $(REFERENCES_STYLE_ARGS)
 
-REFERENCES_STYLE_DIFF_BASE ?= develop
+REFERENCES_STYLE_DIFF_BASE ?= $(QUALITY_DIFF_BASE)
 
 # Same check as check_ref_style, but only on qmcpy/*.py, *.md, and
 # demos/**/*.ipynb files that changed relative to REFERENCES_STYLE_DIFF_BASE
@@ -930,8 +932,8 @@ strip_notebook_execution_metadata:
 # instead runs read-only formatting checks and the two strict checks that
 # catch the most common recurring mistakes (a notebook saved
 # without being fully re-run; a citation added without updating
-# References, or vice versa), strictly on changed files. Bases default to develop;
-# the hook uses outgoing refs. `make check` then gives whole-repo feedback.
+# References, or vice versa), strictly on changed files. The hook supplies the
+# outgoing comparison base. `make check` then gives whole-repo feedback.
 # Static checks run first (seconds) so a doc mistake fails fast before paying
 # for the slower test suite below.
 prepush:

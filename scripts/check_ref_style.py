@@ -50,7 +50,7 @@ this script cannot reliably parse):
 * ``**References**`` / ``References`` (bare header line) -> ``References:``
   in docstrings.
 * ``$[N]$`` -> ``[N]`` in markdown / notebooks (strips a LaTeX math-mode
-  wrapper some notebooks used around an otherwise-correct bracket number).
+  wrapper around an otherwise correct bracket number). Fenced examples are preserved.
 
 Usage:
     python scripts/check_ref_style.py [PATH ...] [--strict] [--fix] [--quiet]
@@ -60,8 +60,8 @@ PATH defaults to the whole repository. ``--fix`` rewrites files in place and
 then reports what remains; combine with ``--strict`` to fail if anything is
 still flagged after fixing. ``--diff [REF]`` (REF defaults to ``develop``)
 restricts scanning/fixing to files that changed relative to REF -- committed
-on the branch, modified in the working tree, or untracked. A malformed
-Markdown cell in a selected notebook aborts ``--fix`` before any file is written.
+on the branch, modified in the working tree, or untracked. A malformed Markdown
+cell reports its file and cell number. With ``--fix``, validation precedes all writes.
 """
 from __future__ import annotations
 
@@ -238,8 +238,8 @@ def _check_section(path, section):
 def _fix_lines(lines, is_docstring):
     """Apply only the unambiguous fixes; return (new_lines, changed)."""
     changed = False
-    new_lines = []
-    for line in lines:
+    new_lines = list(lines)
+    for i, line in enumerate(lines if is_docstring else _mask_fences(lines)):
         stripped = line.rstrip("\n")
         newline_suffix = line[len(stripped):]
         fixed = stripped
@@ -251,10 +251,10 @@ def _fix_lines(lines, is_docstring):
                 fixed = f"{leading_ws}**{body[2:-2]}:**"
             else:
                 fixed = f"{leading_ws}{body}:"
-        fixed, n = re.subn(r"\$\[(\d+)\]\$", r"[\1]", fixed)
+        fixed = re.sub(r"\$\[(\d+)\]\$", r"[\1]", fixed)
         if fixed != stripped:
+            new_lines[i] = fixed + newline_suffix
             changed = True
-        new_lines.append(fixed + newline_suffix)
     return new_lines, changed
 
 
@@ -292,22 +292,21 @@ _CODE_FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 _INLINE_CODE = re.compile(r"(`+).*?\1")
 
 
-def _mask_markdown_code(scan_lines):
-    """Blank fenced code and inline code spans before scanning citations."""
+def _mask_fences(lines):
+    """Blank fenced examples while preserving source line numbers."""
     masked = []
     fence = None
-    for loc, line in scan_lines:
+    for line in lines:
         match = _CODE_FENCE.match(line)
         if fence is not None:
-            if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence):
+            if match and match.group(1).startswith(fence) and not line[match.end():].strip():
                 fence = None
-            masked.append((loc, ""))
-            continue
-        if match:
+            masked.append("")
+        elif match:
             fence = match.group(1)
-            masked.append((loc, ""))
-            continue
-        masked.append((loc, _INLINE_CODE.sub("", line)))
+            masked.append("")
+        else:
+            masked.append(line)
     return masked
 
 
@@ -333,7 +332,7 @@ def _citation_key_findings(scan_lines, definitions):
 
     cited = {}
     for loc, line in scan_lines:
-        for m in _CITATION.finditer(line):
+        for m in _CITATION.finditer(_INLINE_CODE.sub("", line)):
             cited.setdefault(int(m.group(1)), loc)
 
     findings = []
@@ -388,7 +387,7 @@ def fix_python_file(path):
 
 
 def check_markdown_file(path):
-    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    lines = _mask_fences(path.read_text(encoding="utf-8").splitlines(keepends=True))
     findings = []
     sections = _find_sections_in_lines(lines, is_docstring=False)
     for section in sections:
@@ -397,7 +396,7 @@ def check_markdown_file(path):
     definitions = [pair for s in sections for pair in _bracket_entries(s)]
     definition_linenos = {lineno for lineno, _ in definitions}
     scan_lines = [(i + 1, l) for i, l in enumerate(lines) if (i + 1) not in definition_linenos]
-    findings.extend(_citation_key_findings(_mask_markdown_code(scan_lines), definitions))
+    findings.extend(_citation_key_findings(scan_lines, definitions))
     return findings
 
 
@@ -422,7 +421,7 @@ def _notebook_source_lines(cell):
 
 
 def validate_markdown_notebooks(paths):
-    """Report malformed notebook inputs before either formatter writes files."""
+    """Report malformed notebook inputs before checking or rewriting files."""
     for path in paths:
         if path.suffix.lower() != ".ipynb":
             continue
@@ -447,31 +446,20 @@ def validate_markdown_notebooks(paths):
 
 def check_notebook_file(path):
     notebook = json.loads(path.read_text(encoding="utf-8"))
-    findings = []
-    sections_by_cell = []  # (idx, section)
+    findings, definitions, scan_lines = [], [], []
     for idx, cell in _notebook_markdown_cells(notebook):
-        lines = _notebook_source_lines(cell)
+        # A Markdown fence ends at the cell boundary.
+        lines = _mask_fences(_notebook_source_lines(cell))
+        defined_lines = set()
         for section in _find_sections_in_lines(lines, is_docstring=False):
             for lineno, cat, detail in _check_section(path, section):
                 findings.append((f"cell {idx}, line {lineno}", cat, detail))
-            sections_by_cell.append((idx, section))
-
-    definitions = [
-        (f"cell {idx}, line {lineno}", number)
-        for idx, s in sections_by_cell for lineno, number in _bracket_entries(s)
-    ]
-    definition_locs = {
-        (idx, lineno) for idx, s in sections_by_cell for lineno, _ in _bracket_entries(s)
-    }
-    scan_lines = []
-    for idx, cell in _notebook_markdown_cells(notebook):
-        cell_lines = []
-        for j, line in enumerate(_notebook_source_lines(cell)):
-            if (idx, j + 1) not in definition_locs:
-                cell_lines.append((f"cell {idx}, line {j + 1}", line))
-        # Markdown fences cannot span notebook cells, so reset fence state
-        # for each cell instead of masking all cells as one synthetic file.
-        scan_lines.extend(_mask_markdown_code(cell_lines))
+            for lineno, number in _bracket_entries(section):
+                defined_lines.add(lineno)
+                definitions.append((f"cell {idx}, line {lineno}", number))
+        scan_lines.extend(
+            (f"cell {idx}, line {i}", line) for i, line in enumerate(lines, 1) if i not in defined_lines
+        )
     findings.extend(_citation_key_findings(scan_lines, definitions))
     return findings
 
@@ -614,7 +602,7 @@ def main(argv):
         except RuntimeError:
             changed = None
 
-    if do_fix and not validate_markdown_notebooks(nb_files):
+    if not validate_markdown_notebooks(nb_files):
         return 2
 
     checkers = (

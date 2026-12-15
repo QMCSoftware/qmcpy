@@ -55,17 +55,31 @@ class TestCheckRefStyle(unittest.TestCase):
                     "cells": [{
                         "cell_type": "markdown",
                         "source": [
-                            "Use `values[1]`.\n",
-                            "```python\n",
-                            "values[2]\n",
-                            "```\n",
+                            "Use `[1]`.\n",
+                            "```text\n",
+                            "See [2].\n",
                         ],
-                    }],
+                    }, {"cell_type": "markdown", "source": "See [3]."}],
                 }),
                 encoding="utf-8",
             )
 
-            self.assertEqual(check_notebook_file(path), [])
+            findings = check_notebook_file(path)
+            self.assertEqual([(loc, category) for loc, category, _ in findings],
+                             [("cell 1, line 1", "undefined-citation")])
+
+    def test_fenced_refs(self):
+        sample = "~~~markdown\n## References\n~~~example\n[1] Example, 2024.\n~~~\n"
+        with tempfile.TemporaryDirectory() as directory:
+            for suffix, check in ((".md", check_markdown_file), (".ipynb", check_notebook_file)):
+                path = Path(directory) / ("example" + suffix)
+                for prose, expected in (("", []), ("See [1].\n", ["undefined-citation"])):
+                    with self.subTest(suffix=suffix, prose=prose):
+                        text = prose + sample
+                        if suffix == ".ipynb":
+                            text = json.dumps({"cells": [{"cell_type": "markdown", "source": text}]})
+                        path.write_text(text, encoding="utf-8")
+                        self.assertEqual([category for _, category, _ in check(path)], expected)
 
     def test_notebook_sources(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -90,13 +104,15 @@ class TestCheckRefStyle(unittest.TestCase):
             path = Path(directory) / "example.ipynb"
             for as_string in (False, True):
                 with self.subTest(as_string=as_string):
-                    text = "See $[1]$.\n\n## References\n\n$[1]$ A. Author, Example, 2024.\n"
+                    sample = "```markdown\n$[2]$ Example, 2024.\n```\n"
+                    prose = "See $[1]$.\n\n## References\n\n$[1]$ A. Author, Example, 2024.\n"
+                    text = prose + sample
                     source = text if as_string else text.splitlines(keepends=True)
                     notebook = {"cells": [{"cell_type": "markdown", "source": source}]}
                     path.write_text(json.dumps(notebook), encoding="utf-8")
                     self.assertTrue(fix_notebook_file(path))
                     fixed = json.loads(path.read_text())["cells"][0]["source"]
-                    expected = text.replace("$[1]$", "[1]")
+                    expected = prose.replace("$[1]$", "[1]") + sample
                     self.assertEqual(fixed, expected if as_string else expected.splitlines(keepends=True))
                     self.assertEqual(check_notebook_file(path), [])
                     self.assertFalse(fix_notebook_file(path))
@@ -113,11 +129,12 @@ class TestCheckRefStyle(unittest.TestCase):
             malformed = json.dumps(notebook).encode()
             good.write_bytes(original)
             bad.write_bytes(malformed)
-            with redirect_stderr(StringIO()) as stderr:
-                self.assertEqual(main(["--fix", directory]), 2)
-            self.assertIn("b.ipynb: cell 0 source", stderr.getvalue())
-            self.assertEqual(good.read_bytes(), original)
-            self.assertEqual(bad.read_bytes(), malformed)
+            for flags in (["--strict"], ["--fix", "--strict"]):
+                with self.subTest(flags=flags), redirect_stderr(StringIO()) as stderr:
+                    self.assertEqual(main([*flags, directory]), 2)
+                    self.assertIn("b.ipynb: cell 0 source", stderr.getvalue())
+                    self.assertEqual(good.read_bytes(), original)
+                    self.assertEqual(bad.read_bytes(), malformed)
             bad.write_bytes(original)
             with redirect_stdout(StringIO()):
                 self.assertEqual(main(["--fix", "--strict", directory]), 0)
