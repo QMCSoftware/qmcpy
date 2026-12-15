@@ -80,6 +80,20 @@ class TestQualityGates(unittest.TestCase):
                     )
                     self.assertIn("docs/api/umls/", plan[:plan.index("mkdocs build")])
 
+    @unittest.skipUnless(shutil.which("make") and shutil.which("sh"), "requires make and sh")
+    def test_missing_dot(self):
+        with tempfile.TemporaryDirectory() as tools:
+            pyreverse = Path(tools) / "pyreverse"
+            pyreverse.write_text("#!/bin/sh\nexit 32\n", encoding="ascii")
+            pyreverse.chmod(0o755)
+            result = subprocess.run(
+                ["make", "-f", str(REPO_ROOT / "makefile"), "check_links",
+                 f"PATH={tools}", f"SHELL={shutil.which('sh')}", "PYTHON=python"],
+                cwd=tools, capture_output=True, text=True,
+            )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertRegex(result.stderr, r"Install Graphviz.*\bdot\b")
+
     @unittest.skipIf(os.name == "nt" or shutil.which("sh") is None, "POSIX hook")
     def test_prepush_hook_propagates_failure(self):
         with tempfile.TemporaryDirectory() as directory:

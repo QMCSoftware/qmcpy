@@ -636,6 +636,8 @@ uml: parent_path := $(PATH)
 uml: export PATH = $(dir $(shell command -v "$(PYTHON)")):$(parent_path)
 uml:
 	# UML Diagrams
+	@command -v dot >/dev/null 2>&1 || { \
+		echo "Install Graphviz and add 'dot' to PATH to build UML diagrams." >&2; exit 127; }
 	#	Discrete Distributions
 	@pyreverse -k qmcpy/discrete_distribution/ -o svg 1>/dev/null && mv classes.svg docs/api/umls/discrete_distribution_overview.svg
 	#	Discrete Distribution Specific
