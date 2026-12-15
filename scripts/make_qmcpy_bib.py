@@ -767,6 +767,15 @@ def proposal(rec, rel, creators_):
     return out
 
 
+def path_identity(path):
+    """Identify an existing file by device and inode, or a new destination by its resolved path."""
+    try:
+        stat = path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return path.resolve()
+    return stat.st_dev, stat.st_ino
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], epilog="Rules: docs/citing.md")
     ap.add_argument("--release", default="latest",
@@ -835,8 +844,8 @@ def main(argv=None):
     gh = github_releases(fetch, fresh=bool(late_gh))
     posts = blog_posts(fetch) if newest in wanted else None
     folder = Path(args.out or "qmcpy_bib") if args.release == "all" else None
-    publication_paths = {(repo / name).resolve() for name in ("cite_qmcpy.bib", "README.md", ".zenodo.json")}
-    publication_paths.update(Path(p).resolve() for p in (args.cite_file, args.readme, args.zenodo_json) if p)
+    publication_ids = {path_identity(repo / name) for name in ("cite_qmcpy.bib", "README.md", ".zenodo.json")}
+    publication_ids.update(path_identity(Path(p)) for p in (args.cite_file, args.readme, args.zenodo_json) if p)
     outputs, report, blocked = [], [], []
     first = FIRST_VERSION
     for tag in wanted:
@@ -851,7 +860,7 @@ def main(argv=None):
             head += "% Candidate author lists pending maintainer approval.\n\n"
         if per_release:
             path = folder / ("qmcpy_%s.bib" % tag) if folder else Path(args.out or "qmcpy_%s.bib" % tag)
-            if path.resolve() in publication_paths or (folder and folder.resolve() in publication_paths):
+            if (folder and path_identity(folder) in publication_ids) or path_identity(path) in publication_ids:
                 blocked.append("%s: choose a preview destination separate from the publication files" % path)
             outputs.append((path, head + "\n".join(bib_entry(KEYS[p], *f) for p, f in fields.items())))
         if tag == newest and (args.cite_file or args.readme):

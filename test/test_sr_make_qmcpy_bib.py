@@ -360,14 +360,25 @@ class TestRuns(unittest.TestCase):
 
     def test_preview_paths(self):
         repo = shutil.copytree(self.repo, self.scratch() / "repo")
+        bib, alias = repo / "cite_qmcpy.bib", repo / "Cite_QMCPy.bib"
+        self.assertEqual(self.run_main("--out", str(bib), repo=repo)[0], 1)
+        self.assertFalse(bib.exists())
+        bib.write_bytes(b"published\n")
+        if not alias.exists():  # These names are distinct on this volume.
+            self.assertEqual(self.run_main("--out", str(alias), repo=repo)[0], 0)
+            self.assertTrue(alias.is_file())
+            self.assertEqual(bib.read_bytes(), b"published\n")
+            alias = repo / "linked.bib"
+            os.link(bib, alias)  # Also exercise two names for the same file.
         for name, release in (("cite_qmcpy.bib", "latest"), ("README.md", "latest"),
-                              (".zenodo.json", "latest"), (".zenodo.json", "all")):
+                              (".zenodo.json", "latest"), (".zenodo.json", "all"),
+                              (alias.name, "latest"), (alias.name, "all")):
             with self.subTest(name=name, release=release):
                 path = repo / name
                 path.write_bytes(b"published\n")
                 code, report = self.run_main("--release", release, "--out", str(path), repo=repo)
                 self.assertEqual((code, path.read_bytes()), (1, b"published\n"))
-                self.assertIn("preview", report)
+                self.assertIn("choose a preview destination", report)
 
         path = self.scratch() / "custom.bib"
         path.write_text(CITE, encoding="utf-8")
