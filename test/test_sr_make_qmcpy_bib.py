@@ -405,6 +405,14 @@ class TestRuns(unittest.TestCase):
         self.assertEqual(code, int(insensitive))
         self.assertFalse((repo / ".zenodo.json").exists())
 
+    def test_publication_collision(self):
+        path = self.scratch() / "release"
+        code, report = self.run_main("--cite-file", str(path), "--zenodo-json", str(path),
+                                     people=citation_approval(self.c3))
+        self.assertEqual(code, 1)
+        self.assertIn("separate destinations", report)
+        self.assertFalse(path.exists())
+
     def test_needs_full_history(self):
         for flag, message in (("--depth=1", "shallow"), ("--no-tags", "no release tags")):
             clone = self.scratch() / "c"

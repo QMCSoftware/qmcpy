@@ -28,6 +28,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -767,13 +768,23 @@ def proposal(rec, rel, creators_):
     return out
 
 
-def path_identity(path):
-    """Identify an existing file by device and inode, or a new destination by its resolved path."""
+def is_publication_path(path, publications):
+    """Check for aliases even before either output exists."""
+    path = path.resolve()
+    if path in publications:
+        return True
+    if path.exists():
+        return any(p.exists() and path.samefile(p) for p in publications)
+    if not any(str(path).casefold() == str(p).casefold() for p in publications):
+        return False
+    # Only ambiguous new names need a case check on the destination filesystem.
+    parent = next(p for p in path.parents if p.is_dir())
     try:
-        stat = path.stat()
-    except (FileNotFoundError, NotADirectoryError):
-        return path.resolve()
-    return stat.st_dev, stat.st_ino
+        with tempfile.NamedTemporaryFile(dir=parent, prefix=".qmcpy-") as tmp:
+            probe = Path(tmp.name)
+            return probe.with_name(probe.name.upper()).exists()
+    except OSError:
+        return True  # Do not risk overwriting a publication if the check fails.
 
 
 def main(argv=None):
@@ -844,9 +855,11 @@ def main(argv=None):
     gh = github_releases(fetch, fresh=bool(late_gh))
     posts = blog_posts(fetch) if newest in wanted else None
     folder = Path(args.out or "qmcpy_bib") if args.release == "all" else None
-    publication_ids = {path_identity(repo / name) for name in ("cite_qmcpy.bib", "README.md", ".zenodo.json")}
-    publication_ids.update(path_identity(Path(p)) for p in (args.cite_file, args.readme, args.zenodo_json) if p)
     outputs, report, blocked = [], [], []
+    publications = [Path(p).resolve() for p in (args.cite_file, args.readme, args.zenodo_json) if p]
+    if any(is_publication_path(p, publications[:i]) for i, p in enumerate(publications)):
+        blocked.append("choose separate destinations for the publication files")
+    publications.extend((repo / name).resolve() for name in ("cite_qmcpy.bib", "README.md", ".zenodo.json"))
     first = FIRST_VERSION
     for tag in wanted:
         rel = build_release(tag, repo, people, commits, found, gh, newest, is_tag=not candidate)
@@ -860,7 +873,7 @@ def main(argv=None):
             head += "% Candidate author lists pending maintainer approval.\n\n"
         if per_release:
             path = folder / ("qmcpy_%s.bib" % tag) if folder else Path(args.out or "qmcpy_%s.bib" % tag)
-            if (folder and path_identity(folder) in publication_ids) or path_identity(path) in publication_ids:
+            if (folder and is_publication_path(folder, publications)) or is_publication_path(path, publications):
                 blocked.append("%s: choose a preview destination separate from the publication files" % path)
             outputs.append((path, head + "\n".join(bib_entry(KEYS[p], *f) for p, f in fields.items())))
         if tag == newest and (args.cite_file or args.readme):
