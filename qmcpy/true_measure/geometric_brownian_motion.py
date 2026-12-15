@@ -189,19 +189,32 @@ class GeometricBrownianMotion(BrownianMotion):
         return S0_sq * exp(mu * t_sum) * (exp(self.diffusion * t_min) - 1)
 
     def _transform(self, x):
-        bm_samples = super()._transform(x)
-        # Note: bm_samples already includes the diffusion scaling from the parent BrownianMotion class
-        # So we don't multiply by self.diffusion again here
-        exponent = (self.drift - 0.5 * self.diffusion) * self.time_vec + bm_samples
+        return self._transform_with_fluctuations(x)[0]
+
+    def _transform_with_fluctuations(self, x):
+        """Return prices and the same centered, diffusion-scaled Brownian path."""
+        fluctuations = super()._transform(x)
+        exponent = (self.drift - 0.5 * self.diffusion) * self.time_vec + fluctuations
         if self.initial_value == 1:
-            return exp(exponent)
+            return exp(exponent), fluctuations
         try:
             with np.errstate(over="raise", under="raise"):
                 multiplier = exp(exponent)
         except FloatingPointError:
             # The exponential can overflow or lose precision before scaling.
-            return exp(log(self.initial_value) + exponent)
-        return self.initial_value * multiplier
+            return exp(log(self.initial_value) + exponent), fluctuations
+        return self.initial_value * multiplier, fluctuations
+
+    def _has_same_monitoring_grid(self, other):
+        """Recognize equivalent default dyadic grids despite rounding differences."""
+        return np.array_equal(self.time_vec, other.time_vec) or (
+            self.d == other.d
+            and self.t == other.t
+            and self.monitoring_times is None
+            and other.monitoring_times is None
+            and (self.d & (self.d - 1)) == 0
+            and "BROWNIANBRIDGE" in (self.decomp_type, other.decomp_type)
+        )
 
     def _map_effective_range(self, input_range):
         """Certify the positive-orthant envelope of a standalone GBM."""

@@ -1,3 +1,5 @@
+from decimal import Context, Decimal, localcontext
+from functools import lru_cache
 from typing import Union
 
 import numpy as np
@@ -23,12 +25,15 @@ class ImportanceSampling(AbstractTrueMeasure):
     Jacobian weights. GBM importance weights require finite, positive proposal
     prices and numerically nonsingular log-price covariances.
 
-    For standalone built-in GBMs with unit-uniform inputs, the density ratio
-    is evaluated in log space. The final weight must still be representable
-    as a finite positive float64 value. Positive subnormal weights are
-    supported. If any weight rounds to zero or is nonfinite, the entire call
-    raises `ParameterError`. For other measures, a zero target density can
-    legitimately give a zero weight.
+    For standalone built-in GBMs with unit-uniform inputs, the log density
+    ratio uses the centered Brownian fluctuations that generated the proposal
+    path, before rounding to asset prices. The price Jacobians cancel. For a
+    change of drift alone, only the terminal fluctuation is needed. Otherwise
+    the ratio uses independent Gaussian log-price increments on each grid.
+    The final weight must still be representable as a finite positive
+    float64 value. Positive subnormal weights are supported. If any weight
+    rounds to zero or is nonfinite, the entire call raises `ParameterError`.
+    For other measures, a zero target density can legitimately give a zero weight.
 
     Examples:
         >>> import numpy as np
@@ -148,6 +153,87 @@ class ImportanceSampling(AbstractTrueMeasure):
         self.range = proposal.range
         super(ImportanceSampling, self).__init__()
 
+    @staticmethod
+    @lru_cache(maxsize=16)
+    def _gbm_increment_differences(proposal, target):
+        """Difference Gaussian increment parameters before rounding to float64."""
+        # Cache only immutable parameter tuples, never laws or sample paths.
+        # A binary64 product is a multiple of 2**-2148 below 2**2048 in
+        # magnitude. 2800 decimal digits cover even the full span of these
+        # products, their sums and halving. No high-precision sample loop.
+        with localcontext(Context(prec=2800)) as ctx:
+            mu_p, v_p, start_p, times_p = proposal
+            mu_t, v_t, start_t, times_t = target
+            mu_p, mu_t = Decimal(mu_p), Decimal(mu_t)
+            v_p, v_t = Decimal(v_p), Decimal(v_t)
+            delta_var, shift, residual = np.empty((3, len(times_p)))
+            prev_p = prev_t = Decimal(0)
+            for i, (tp, tt) in enumerate(zip(times_p, times_t)):
+                end_p, end_t = Decimal(float(tp)), Decimal(float(tt))
+                dp, dt = end_p - prev_p, end_t - prev_t
+                dv = v_p * dp - v_t * dt
+                delta_var[i] = float(dv)
+                mean = mu_p * dp - mu_t * dt - dv / 2
+                if i == 0 and start_p != start_t:
+                    # A change in log start can also cancel the drift shift.
+                    with localcontext(ctx) as log_ctx:
+                        log_ctx.prec = 80
+                        log_start = (Decimal(start_p) / Decimal(start_t)).ln()
+                    mean += log_start
+                shift[i] = float(mean)
+                # The rounded shift may cancel the sampled increment exactly.
+                residual[i] = float(mean - Decimal(float(shift[i])))
+                prev_p, prev_t = end_p, end_t
+        return delta_var, shift, residual
+
+    def _gbm_log_ratio(self, fluctuations):
+        """Log target/proposal density ratio for one batch of latent GBM paths."""
+        p, t = self.proposal, self.target
+        # Preserve the density rank checks even for identical laws. Both
+        # factorizations are cached, and neither density is evaluated.
+        for law in (p, t):
+            _ = law.log_mvn_scipy
+
+        same_grid = p._has_same_monitoring_grid(t)
+        drift_change = float(p.drift) - float(t.drift)
+        # Compare stored scalar values without NumPy promoting a Python
+        # float to the other operand's lower precision.
+        start_p, start_t = float(p.initial_value), float(t.initial_value)
+        diff_p, diff_t = float(p.diffusion), float(t.diffusion)
+        if same_grid and start_p == start_t and diff_p == diff_t:
+            sigma = np.sqrt(diff_p)
+            theta = drift_change / sigma
+            brownian_terminal = fluctuations[..., -1] / sigma
+            return -theta * (brownian_terminal + 0.5 * theta * p.time_vec[-1])
+
+        # The first log-price increment includes the initial log price.
+        # Difference the parameters before combining them with the noise.
+        dt_p = np.diff(p.time_vec, prepend=0.0)
+        dt_t = dt_p if same_grid else np.diff(t.time_vec, prepend=0.0)
+        var_p = diff_p * dt_p
+        var_t = diff_t * dt_t
+        times_p = tuple(p.time_vec)
+        times_t = times_p if same_grid else tuple(t.time_vec)
+        delta_var, shift, residual = self._gbm_increment_differences(
+            (float(p.drift), diff_p, start_p, times_p),
+            (float(t.drift), diff_t, start_t, times_t),
+        )
+
+        increments = np.diff(fluctuations, axis=-1, prepend=0.0)
+        z_p = increments / np.sqrt(var_p)
+        z_t = ((increments + shift) + residual) / np.sqrt(var_t)
+        # Factor the difference of squares. For nearby variances, retain
+        # even a one-ULP diffusion change when both square roots round alike.
+        log_var_ratio = np.log(var_p) - np.log(var_t)
+        close = np.abs(log_var_ratio) < 0.5
+        log_var_ratio[close] = np.log1p(delta_var[close] / var_t[close])
+        delta_z = z_t - z_p
+        delta_z[..., close] = (
+            z_p[..., close] * np.expm1(0.5 * log_var_ratio[close])
+            + shift[close] / np.sqrt(var_t[close])
+        )
+        return 0.5 * np.sum(log_var_ratio - delta_z * (z_t + z_p), axis=-1)
+
     def _importance_sampling_transform_r(self, x):
         """Return proposal samples and their importance weights."""
         if x.ndim < 1 or x.shape[-1] != self.d:
@@ -162,41 +248,33 @@ class ImportanceSampling(AbstractTrueMeasure):
             and self.proposal.transform is self.proposal
             and self.discrete_distrib.mimics == "StdUniform"
         ):
-            # For a standalone proposal with unit-uniform inputs, the
-            # Jacobian is the reciprocal of its density. Form the ratio in
-            # log space without materializing either factor.
             price_error = "GBM importance sampling requires finite, positive proposal prices"
             try:
-                proposal_samples = self.proposal._jacobian_transform_r(
-                    x, return_weights=False
-                )
+                # A subnormal price may still be positive after rounding.
+                with np.errstate(under="ignore", over="raise", invalid="raise"):
+                    proposal_samples, fluctuations = self.proposal._transform_with_fluctuations(x)
             except FloatingPointError as error:
                 raise ParameterError(price_error) from error
-            if proposal_samples.shape != x.shape:
+            if proposal_samples.shape != x.shape or fluctuations.shape != x.shape:
                 raise AssertionError
             if not (np.isfinite(proposal_samples) & (proposal_samples > 0)).all():
                 raise ParameterError(price_error)
-            density_error = "GBM importance sampling requires finite log densities at proposal prices"
-            try:
-                log_target = self.target._log_weight(proposal_samples)
-                log_proposal = self.proposal._log_weight(proposal_samples)
-            except FloatingPointError as error:
-                raise ParameterError(density_error) from error
-            if log_target.shape != batch_shape or log_proposal.shape != batch_shape:
-                raise AssertionError
-            if not (np.isfinite(log_target) & np.isfinite(log_proposal)).all():
-                raise ParameterError(density_error)
+            if not np.isfinite(fluctuations).all():
+                raise ParameterError("GBM importance sampling requires finite Brownian fluctuations")
             weight_error = (
                 "GBM importance weight is outside the positive float64 range. "
                 "Try a proposal with better overlap with the target."
             )
             # Inspect the actual result so positive subnormal weights survive
             # under strict NumPy settings.
-            with np.errstate(over="ignore", under="ignore"):
-                log_ratio = log_target - log_proposal
-                if not np.isfinite(log_ratio).all():
-                    raise ParameterError(weight_error)
-                importance_weights = np.exp(log_ratio)
+            try:
+                with np.errstate(over="raise", invalid="raise", divide="raise", under="ignore"):
+                    log_ratio = self._gbm_log_ratio(fluctuations)
+                    if not np.isfinite(log_ratio).all():
+                        raise ParameterError(weight_error)
+                    importance_weights = np.exp(log_ratio)
+            except FloatingPointError as error:
+                raise ParameterError(weight_error) from error
             if importance_weights.shape != batch_shape:
                 raise AssertionError
             if not (np.isfinite(importance_weights) & (importance_weights > 0)).all():
@@ -253,11 +331,11 @@ class ImportanceSampling(AbstractTrueMeasure):
             importance_weights (np.ndarray): Returned only when `return_weights=True`.
 
         Raises:
-            ParameterError: If GBM weights are requested and proposal prices or
-                log densities are not representable, a log-price covariance
-                is numerically singular, or any final GBM importance weight
-                is nonfinite or rounds to zero. One unrepresentable value
-                fails the entire weighted call.
+            ParameterError: If GBM weights are requested and proposal prices,
+                Brownian fluctuations or log ratios are unrepresentable,
+                a log-price covariance is numerically singular, or any final
+                GBM importance weight is nonfinite or rounds to zero. One
+                unrepresentable value fails the entire weighted call.
         """
         x = self.discrete_distrib(n=n, n_min=n_min, n_max=n_max, warn=warn)
         if not (isinstance(return_weights, bool)):

@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
+from scipy.special import ndtr, ndtri
 from scipy.stats import norm
 
 from qmcpy import (
@@ -49,6 +50,42 @@ class TestFinancialOptionImportanceSampling(unittest.TestCase):
             - (target.drift - target.diffusion / 2) * target.t
         ) / sigma
         return np.exp(-theta * terminal_driver + theta**2 * target.t / 2)
+
+    def test_tiny_volatility_digital_call(self):
+        sampler = DigitalNetB2(1, seed=7)
+        v = 1e-17
+        proposal = GeometricBrownianMotion(sampler, initial_value=1, drift=v, diffusion=v**2)
+        option = FinancialOption(
+            sampler, option="DIGITAL", start_price=1, strike_price=0.5,
+            volatility=v, interest_rate=0, digital_payout=1, proposal=proposal,
+        )
+        z = ndtri(sampler(1024)[:, 0])
+        prices, weights = option.true_measure(1024, return_weights=True)
+        np.testing.assert_array_equal(prices, np.ones((1024, 1)))
+        # Allow a few rounding steps for scaling and unscaling the driver.
+        np.testing.assert_allclose(weights, np.exp(-z - 0.5), rtol=2e-15, atol=0)
+        exact = ndtr(np.log(2) / v - v / 2)
+        estimate, data = CubQMCNetG(option, abs_tol=0.01).integrate()
+        self.assertEqual(exact, 1.0)
+        self.assertTrue(data.comb_flags)
+        self.assertLessEqual(data.comb_bound_low, exact)
+        self.assertGreaterEqual(data.comb_bound_high, exact)
+        self.assertLessEqual(abs(estimate - exact), 0.01)
+
+    def test_literal_diffusion_changes_the_likelihood(self):
+        # At zero normal draws the variance normalization accumulates over
+        # the grid. The two square roots round alike, but the laws differ.
+        sampler = DigitalNetB2(16, seed=7)
+        proposal = self.make_proposal(sampler, drift=0.05, diffusion=0.04)
+        model = dict(self.model, volatility=0.2)
+        option = FinancialOption(sampler, proposal=proposal, **model)
+        points = np.full((1, 16), 0.5)
+        _, weights = option.true_measure._importance_sampling_transform_r(points)
+        ratio = Decimal.from_float(0.04) / Decimal.from_float(0.2**2)
+        # The squared location correction is below 1e-33 in this example.
+        expected = float(ratio**8)
+        self.assertLess(expected, 1)
+        self.assertAlmostEqual(weights.item(), expected, delta=np.finfo(float).eps)
 
     def test_ordinary_sampling_is_unchanged(self):
         sampler = DigitalNetB2(4, seed=7)
@@ -551,6 +588,44 @@ class TestFinancialOptionImportanceSampling(unittest.TestCase):
                 if level == 0:
                     np.testing.assert_array_equal(actual[0], 0.0)
                 np.testing.assert_allclose(actual, expected, rtol=3e-13)
+
+    def test_proposals_across_payoffs_and_levels(self):
+        sampler = DigitalNetB2(4, seed=7)
+        points = sampler(64)
+        driver = ndtri(points).cumsum(axis=-1) / 2
+        times = np.arange(1, 5) / 4
+        model = dict(self.model, decomp_type="Cholesky")
+        variants = [dict(option=name) for name in ("EUROPEAN", "DIGITAL", "LOOKBACK")]
+        variants.extend(
+            dict(option="ASIAN", asian_mean=mean, asian_mean_quadrature_rule=rule)
+            for mean in ("ARITHMETIC", "GEOMETRIC") for rule in ("RIGHT", "TRAPEZOIDAL")
+        )
+        variants.extend(
+            dict(option="BARRIER", barrier_price=price, barrier_in_out=direction)
+            for price in (25, 40) for direction in ("IN", "OUT")
+        )
+        identity = self.make_proposal(sampler, drift=0.05, decomp_type="Cholesky")
+        shifted = self.make_proposal(sampler, drift=0.30, decomp_type="Cholesky")
+        prices = 30 * np.exp((0.30 - 0.125) * times + 0.5 * driver)
+        weights = np.exp(-0.5 * driver[:, -1] - 0.125)
+        for variant in variants:
+            for side in ("CALL", "PUT"):
+                for level in (None, 1):
+                    with self.subTest(**variant, side=side, level=level):
+                        args = dict(model, **variant, call_put=side, level=level)
+                        ordinary = FinancialOption(sampler, **args)
+                        same = FinancialOption(sampler, proposal=identity, **args)
+                        tilted = FinancialOption(sampler, proposal=shifted, **args)
+                        np.testing.assert_array_equal(same.f(points), ordinary.f(points))
+                        # Test the weighting contract independently of how each
+                        # payoff is defined. Both levels use the full path ratio.
+                        fine = ordinary.payoff(prices)
+                        if level is not None:
+                            fine = np.stack([ordinary.payoff(prices[:, 1::2]), fine])
+                        expected = np.exp(-0.05) * fine * weights
+                        np.testing.assert_allclose(
+                            tilted.f(points), expected, rtol=2e-13, atol=2e-13
+                        )
 
     def test_european_drifted_proposal_against_exact_value(self):
         sampler = DigitalNetB2(4, seed=7)

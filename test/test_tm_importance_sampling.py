@@ -36,8 +36,12 @@ class TestImportanceSampling(unittest.TestCase):
                 samples, weights = importance(16, return_weights=True)
                 self.assertEqual(weights.shape, samples.shape[:-1])
                 self.assertTrue(np.isfinite(weights).all())
+                driver = BrownianMotion(sampler)(16)[..., -1]
+                np.testing.assert_allclose(weights, np.exp(-0.5 * driver - 0.125), rtol=2e-15)
+                # Separate density evaluations at rounded prices also incur
+                # error from two logpdf computations and exponentiations.
                 np.testing.assert_allclose(
-                    weights, target._weight(samples) / proposal._weight(samples), rtol=2e-15
+                    weights, target._weight(samples) / proposal._weight(samples), rtol=1e-14
                 )
                 child = importance.spawn()[0]
                 self.assertIsInstance(child.target, GeometricBrownianMotion)
@@ -115,8 +119,7 @@ class TestImportanceSampling(unittest.TestCase):
             reference = float(Decimal.from_float(exponent).exp())
             with (
                 self.subTest(exponent=exponent),
-                patch.object(target, "_log_weight", return_value=np.array([0.0, exponent])),
-                patch.object(proposal, "_log_weight", return_value=np.zeros(2)),
+                patch.object(importance, "_gbm_log_ratio", return_value=np.array([0.0, exponent])),
                 np.errstate(all="raise"),
             ):
                 previous = np.geterr()
@@ -135,21 +138,223 @@ class TestImportanceSampling(unittest.TestCase):
 
     def test_gbm_weights_reject_log_ratio_subtraction_overflow(self):
         sampler = DigitalNetB2(1, seed=7)
-        target = GeometricBrownianMotion(sampler)
-        proposal = GeometricBrownianMotion(sampler)
-        importance = ImportanceSampling(target, proposal)
+        # Opposite finite drifts overflow on subtraction, even though the
+        # very short horizon keeps both log locations and prices finite.
         for value in (np.finfo(float).max, -np.finfo(float).max):
+            target = GeometricBrownianMotion(sampler, drift=value, t_final=1e-306)
+            proposal = GeometricBrownianMotion(sampler, drift=-value, t_final=1e-306)
+            importance = ImportanceSampling(target, proposal)
             for settings in ({"all": "warn", "under": "ignore"}, {"all": "raise"}):
-                with (
-                    self.subTest(value=value, settings=settings),
-                    patch.object(target, "_log_weight", return_value=np.array([0.0, value])),
-                    patch.object(proposal, "_log_weight", return_value=np.array([0.0, -value])),
-                    np.errstate(**settings),
-                ):
+                with self.subTest(value=value, settings=settings), np.errstate(**settings):
                     previous = np.geterr()
                     with self.assertRaisesRegex(ParameterError, "GBM importance weight"):
-                        importance._importance_sampling_transform_r(np.full((2, 1), 0.5))
+                        importance(2, return_weights=True)
                     self.assertEqual(np.geterr(), previous)
+
+    def test_gbm_subnormal_proposal_prices(self):
+        for replications, shape in ((None, (8,)), (2, (2, 8))):
+            sampler = DigitalNetB2(1, seed=7, replications=replications)
+            params = dict(initial_value=1e-310, diffusion=0.25)
+            proposal = GeometricBrownianMotion(sampler, drift=0.05, **params)
+            with np.errstate(under="ignore"):
+                reference = proposal(8)
+            self.assertTrue(((reference > 0) & (reference < np.finfo(float).tiny)).all())
+            for target in (
+                proposal,
+                GeometricBrownianMotion(sampler, drift=0.05, **params),
+                GeometricBrownianMotion(sampler, drift=-0.45, **params),
+            ):
+                measure = ImportanceSampling(target, proposal)
+                for mode in ("ignore", "raise"):
+                    with self.subTest(replications=replications, drift=target.drift, mode=mode):
+                        with np.errstate(under=mode):
+                            previous = np.geterr()
+                            prices, weights = measure(8, return_weights=True)
+                            self.assertEqual(np.geterr(), previous)
+                        self.assertEqual(weights.shape, shape)
+                        np.testing.assert_array_equal(prices, reference)
+                        if target.drift == proposal.drift:
+                            np.testing.assert_array_equal(weights, np.ones(shape))
+                        else:
+                            expected = np.exp(-ndtri(sampler(8)[..., 0]) - 0.5)
+                            np.testing.assert_allclose(weights, expected, rtol=2e-15, atol=0)
+
+    def test_gbm_invalid_identity_paths(self):
+        sampler = DigitalNetB2(1, seed=7)
+        for drift in (-1000, 1000):
+            law = GeometricBrownianMotion(sampler, drift=drift)
+            with self.subTest(drift=drift), np.errstate(all="raise"):
+                previous = np.geterr()
+                with self.assertRaisesRegex(ParameterError, "finite, positive proposal prices"):
+                    ImportanceSampling(law, law)(8, return_weights=True)
+                self.assertEqual(np.geterr(), previous)
+
+    def test_gbm_one_dimensional_latent_ratio(self):
+        from scipy.stats import norm
+
+        sampler = DigitalNetB2(1, seed=7)
+        z = ndtri(sampler(8)[:, 0])
+        # Mixed scalar types can compare equal after downcasting. With very
+        # different horizons, the scaled drifts differ by just 0.5.
+        for p_args, t_args in (
+            (dict(initial_value=np.float32(1.1)), dict(initial_value=1.1)),
+            (dict(diffusion=np.float32(0.04)), dict(diffusion=0.04)),
+            (dict(drift=0.5, diffusion=0.25), dict(drift=1e20, diffusion=2.5e19, t_final=1e-20)),
+        ):
+            with self.subTest(proposal=p_args, target=t_args):
+                p = GeometricBrownianMotion(sampler, **p_args)
+                t = GeometricBrownianMotion(sampler, **t_args)
+                vp, vt = float(p.diffusion) * p.t, float(t.diffusion) * t.t
+                mp = np.log(float(p.initial_value)) + p.drift * p.t - vp / 2
+                mt = np.log(float(t.initial_value)) + t.drift * t.t - vt / 2
+                y = mp + np.sqrt(vp) * z
+                expected = norm.logpdf(y, mt, np.sqrt(vt)) - norm.logpdf(y, mp, np.sqrt(vp))
+                _, weights = ImportanceSampling(t, p)(8, return_weights=True)
+                np.testing.assert_allclose(np.log(weights), expected, rtol=0, atol=3e-15)
+
+    def test_gbm_nearby_monitoring_times(self):
+        sampler = DigitalNetB2(1, seed=7)
+        points = np.array([[0.5]])  # The centered proposal fluctuation is zero.
+        up = nextafter(1.0, inf)
+        for tp, tt, mu_t, diffusion in (
+            (1.0, up, 0.75, 1e-32),
+            (up, 1.0, 0.75, 1e-32),
+            (1.0, nextafter(1.0, 0.0), 0.75, 1e-32),
+            (1.0, up, nextafter(0.75, 0.0), 1e-32),
+            (1.0, up, 0.75, 1.5),  # Equal log means isolate the variance term.
+        ):
+            with self.subTest(tp=tp, tt=tt, drift=mu_t, diffusion=diffusion):
+                p = GeometricBrownianMotion(sampler, drift=0.75, diffusion=diffusion, t_final=tp)
+                t = GeometricBrownianMotion(sampler, drift=mu_t, diffusion=diffusion, t_final=tt)
+                measure = ImportanceSampling(t, p)
+                with localcontext() as ctx:
+                    ctx.prec = 100
+                    v = Decimal.from_float(diffusion)
+                    dp, dt = Decimal.from_float(tp), Decimal.from_float(tt)
+                    mp = (Decimal.from_float(p.drift) - v / 2) * dp
+                    mt = (Decimal.from_float(t.drift) - v / 2) * dt
+                    log_ref = (dp / dt).ln() / 2 - (mp - mt)**2 / (2 * v * dt)
+                    expected = float(log_ref.exp())
+
+                with np.errstate(all="raise"):
+                    prices, weights = measure._importance_sampling_transform_r(points)
+                    np.testing.assert_array_equal(prices, p._transform(points))
+                    np.testing.assert_allclose(weights, expected, rtol=2e-15, atol=0)
+                    # Exponentiation can hide a one-ULP error near unit weight.
+                    log_ratio = measure._gbm_log_ratio(np.zeros_like(points))
+                    np.testing.assert_allclose(log_ratio, float(log_ref), rtol=2e-15, atol=0)
+
+    def test_gbm_cancelling_increment_parameters(self):
+        sampler = DigitalNetB2(1, seed=7)
+        points = np.array([[0.5], [0.75]])
+        # Rounded products coincide even though the difference between the
+        # exact products is comparable to a standard deviation.
+        for p_args, t_args in (
+            ((10, 0.1, 1e-32, 1), (1, 1, 1e-33, 1)),
+            ((1, 1, 1e-33, 1), (10, 0.1, 1e-32, 1)),
+            ((-10, 0.1, 1e-32, 1), (-1, 1, 1e-33, 1)),
+            ((5, 0.1, 10, 1), (0.5, 1, 1, 1)),
+            ((1, 1, 1e-32, 1), (0, 1, 1e-32, np.e)),
+        ):
+            def law(mu, horizon, variance, start):
+                return GeometricBrownianMotion(
+                    sampler, initial_value=start, drift=mu, diffusion=variance, t_final=horizon
+                )
+
+            def normal_params(model):
+                time = Decimal(float(model.time_vec[-1]))
+                variance = Decimal(float(model.diffusion)) * time
+                mean = Decimal(float(model.initial_value)).ln() + Decimal(float(model.drift)) * time
+                return mean - variance / 2, variance
+
+            def log_density(y, mean, variance):
+                return -(variance.ln() + (y - mean)**2 / variance) / 2
+
+            with self.subTest(proposal=p_args, target=t_args), localcontext() as ctx:
+                ctx.prec = 100
+                p, t = law(*p_args), law(*t_args)
+                mp, vp = normal_params(p)
+                mt, vt = normal_params(t)
+                expected = []
+                for z in ndtri(points[:, 0]):
+                    y = mp + vp.sqrt() * Decimal(float(z))
+                    expected.append(log_density(y, mt, vt) - log_density(y, mp, vp))
+                measure = ImportanceSampling(t, p)
+                prices, weights = measure._importance_sampling_transform_r(points)
+                np.testing.assert_array_equal(prices, p._transform(points))
+                # Check the normalization even when the weight rounds to one.
+                log_ratio = measure._gbm_log_ratio(np.zeros((1, 1)))
+                np.testing.assert_allclose(log_ratio, float(expected[0]), rtol=4e-15, atol=0)
+                np.testing.assert_allclose(
+                    weights, [float(x.exp()) for x in expected], rtol=8e-15, atol=0
+                )
+
+    def test_gbm_tiny_target_variance(self):
+        # The target standard deviation is smaller than one rounding step
+        # in the proposal drift. At z=1 even the sampled increment cancels.
+        sampler = DigitalNetB2(1, seed=7)
+        target = GeometricBrownianMotion(sampler, drift=1e-17, diffusion=1e-34)
+        for mu, variance, z in ((1, 2, 0), (-0.5, 1, 1)):
+            with self.subTest(drift=mu):
+                proposal = GeometricBrownianMotion(sampler, drift=mu, diffusion=variance)
+                measure = ImportanceSampling(target, proposal)
+                # Both latent log prices are zero. The standardized target
+                # residual is -1 to float64 precision.
+                expected = np.sqrt(variance) / 1e-17 * np.exp((z**2 - 1) / 2)
+                log_ratio = measure._gbm_log_ratio(np.array([[float(z)]]))
+                np.testing.assert_allclose(log_ratio, log(expected), rtol=2e-15, atol=0)
+                if z == 0:
+                    _, weights = measure._importance_sampling_transform_r(np.array([[0.5]]))
+                    np.testing.assert_allclose(weights, expected, rtol=1e-14, atol=0)
+
+    def test_gbm_general_latent_ratio(self):
+        # Independent Gaussian log-price reference with distinct starts,
+        # diffusions, horizons, grids and decompositions.
+        from scipy.stats import multivariate_normal
+
+        sampler = DigitalNetB2(4, seed=7, replications=2)
+        p = GeometricBrownianMotion(
+            sampler, initial_value=32, drift=0.3, diffusion=0.36, t_final=1.5,
+            decomp_type="Cholesky",
+        )
+        t = GeometricBrownianMotion(
+            sampler, initial_value=30, drift=-0.05, diffusion=0.25, t_final=2,
+            decomp_type="BrownianBridge", monitoring_times=[2, 0.2, 0.7, 1.4],
+        )
+        dt = np.diff(p.time_vec, prepend=0.0)
+        draws = ndtri(sampler(16)) * np.sqrt(p.diffusion * dt)
+        latent = np.log(32) + (0.3 - 0.36 / 2) * p.time_vec + draws.cumsum(axis=-1)
+
+        def log_density(law):
+            mean = np.log(law.initial_value) + (law.drift - law.diffusion / 2) * law.time_vec
+            cov = law.diffusion * np.minimum.outer(law.time_vec, law.time_vec)
+            return multivariate_normal.logpdf(latent, mean=mean, cov=cov)
+
+        measure = ImportanceSampling(t, p)
+        prices, weights = measure(16, return_weights=True)
+        np.testing.assert_array_equal(prices, p(16))
+        np.testing.assert_allclose(np.log(weights), log_density(t) - log_density(p), atol=1e-13, rtol=1e-13)
+        self.assertEqual(measure(0, return_weights=True)[1].shape, (2, 0))
+
+    def test_gbm_latent_drift_shifts(self):
+        # With a large common drift, even adding the log-price mean can
+        # erase the fluctuations. The independent Brownian driver has Var(W_T) = T.
+        sampler = DigitalNetB2(8, seed=7, replications=2)
+        sigma = 2.0**-52
+        horizon = 1.7
+        for method in ("PCA", "Cholesky", "BrownianBridge"):
+            driver = BrownianMotion(sampler, t_final=horizon, decomp_type=method)(8)[..., -1]
+            for start, sign in ((1e-290, 1), (1e290, -1)):
+                with self.subTest(method=method, start=start), np.errstate(all="raise"):
+                    args = dict(initial_value=start, diffusion=sigma**2, t_final=horizon)
+                    target = GeometricBrownianMotion(sampler, drift=3.0, **args)
+                    proposal = GeometricBrownianMotion(
+                        sampler, drift=3.0 + sign * 2 * sigma, decomp_type=method, **args
+                    )
+                    prices, weights = ImportanceSampling(target, proposal)(8, return_weights=True)
+                    np.testing.assert_array_equal(prices, proposal(8))
+                    expected = np.exp(-sign * 2 * driver - 2 * horizon)
+                    np.testing.assert_allclose(weights, expected, rtol=3e-14, atol=0)
 
     def test_gbm_weighted_empty_samples(self):
         for replications, shape in ((None, (0,)), (2, (2, 0))):

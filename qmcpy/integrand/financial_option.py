@@ -50,6 +50,14 @@ class FinancialOption(AbstractIntegrand):
     Changing the initial price or materially changing diffusion can
     concentrate the importance weights as the monitoring grid is refined.
 
+    Computing the likelihood ratio from the underlying Brownian path avoids
+    losing fluctuations when prices are rounded. Even finite, positive weights
+    do not guarantee adequate overlap. A large drift shift can move the proposal
+    away from paths that contribute most to the target payoff. The sampled
+    points can then miss important contributions, and a stopping criterion can
+    report convergence to an inaccurate estimate. Choose a proposal that covers
+    those paths and check estimates against known prices when available.
+
     With an explicit proposal, a finite nonzero discounted payoff times its
     finite importance weight must remain representable. If any such product
     overflows or rounds to zero, the entire evaluation raises `ParameterError`.
@@ -328,6 +336,10 @@ class FinancialOption(AbstractIntegrand):
                 its two adjacent float64 values. For example, `volatility=0.2`
                 accepts `diffusion=0.04`. The proposal drift may differ from
                 `interest_rate`, and compatible decompositions may differ.
+                Choose a drift that maintains overlap with payoff-relevant
+                target paths. Even with finite positive weights, poor overlap
+                can lead to misleading convergence. Check against a known
+                reference price when possible.
                 Defaults to ordinary sampling when `None`.
 
         Raises:
@@ -521,18 +533,8 @@ class FinancialOption(AbstractIntegrand):
             raise ParameterError("proposal must use the supplied discrete distribution")
         if self.proposal.t != target.t:
             raise ParameterError("proposal and target must have the same horizon")
-        if not np.array_equal(self.proposal.time_vec, target.time_vec):
-            # At powers of two the default bridge and equidistant grids
-            # describe the same dyadic times, computed with different rounding.
-            d = target.d
-            same_default_grid = (
-                self.proposal.monitoring_times is None
-                and target.monitoring_times is None
-                and (d & (d - 1)) == 0
-                and "BROWNIANBRIDGE" in (self.proposal.decomp_type, target.decomp_type)
-            )
-            if not same_default_grid:
-                raise ParameterError("proposal and target must have the same ordered monitoring times")
+        if not self.proposal._has_same_monitoring_grid(target):
+            raise ParameterError("proposal and target must have the same ordered monitoring times")
         # Preserve the stored scalar values when comparing NumPy inputs
         # against the target's Python floats.
         initial_value = np.asarray(self.proposal.initial_value).item()
