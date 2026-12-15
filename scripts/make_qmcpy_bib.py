@@ -835,6 +835,8 @@ def main(argv=None):
     gh = github_releases(fetch, fresh=bool(late_gh))
     posts = blog_posts(fetch) if newest in wanted else None
     folder = Path(args.out or "qmcpy_bib") if args.release == "all" else None
+    publication_paths = {(repo / name).resolve() for name in ("cite_qmcpy.bib", "README.md", ".zenodo.json")}
+    publication_paths.update(Path(p).resolve() for p in (args.cite_file, args.readme, args.zenodo_json) if p)
     outputs, report, blocked = [], [], []
     first = FIRST_VERSION
     for tag in wanted:
@@ -848,8 +850,10 @@ def main(argv=None):
         if open_:
             head += "% Candidate author lists pending maintainer approval.\n\n"
         if per_release:
-            outputs.append((folder / ("qmcpy_%s.bib" % tag) if folder else Path(args.out or "qmcpy_%s.bib" % tag),
-                            head + "\n".join(bib_entry(KEYS[p], *f) for p, f in fields.items())))
+            path = folder / ("qmcpy_%s.bib" % tag) if folder else Path(args.out or "qmcpy_%s.bib" % tag)
+            if path.resolve() in publication_paths or (folder and folder.resolve() in publication_paths):
+                blocked.append("%s: choose a preview destination separate from the publication files" % path)
+            outputs.append((path, head + "\n".join(bib_entry(KEYS[p], *f) for p, f in fields.items())))
         if tag == newest and (args.cite_file or args.readme):
             if open_ and (args.cite_file or "software" in open_):
                 blocked.append("citation author lists are not approved for " + tag)

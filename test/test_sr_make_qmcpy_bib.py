@@ -358,6 +358,22 @@ class TestRuns(unittest.TestCase):
         self.assertEqual((code, out.read_text(encoding="utf-8")), (1, "GOOD"))
         self.assertIn("nothing written", report)
 
+    def test_preview_paths(self):
+        repo = shutil.copytree(self.repo, self.scratch() / "repo")
+        for name, release in (("cite_qmcpy.bib", "latest"), ("README.md", "latest"),
+                              (".zenodo.json", "latest"), (".zenodo.json", "all")):
+            with self.subTest(name=name, release=release):
+                path = repo / name
+                path.write_bytes(b"published\n")
+                code, report = self.run_main("--release", release, "--out", str(path), repo=repo)
+                self.assertEqual((code, path.read_bytes()), (1, b"published\n"))
+                self.assertIn("preview", report)
+
+        path = self.scratch() / "custom.bib"
+        path.write_text(CITE, encoding="utf-8")
+        code, _ = self.run_main("--out", str(path), "--cite-file", str(path), people=citation_approval(self.c3))
+        self.assertEqual((code, path.read_text(encoding="utf-8")), (1, CITE))
+
     def test_needs_full_history(self):
         for flag, message in (("--depth=1", "shallow"), ("--no-tags", "no release tags")):
             clone = self.scratch() / "c"

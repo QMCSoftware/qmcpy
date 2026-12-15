@@ -69,7 +69,7 @@ python scripts/make_qmcpy_bib.py --release all --out qmcpy_bib/ # one file per r
 python scripts/make_qmcpy_bib.py --help
 ```
 
-The default is the latest local release tag and a file named `qmcpy_<tag>.bib`. `--refresh` fetches fresh metadata and updates the cache. `--offline` reuses a complete, current cache. For one release, `--out` creates or replaces a file. With `--release all`, it names the output directory (default `qmcpy_bib/`). Use `--release HEAD --tag v2.5` to inspect the current commit before that tag exists. Previews can be written while approvals are pending.
+The default is the latest local release tag and a file named `qmcpy_<tag>.bib`. `--refresh` fetches fresh metadata and updates the cache. `--offline` reuses a complete, current cache. For one release, `--out` creates or replaces a preview file. With `--release all`, it names the output directory (default `qmcpy_bib/`). Use `--release HEAD --tag v2.5` to inspect the current commit before that tag exists. Previews can be written while approvals are pending. Choose a preview path separate from the canonical bibliography, README, and Zenodo metadata.
 
 `make qmcpy_bib` updates the approved entries in `cite_qmcpy.bib` and the marked citation in `README.md`. It requires approved decisions for all four products. To refresh those files and also write a preview, use `make qmcpy_bib BIB_ARGS="--refresh --out preview.bib"`. Quote the whole multiword value. After the Zenodo deposit, `make qmcpy_bib BIB_ARGS=--refresh` refreshes the version DOI. [Release Manual](RELEASE.md#citations-and-zenodo-metadata)
 
