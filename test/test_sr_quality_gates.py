@@ -15,6 +15,22 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 class TestQualityGates(unittest.TestCase):
 
+    def test_utf8_preflight(self):
+        with tempfile.TemporaryDirectory() as directory:
+            md, nb = Path(directory, "a.md"), Path(directory, "b.ipynb")
+            text = "First line.\nSecond line.\n\nSee $[1]$.\n"
+            cell = {"cell_type": "markdown", "source": text}
+            invalid = json.dumps({"cells": [cell], "metadata": {"title": "\ud800"}}).encode()
+            for script, args in (("check_ref_style.py", ["--fix"]), ("unwrap_markdown.py", [])):
+                with self.subTest(script=script):
+                    md.write_bytes(text.encode())
+                    nb.write_bytes(invalid)
+                    result = subprocess.run([sys.executable, REPO_ROOT / "scripts" / script, *args, md, nb],
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertEqual(md.read_bytes(), text.encode())
+                    self.assertEqual(nb.read_bytes(), invalid)
+
     def test_ci_develop_branch_setup_is_idempotent(self):
         workflow = (REPO_ROOT / ".github/workflows/alltests.yml").read_text()
         branch_command = next(
@@ -151,6 +167,9 @@ class TestQualityGates(unittest.TestCase):
             git("update-ref", "refs/remotes/origin/develop", base)
             env = dict(os.environ, PYTHON=sys.executable, QUALITY_BASE=base,
                        GITHUB_EVENT_NAME="push", PYTHONDONTWRITEBYTECODE="1")
+            # The outer pre-push hook's comparison commit belongs to a different repository.
+            for key in ("MAKEFLAGS", "NOTEBOOK_EXECUTION_DIFF_BASE", "REFERENCES_STYLE_DIFF_BASE"):
+                env.pop(key, None)
             notebook = repo / "demos" / "café.ipynb"
             reference = repo / "cité.md"
             for category, count, citation in (

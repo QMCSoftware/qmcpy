@@ -84,11 +84,10 @@ class TestCheckRefStyle(unittest.TestCase):
     def test_notebook_sources(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "example.ipynb"
-            for as_string in (False, True):
-                for citation, expected in ((1, []), (2, ["undefined-citation", "unused-reference"])):
-                    with self.subTest(as_string=as_string, citation=citation):
-                        text = f"See [{citation}].\n\n## References\n\n[1] A. Author, Example, 2024.\n"
-                        source = text if as_string else text.splitlines(keepends=True)
+            for citation, expected in ((1, []), (2, ["undefined-citation", "unused-reference"])):
+                text = f"See [{citation}].\n\n## References\n\n[1] A. Author, Example, 2024.\n"
+                for source in (text, text.splitlines(keepends=True), [text], list(text)):
+                    with self.subTest(source=source):
                         notebook = {"cells": [{"cell_type": "markdown", "source": source}]}
                         path.write_text(json.dumps(notebook), encoding="utf-8")
                         findings = check_notebook_file(path)
@@ -107,7 +106,7 @@ class TestCheckRefStyle(unittest.TestCase):
                     sample = "```markdown\n$[2]$ Example, 2024.\n```\n"
                     prose = "See $[1]$.\n\n## References\n\n$[1]$ A. Author, Example, 2024.\n"
                     text = prose + sample
-                    source = text if as_string else text.splitlines(keepends=True)
+                    source = text if as_string else list(text)  # Split even the citation markers.
                     notebook = {"cells": [{"cell_type": "markdown", "source": source}]}
                     path.write_text(json.dumps(notebook), encoding="utf-8")
                     self.assertTrue(fix_notebook_file(path))

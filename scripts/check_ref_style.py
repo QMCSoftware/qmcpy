@@ -417,7 +417,7 @@ def _notebook_markdown_cells(notebook):
 def _notebook_source_lines(cell):
     """Normalize either notebook source representation to a list of lines."""
     source = cell.get("source", [])
-    return source.splitlines(keepends=True) if isinstance(source, str) else source
+    return (source if isinstance(source, str) else "".join(source)).splitlines(keepends=True)
 
 
 def validate_markdown_notebooks(paths):
@@ -428,6 +428,8 @@ def validate_markdown_notebooks(paths):
         try:
             with path.open(encoding="utf-8") as handle:
                 notebook = json.load(handle)
+            # Escaped lone surrogates parse as JSON but fail when either formatter writes UTF-8.
+            json.dumps(notebook, ensure_ascii=False).encode("utf-8")
             if not isinstance(notebook, dict) or not isinstance(notebook.get("cells"), list):
                 raise ValueError("expected a notebook with a list of cells")
             for idx, cell in enumerate(notebook["cells"]):
