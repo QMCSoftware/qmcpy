@@ -10,7 +10,7 @@ from ..discrete_distribution.abstract_discrete_distribution import (
 from ..integrand import FinancialOption
 from ..util import MaxSamplesWarning, ParameterError, MaxLevelsWarning
 import numpy as np
-from scipy.stats import norm
+from scipy.special import ndtri
 from time import time
 import warnings
 
@@ -121,7 +121,7 @@ class CubMLMC(AbstractCubMLMC):
         if rmse_tol:
             self.rmse_tol = float(rmse_tol)
         else:  # use absolute tolerance
-            self.rmse_tol = float(abs_tol) / norm.ppf(1 - alpha / 2)
+            self.rmse_tol = float(abs_tol) / ndtri(1 - alpha / 2)
         self.alpha = alpha
         if not (0 < self.alpha < 1):
             raise AssertionError
@@ -212,11 +212,7 @@ class CubMLMC(AbstractCubMLMC):
             # if (almost) converged, estimate remaining error and decide
             # whether a new level is required
             if (data.diff_n_level > 0.01 * data.n_level).sum() == 0:
-                range_ = np.arange(min(2.0, data.levels - 1) + 1)
-                idx = (data.levels - range_).astype(int)
-                rem = (data.mean_level[idx] / 2.0 ** (range_ * data.alpha)).max() / (
-                    2.0**data.alpha - 1
-                )
+                rem = self._bias(data)
                 if rem > np.sqrt(self.theta) * self.rmse_tol:
                     if data.levels == self.levels_max:
                         warnings.warn(
@@ -229,6 +225,18 @@ class CubMLMC(AbstractCubMLMC):
                         data.diff_n_level = np.maximum(0, n_samples - data.n_level)
         data.solution = (data.sum_level[0, :] / data.n_level).sum()
         return snapshots
+
+    @staticmethod
+    def _bias(data):
+        # Estimate the remaining bias after the finest level L = data.levels as
+        # in Giles (2015, Sec. 3.1): extrapolate each of the (up to) three finest
+        # corrections Y_L, Y_{L-1}, Y_{L-2} (never Y_0) to level L and take the
+        # largest, max_i Y_{L-i} 2^{-i alpha} / (2^alpha - 1).
+        range_ = np.arange(min(2.0, data.levels - 1) + 1)
+        idx = (data.levels - range_).astype(int)
+        return (data.mean_level[idx] / 2.0 ** (range_ * data.alpha)).max() / (
+            2.0**data.alpha - 1
+        )
 
     def _replay_resume_exactly(self, checkpoint, t_start=None, resume_provenance=None):
         """Replay cached per-level diffs to reconstruct checkpoint state and

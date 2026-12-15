@@ -2,7 +2,7 @@ from typing import Union
 from .abstract_stopping_criterion import AbstractStoppingCriterion
 from ..util.data import Data
 import numpy as np
-from scipy.stats import norm
+from scipy.special import ndtri
 
 
 class AbstractCubMLQMC(AbstractStoppingCriterion):
@@ -126,7 +126,7 @@ class AbstractCubMLQMC(AbstractStoppingCriterion):
         if rmse_tol != None:
             self.rmse_tol = float(rmse_tol)
         elif abs_tol != None:
-            self.rmse_tol = float(abs_tol) / norm.ppf(1 - self.alpha / 2.0)
+            self.rmse_tol = float(abs_tol) / ndtri(1 - self.alpha / 2.0)
 
     def update_data(self, data: Data):
         """Double the sample count on every active level and refresh statistics.
@@ -183,7 +183,7 @@ class AbstractCubMLQMC(AbstractStoppingCriterion):
         y[1] = np.log2(abs(data.mean_level_reps[data.levels - 1].mean()))
         x = np.linalg.lstsq(A, y, rcond=None)[0]
         alpha = max(0.5, -x[0])
-        data.bias_estimate = 2 ** (x[1] + data.levels * x[0]) / (2**alpha - 1)
+        data.bias_estimate = 2 ** (x[1] + (data.levels - 1) * x[0]) / (2**alpha - 1)
 
     def _add_level(self, data):
         # Add another level to relevant attributes.
