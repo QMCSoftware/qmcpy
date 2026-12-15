@@ -9,7 +9,8 @@ from ..discrete_distribution.abstract_discrete_distribution import (
     AbstractIIDDiscreteDistribution,
 )
 from ..integrand.abstract_integrand import AbstractIntegrand
-from ..true_measure import GeometricBrownianMotion
+from ..integrand.financial_option import _eurogbmprice
+from ..true_measure.abstract_true_measure import AbstractTrueMeasure
 from ..util import ParameterError, ParameterWarning, CubatureWarning
 from typing import Union, Tuple, Any
 from time import time
@@ -213,6 +214,26 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
             seed=distrib._base_seed,
         )
 
+    @classmethod
+    def _with_discrete_distrib(
+        cls,
+        sampler: Union[AbstractDiscreteDistribution, AbstractTrueMeasure],
+        leaf_distrib: AbstractDiscreteDistribution,
+    ) -> Union[AbstractDiscreteDistribution, AbstractTrueMeasure]:
+        if isinstance(sampler, AbstractDiscreteDistribution):
+            return leaf_distrib
+        if hasattr(sampler, "proposal") and hasattr(sampler, "target"):
+            return type(sampler)(
+                target=cls._with_discrete_distrib(sampler.target, leaf_distrib),
+                proposal=cls._with_discrete_distrib(sampler.proposal, leaf_distrib),
+            )
+        child = (
+            leaf_distrib
+            if sampler.transform is sampler
+            else cls._with_discrete_distrib(sampler.transform, leaf_distrib)
+        )
+        return sampler._spawn(child, child.d)
+
     def _select_inner_stopping_criterion(self):
         sc_kwargs = dict(
             abs_tol=self.abs_tol,
@@ -238,7 +259,10 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
                     dimension=self._sampler_dimension(distrib),
                     seed=distrib._base_seed,
                 )
-                pricing_integrand = self.integrand._spawn(None, unrep)
+                pricing_sampler = self._with_discrete_distrib(
+                    self.integrand.sampler, unrep
+                )
+                pricing_integrand = self.integrand._spawn(None, pricing_sampler)
                 pricing_integrand.betas = self.integrand.betas
                 return CubMCCLT(pricing_integrand, **sc_kwargs)
             return CubMCCLT(self.integrand, **sc_kwargs)
@@ -252,7 +276,10 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
                 "CubQMCRepStudentT pricing; pass a replicated distribution or an "
                 "explicit stopping_criterion."
             ) from exc
-        pricing_integrand = self.integrand._spawn(None, replicated_sampler)
+        pricing_sampler = self._with_discrete_distrib(
+            self.integrand.sampler, replicated_sampler
+        )
+        pricing_integrand = self.integrand._spawn(None, pricing_sampler)
         pricing_integrand.betas = self.integrand.betas
         return CubQMCRepStudentT(pricing_integrand, **sc_kwargs)
 
@@ -284,14 +311,7 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
         else:
             training_sampler = self.discrete_distrib.spawn(1)[0]
 
-        training_gbm = GeometricBrownianMotion(
-            training_sampler,
-            t_final=self.integrand.t_final,
-            initial_value=self.integrand.start_price,
-            drift=self.integrand.interest_rate,
-            diffusion=self.volatility**2 if hasattr(self, "volatility") else self.integrand.volatility**2,
-            decomp_type=self.integrand.decomp_type,
-        )
+        training_gbm = self._with_discrete_distrib(self.true_measure, training_sampler)
         training_paths = training_gbm.gen_samples(self.n_train)
         self.integrand.train_american_policy(training_paths)
         time_train = time() - t_train_start
@@ -321,6 +341,38 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
                 data.bound_low = np.maximum(data.bound_low, now)
             if hasattr(data, "bound_high"):
                 data.bound_high = np.maximum(data.bound_high, now)
+
+        # Prevent false convergence at zero when analytical European put > reported upper bound
+        if (
+            isinstance(self.integrand.sampler, AbstractDiscreteDistribution)
+            and self.integrand.call_put == "PUT"
+            and self.integrand.start_price > 0
+            and self.integrand.strike_price > 0
+            and self.integrand.volatility > 0
+            and self.integrand.t_final > 0
+        ):
+            _, euro_put = _eurogbmprice(
+                self.integrand.start_price,
+                self.integrand.interest_rate,
+                self.integrand.t_final,
+                self.integrand.volatility,
+                self.integrand.strike_price,
+            )
+            upper_bound = (
+                data.comb_bound_high
+                if hasattr(data, "comb_bound_high")
+                else getattr(data, "bound_high", None)
+            )
+            if upper_bound is not None and float(np.max(upper_bound)) < float(euro_put):
+                if hasattr(data, "comb_flags"):
+                    data.comb_flags = np.full_like(data.comb_flags, False, dtype=bool)
+                if hasattr(data, "flags_indv"):
+                    data.flags_indv = np.full_like(data.flags_indv, False, dtype=bool)
+                warnings.warn(
+                    "Reported upper bound is below the analytical European put lower bound; "
+                    "error tolerance may not be satisfied.",
+                    CubatureWarning,
+                )
 
         # Step 3: Attach training metadata and finalize
         data.n_train = self.n_train

@@ -11,6 +11,7 @@ from qmcpy import (
     IIDStdUniform,
     Lattice,
     Sobol,
+    Uniform,
 )
 from qmcpy.util import CubatureWarning, ParameterError, ParameterWarning
 
@@ -271,6 +272,49 @@ class TestCubQMCAmericanG(unittest.TestCase):
             cub_warnings = [w for w in caught if issubclass(w.category, CubatureWarning)]
             self.assertEqual(len(cub_warnings), 0)
             self.assertTrue(5.5 < sol < 6.5)
+
+    def test_composed_input_measure_preserved(self):
+        put = dict(option="AMERICAN", call_put="PUT", start_price=100.0, volatility=0.2, interest_rate=0.0)
+        for r in (32, None):
+            s = Uniform(Sobol(1, seed=7, replications=r), 0.7, 0.9)
+            f = FinancialOption(s, strike_price=100.0, **put)
+            price, data = CubQMCAmericanG(f, abs_tol=0.1, n_init=64, n_train=64).integrate()
+            self.assertIsInstance(data.integrand.sampler, Uniform)
+            self.assertAlmostEqual(float(price), 0.0)
+            self.assertTrue(bool(data.comb_flags))
+
+        # Multi-date composed measure (exercises training + pricing measure preservation)
+        s_multi = Uniform(Sobol(4, seed=7), 0.7, 0.9)
+        f_multi = FinancialOption(s_multi, strike_price=100.0, **put)
+        price_multi, data_multi = CubQMCAmericanG(f_multi, abs_tol=0.1, n_init=64, n_train=64).integrate()
+        self.assertIsInstance(data_multi.integrand.sampler, Uniform)
+        self.assertAlmostEqual(float(price_multi), 0.0)
+
+        # Replicated IID with composed Uniform measure
+        s_iid = Uniform(IIDStdUniform(1, seed=7, replications=2), 0.7, 0.9)
+        f_iid = FinancialOption(s_iid, strike_price=100.0, **put)
+        price_iid, data_iid = CubQMCAmericanG(f_iid, abs_tol=0.5, n_init=64, n_limit=256, n_train=64).integrate()
+        self.assertIsInstance(data_iid.integrand.sampler, Uniform)
+        self.assertAlmostEqual(float(price_iid), 0.0)
+
+    def test_deep_otm_one_date_no_false_convergence_at_zero(self):
+        f = FinancialOption(
+            Sobol(1, seed=0),
+            option="AMERICAN",
+            call_put="PUT",
+            start_price=100.0,
+            strike_price=40.0,
+            volatility=0.2,
+            interest_rate=0.0,
+        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            _, d = CubQMCAmericanG(f, abs_tol=1e-7).integrate()
+        cub_warnings = [w for w in caught if issubclass(w.category, CubatureWarning)]
+        self.assertEqual(len(cub_warnings), 1)
+        exact = 5.848767468763836e-6
+        covered = float(d.comb_bound_low) <= exact <= float(d.comb_bound_high)
+        self.assertTrue(covered or not bool(d.comb_flags))
 
 
 if __name__ == "__main__":
