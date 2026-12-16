@@ -36,13 +36,6 @@ _ITERATION_HISTORY_COLUMNS = (
 )
 
 _ERROR_FIELDS = ["bound_diff", "comb_bound_diff", "bound_half_width", "rmse_estimate"]
-def _set_dummy_error_fields(data):
-    cond = lambda data, col: hasattr(data, col) and getattr(data, col) is not None
-    if len([getattr(data, err_col) for err_col in _ERROR_FIELDS if cond(data, err_col)]) == 0:
-        # set dummy values for errors so diagnostics can print
-        for err_col in _ERROR_FIELDS:
-            setattr(data, err_col, 0.0)
-    return data
 
 def _get_nonconvergent_index(data: Data) -> int:
     cond = lambda data, col: hasattr(data, col) and getattr(data, col) is not None
@@ -214,7 +207,6 @@ def _fill_data_from_stopping_criterion(data, stopping_criterion):
     for attr in _ERROR_FIELDS:
         if getattr(data, attr, None) is None and hasattr(stopping_criterion, attr):
             setattr(data, attr, getattr(stopping_criterion, attr))
-    data = _set_dummy_error_fields(data)
     return data
 
 
@@ -469,8 +461,6 @@ def _print_iteration_log(
             print(f"=== {label} iteration log ===")
         for offset, index in enumerate(indices):
             stage, data = _build_history_data(history, index, stopping_criterion)
-            if stopping_criterion is not None:
-                data = _set_dummy_error_fields(data) 
             _print_diagnostic(
                 stage,
                 data,
