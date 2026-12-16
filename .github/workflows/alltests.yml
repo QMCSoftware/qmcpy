@@ -70,8 +70,6 @@ jobs:
           full_sweep=false
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             full_sweep=true
-          elif [[ "$REF_NAME" == *choi ]]; then
-            full_sweep=true
           elif [[ "$EVENT_NAME" == "pull_request" && ( "$BASE_REF" == "develop" || "$BASE_REF" == "master" ) ]]; then
             full_sweep=true
           elif [[ "$REF_NAME" == "develop" || "$REF_NAME" == "master" ]]; then
