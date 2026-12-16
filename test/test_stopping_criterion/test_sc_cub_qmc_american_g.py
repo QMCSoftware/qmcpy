@@ -316,6 +316,46 @@ class TestCubQMCAmericanG(unittest.TestCase):
         covered = float(d.comb_bound_low) <= exact <= float(d.comb_bound_high)
         self.assertTrue(covered or not bool(d.comb_flags))
 
+    def test_deep_otm_one_date_identity_wrapper_no_false_convergence(self):
+        f = FinancialOption(
+            Uniform(Sobol(1, seed=0), 0, 1),
+            option="AMERICAN",
+            call_put="PUT",
+            start_price=100.0,
+            strike_price=40.0,
+            volatility=0.2,
+            interest_rate=0.0,
+        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            _, d = CubQMCAmericanG(f, abs_tol=1e-7, n_train=64, n_limit=2**16).integrate()
+        cub_warnings = [w for w in caught if issubclass(w.category, CubatureWarning)]
+        self.assertEqual(len(cub_warnings), 1)
+        exact = 5.848767468763836e-6
+        covered = float(d.comb_bound_low) <= exact <= float(d.comb_bound_high)
+        self.assertTrue(covered or not bool(d.comb_flags))
+
+    def test_multidate_fixed_policy_convergence_and_policy_diagnostic(self):
+        f = FinancialOption(
+            Sobol(2, seed=0),
+            option="AMERICAN",
+            call_put="PUT",
+            start_price=100.0,
+            strike_price=100.0,
+            volatility=0.2,
+            interest_rate=0.0,
+        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            _, d = CubQMCAmericanG(f, n_train=1, n_init=1024, abs_tol=0.03).integrate()
+        cub_warnings = [w for w in caught if issubclass(w.category, CubatureWarning)]
+        param_warnings = [w for w in caught if issubclass(w.category, ParameterWarning)]
+        self.assertEqual(len(cub_warnings), 0)
+        self.assertEqual(len(param_warnings), 1)
+        self.assertTrue(bool(d.comb_flags))
+        self.assertTrue(d.policy_below_european_bound)
+        self.assertGreater(d.european_put_bound, float(d.comb_bound_high))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -11,6 +11,8 @@ from ..discrete_distribution.abstract_discrete_distribution import (
 from ..integrand.abstract_integrand import AbstractIntegrand
 from ..integrand.financial_option import _eurogbmprice
 from ..true_measure.abstract_true_measure import AbstractTrueMeasure
+from ..true_measure.lebesgue import Lebesgue
+from ..true_measure.uniform import Uniform
 from ..util import ParameterError, ParameterWarning, CubatureWarning
 from typing import Union, Tuple, Any
 from time import time
@@ -234,6 +236,26 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
         )
         return sampler._spawn(child, child.d)
 
+    @classmethod
+    def _is_unit_uniform_sampler(
+        cls, sampler: Union[AbstractDiscreteDistribution, AbstractTrueMeasure]
+    ) -> bool:
+        if isinstance(sampler, AbstractDiscreteDistribution):
+            return True
+        if isinstance(sampler, (Uniform, Lebesgue)):
+            eff = sampler.effective_range
+            if eff is None:
+                return False
+            bounds = sampler._broadcast_box(eff, sampler.d)
+            if bounds is None:
+                return False
+            if not (np.allclose(bounds[:, 0], 0.0) and np.allclose(bounds[:, 1], 1.0)):
+                return False
+            if sampler.transform is sampler:
+                return True
+            return cls._is_unit_uniform_sampler(sampler.transform)
+        return False
+
     def _select_inner_stopping_criterion(self):
         sc_kwargs = dict(
             abs_tol=self.abs_tol,
@@ -342,9 +364,9 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
             if hasattr(data, "bound_high"):
                 data.bound_high = np.maximum(data.bound_high, now)
 
-        # Prevent false convergence at zero when analytical European put > reported upper bound
+        # One-date exact sanity check vs multi-date policy-quality diagnostic
         if (
-            isinstance(self.integrand.sampler, AbstractDiscreteDistribution)
+            self._is_unit_uniform_sampler(self.integrand.sampler)
             and self.integrand.call_put == "PUT"
             and self.integrand.start_price > 0
             and self.integrand.strike_price > 0
@@ -358,21 +380,34 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
                 self.integrand.volatility,
                 self.integrand.strike_price,
             )
+            euro_put = float(euro_put)
             upper_bound = (
                 data.comb_bound_high
                 if hasattr(data, "comb_bound_high")
                 else getattr(data, "bound_high", None)
             )
-            if upper_bound is not None and float(np.max(upper_bound)) < float(euro_put):
-                if hasattr(data, "comb_flags"):
-                    data.comb_flags = np.full_like(data.comb_flags, False, dtype=bool)
-                if hasattr(data, "flags_indv"):
-                    data.flags_indv = np.full_like(data.flags_indv, False, dtype=bool)
-                warnings.warn(
-                    "Reported upper bound is below the analytical European put lower bound; "
-                    "error tolerance may not be satisfied.",
-                    CubatureWarning,
-                )
+            below_euro = upper_bound is not None and float(np.max(upper_bound)) < euro_put
+            if self.integrand.d == 1:
+                if below_euro:
+                    if hasattr(data, "comb_flags"):
+                        data.comb_flags = np.full_like(data.comb_flags, False, dtype=bool)
+                    if hasattr(data, "flags_indv"):
+                        data.flags_indv = np.full_like(data.flags_indv, False, dtype=bool)
+                    warnings.warn(
+                        "Reported upper bound is below the analytical European put lower bound; "
+                        "error tolerance may not be satisfied.",
+                        CubatureWarning,
+                    )
+            else:
+                data.european_put_bound = euro_put
+                data.policy_below_european_bound = bool(below_euro)
+                if below_euro:
+                    warnings.warn(
+                        "Trained multi-date American policy value upper bound "
+                        f"({float(np.max(upper_bound)):.6g}) is below the European put "
+                        f"lower bound ({euro_put:.6g}); consider increasing n_train.",
+                        ParameterWarning,
+                    )
 
         # Step 3: Attach training metadata and finalize
         data.n_train = self.n_train
