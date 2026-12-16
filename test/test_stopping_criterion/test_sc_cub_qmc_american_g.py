@@ -1,5 +1,6 @@
 import unittest
 import warnings
+import numpy as np
 from qmcpy import (
     CubQMCAmericanG,
     CubQMCLatticeG,
@@ -9,11 +10,12 @@ from qmcpy import (
     FinancialOption,
     Halton,
     IIDStdUniform,
+    Kronecker,
     Lattice,
     Sobol,
     Uniform,
 )
-from qmcpy.util import CubatureWarning, ParameterError, ParameterWarning
+from qmcpy.util import CubatureWarning, MaxSamplesWarning, ParameterError, ParameterWarning
 
 
 class TestCubQMCAmericanG(unittest.TestCase):
@@ -35,10 +37,9 @@ class TestCubQMCAmericanG(unittest.TestCase):
 
     def test_invalid_n_train_parameter_error(self):
         opt = FinancialOption(Sobol(self.d, seed=7), option="AMERICAN", call_put="PUT", **self.opt_params)
-        with self.assertRaises(ParameterError):
-            CubQMCAmericanG(opt, n_train=0)
-        with self.assertRaises(ParameterError):
-            CubQMCAmericanG(opt, n_train=-10)
+        for n in (0, -10, 2.7, True):
+            with self.subTest(n=n), self.assertRaises(ParameterError):
+                CubQMCAmericanG(opt, n_train=n)
 
     def test_immediate_exercise_at_t0(self):
         # Deep ITM put with low volatility and positive interest rate:
@@ -53,15 +54,23 @@ class TestCubQMCAmericanG(unittest.TestCase):
             interest_rate=0.1,
         )
         ao = FinancialOption(Sobol(10, seed=7), **param)
-        sol, dat = CubQMCAmericanG(ao, n_train=2**9, n_init=2**8, n_limit=2**14).integrate()
+        # The continuation estimate exhausts its budget, but exercise is certain.
+        with self.assertWarns(MaxSamplesWarning):
+            sol, dat = CubQMCAmericanG(ao, abs_tol=1e-12, n_train=64, n_init=32, n_limit=1024).integrate()
         now = ao.strike_price - ao.start_price
         self.assertEqual(float(sol), float(now))
         self.assertEqual(float(dat.solution), float(now))
-        if hasattr(dat, "comb_bound_low"):
-            self.assertGreaterEqual(float(dat.comb_bound_low), float(now))
+        self.assertEqual(dat.comb_bound_low, now)
+        self.assertEqual(dat.comb_bound_high, now)
+        self.assertEqual(dat.comb_bound_diff, 0)
+        self.assertTrue(dat.comb_flags)
 
     def test_conflicting_inputs_warning(self):
         ao = FinancialOption(Sobol(self.d, seed=7), option="AMERICAN", call_put="PUT", **self.opt_params)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", ParameterWarning)
+            warnings.simplefilter("ignore", CubatureWarning)
+            CubQMCAmericanG(ao, stopping_criterion=CubQMCNetG(ao))
         sc1 = CubQMCNetG(ao, abs_tol=1.0, n_init=2**8, n_limit=2**10)
         with warnings.catch_warnings(record=True) as caught_warnings:
             warnings.simplefilter("always")
@@ -77,7 +86,8 @@ class TestCubQMCAmericanG(unittest.TestCase):
         self.assertTrue(5.0 < sol1 < 7.0)
 
         iid2 = FinancialOption(IIDStdUniform(self.d, seed=7, replications=2), option="AMERICAN", call_put="PUT", **self.opt_params)
-        sol2, _ = CubQMCAmericanG(iid2, abs_tol=1.0, n_train=64, n_init=64, n_limit=256).integrate()
+        with self.assertWarnsRegex(ParameterWarning, "replications"):
+            sol2, _ = CubQMCAmericanG(iid2, abs_tol=1.0, n_train=64, n_init=64, n_limit=256).integrate()
         self.assertTrue(5.0 < sol2 < 7.0)
 
     def test_separate_training_sampler(self):
@@ -88,7 +98,7 @@ class TestCubQMCAmericanG(unittest.TestCase):
             abs_tol=0.2,
             n_train=2**9,
             n_init=2**8,
-            n_limit=2**10,
+            n_limit=2**13,
             training_discrete_distrib=Sobol(self.d, seed=42),
         )
         sol, dat = sc.integrate()
@@ -101,6 +111,33 @@ class TestCubQMCAmericanG(unittest.TestCase):
         # Incompatible type validation
         with self.assertRaises(ParameterError):
             CubQMCAmericanG(ao, training_discrete_distrib="invalid_sampler")
+        with self.assertRaises(ParameterError):
+            CubQMCAmericanG(ao, training_discrete_distrib=ao.discrete_distrib)
+
+    def test_pricing_limit(self):
+        f = FinancialOption(Sobol(2, seed=7), option="AMERICAN", call_put="PUT", **self.opt_params)
+        with self.assertRaisesRegex(ParameterError, "n_limit"):
+            CubQMCAmericanG(f, n_train=64, n_init=64, n_limit=64).integrate()
+
+    def test_kronecker(self):
+        s = Kronecker(2, seed=7, generating_vector="RICHTMYER")
+        f = FinancialOption(s, option="AMERICAN", call_put="PUT", **self.opt_params)
+        inner = CubQMCAmericanG(f)._select_inner_stopping_criterion()
+        np.testing.assert_array_equal(inner.discrete_distrib.gen_vec, s.gen_vec)
+        fixed = Kronecker(2, seed=7, shift=[0.1, 0.2])
+        with self.assertRaisesRegex(ParameterError, "random shifts"):
+            CubQMCAmericanG(FinancialOption(fixed, option="AMERICAN", call_put="PUT", **self.opt_params))
+
+    def test_saved_policy(self):
+        s = Sobol(2, seed=7, replications=4)
+        f = FinancialOption(s, option="AMERICAN", call_put="PUT", **self.opt_params)
+        sc = CubQMCAmericanG(f, abs_tol=1, n_train=64, n_init=64)
+        _, first = sc.integrate()
+        sc.integrate()
+        np.testing.assert_array_equal(first.integrand.betas, first.betas)
+        np.testing.assert_allclose(first.integrand.f(first.xfull), first.yfull)
+        self.assertEqual(first.n_train, 64)
+        self.assertEqual(first.n_train_total, 4 * 64)
 
     def test_sobol_american_put(self):
         opt = FinancialOption(Sobol(self.d, seed=7), option="AMERICAN", call_put="PUT", **self.opt_params)
@@ -293,9 +330,30 @@ class TestCubQMCAmericanG(unittest.TestCase):
         # Replicated IID with composed Uniform measure
         s_iid = Uniform(IIDStdUniform(1, seed=7, replications=2), 0.7, 0.9)
         f_iid = FinancialOption(s_iid, strike_price=100.0, **put)
-        price_iid, data_iid = CubQMCAmericanG(f_iid, abs_tol=0.5, n_init=64, n_limit=256, n_train=64).integrate()
+        with self.assertWarnsRegex(ParameterWarning, "replications"):
+            price_iid, data_iid = CubQMCAmericanG(f_iid, abs_tol=0.5, n_init=64, n_limit=256, n_train=64).integrate()
         self.assertIsInstance(data_iid.integrand.sampler, Uniform)
         self.assertAlmostEqual(float(price_iid), 0.0)
+
+    def test_maturity_only(self):
+        f = FinancialOption(Sobol(2, seed=0), option="AMERICAN", call_put="PUT",
+                            **dict(self.opt_params, strike_price=40, interest_rate=0))
+        with self.assertWarns(CubatureWarning):
+            _, data = CubQMCAmericanG(f, abs_tol=1e-7, n_train=64, n_init=32, n_limit=1024).integrate()
+        self.assertEqual(data.betas, [None])
+        self.assertEqual(data.comb_bound_high, 0)
+        self.assertGreater(data.european_put_bound, 1e-7)
+        self.assertFalse(data.comb_flags)
+        self.assertFalse(data.flags_indv)
+        self.assertTrue(data.compute_flags)
+
+    def test_restricted_support(self):
+        for lo in (1e-8, 2e-8):
+            f = FinancialOption(Uniform(Sobol(1, seed=0), lo, 1), option="AMERICAN", call_put="PUT",
+                                **dict(self.opt_params, strike_price=30, interest_rate=0))
+            price, data = CubQMCAmericanG(f, abs_tol=1e-10, n_train=64, n_init=32).integrate()
+            self.assertEqual(price, 0)
+            self.assertTrue(data.comb_flags)
 
     def test_deep_otm_one_date_no_false_convergence_at_zero(self):
         f = FinancialOption(

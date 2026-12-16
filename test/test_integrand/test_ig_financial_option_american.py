@@ -115,15 +115,17 @@ class TestFinancialOptionAmerican(unittest.TestCase):
         np.testing.assert_allclose(payoffs, expected)
 
     def test_backward_induction_cash_flow_update(self):
-        # Verify backward induction updates cash flow vector upon early exercise
-        sampler = Sobol(2, seed=7)
-        opt = FinancialOption(sampler, option="AMERICAN", call_put="PUT", strike_price=100.0, start_price=100.0, interest_rate=0.05, volatility=0.2, t_final=1.0)
-        # 10 paths where terminal payoff at t2 is 0 (S=120) but path 0 is deep ITM at t1 (S=50)
-        paths = np.ones((10, 2)) * 120.0
-        paths[0, 0] = 50.0  # Deep ITM at step 0
+        opt = FinancialOption(Sobol(3, seed=7), option="AMERICAN", call_put="PUT", **self.opt_params)
+        # Maturity pays zero. Exercise at t2 must supply the discounted targets at t1.
+        paths = np.array([[20, 10, 120], [40, 30, 120], [60, 50, 120], [80, 70, 120]])
         betas = opt.train_american_policy(paths)
-        self.assertEqual(len(betas), 1)
-        self.assertIsNotNone(betas[0])
+        fitted = opt.laguerre_basis(paths[:, 0] / 100) @ betas[0]
+        np.testing.assert_allclose(fitted, (100 - paths[:, 1]) * np.exp(-0.05 * 2 / 3))
+
+    def test_rank_warning(self):
+        opt = FinancialOption(Sobol(2, seed=7), option="AMERICAN", call_put="PUT", **self.opt_params)
+        with self.assertWarnsRegex(RuntimeWarning, "rank"):
+            opt.train_american_policy(np.array([[80, 90], [70, 85]]))
 
 
 if __name__ == "__main__":

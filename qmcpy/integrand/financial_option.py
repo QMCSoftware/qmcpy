@@ -8,6 +8,7 @@ from ..discrete_distribution import DigitalNetB2
 from ..true_measure import GeometricBrownianMotion
 from ..util import ParameterError
 import numpy as np
+import warnings
 from scipy.special import ndtr
 
 
@@ -31,7 +32,8 @@ class FinancialOption(AbstractIntegrand):
     where $\boldsymbol{T}$ is a standard Brownian motion so $\mathsf{\Sigma} =
     \left(\min\{\tau_j,\tau_{j'}\}\right)_{j,j'=1}^d$.
 
-    The discounted payoff is
+    For an American put, the fitted policy discounts the payoff at the exercise
+    date. For options paid at maturity, the discounted payoff is
 
     $$g(\boldsymbol{t}) = P(\boldsymbol{S}(\boldsymbol{t}))e^{-r \tau_d}$$
 
@@ -266,7 +268,8 @@ class FinancialOption(AbstractIntegrand):
                 - a discrete distribution from which to transform samples, or
                 - a true measure by which to compose a transform.
             option (str): Option type in `['ASIAN', 'EUROPEAN', 'BARRIER',
-                'LOOKBACK', 'DIGITAL']`
+                'LOOKBACK', 'DIGITAL', 'AMERICAN']`. American puts require
+                `call_put="PUT"` and `level=None`. Use `CubQMCAmericanG` to train and price.
             call_put (str): Either `'CALL'` or `'PUT'`.
             volatility (float): $\sigma$.
             start_price (float): $S_0$.
@@ -509,6 +512,8 @@ class FinancialOption(AbstractIntegrand):
         """
         Train Longstaff-Schwartz regression coefficients (exercise policy) on training paths.
 
+        A rank-deficient regression raises a warning and uses the minimum-norm fit.
+
         Args:
             gbm_paths (np.ndarray): Sample paths under Geometric Brownian Motion with shape (*batch, n_samples, d).
 
@@ -526,6 +531,7 @@ class FinancialOption(AbstractIntegrand):
         # Step 1: Terminal cash flow at maturity t_d
         cf = np.maximum(K - paths[:, -1], 0.0) * np.exp(-r * t_vec[-1])
         betas = [None] * (d - 1)
+        warned = False
 
         # Step 2: Backward induction for j = d-1 down to 1 (0-indexed: d-2 down to 0)
         for step_idx in range(d - 2, -1, -1):
@@ -536,7 +542,13 @@ class FinancialOption(AbstractIntegrand):
                 x_itm = S_j[itm] / S0
                 X_j = self.laguerre_basis(x_itm)
                 y_j = cf[itm]
-                beta_j, _, _, _ = np.linalg.lstsq(X_j, y_j, rcond=None)
+                beta_j, _, rank, _ = np.linalg.lstsq(X_j, y_j, rcond=None)
+                if rank < X_j.shape[1] and not warned:
+                    warnings.warn(
+                        "Exercise regression is rank deficient. Using the minimum-norm "
+                        "fit. Consider increasing n_train.", RuntimeWarning, stacklevel=2,
+                    )
+                    warned = True
                 betas[step_idx] = beta_j
 
                 c_hat = X_j @ beta_j

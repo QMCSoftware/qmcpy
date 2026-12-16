@@ -3,7 +3,7 @@ from .cub_qmc_net_g import CubQMCNetG
 from .cub_qmc_lattice_g import CubQMCLatticeG
 from .cub_mc_clt import CubMCCLT
 from .cub_qmc_rep_student_t import CubQMCRepStudentT
-from ..discrete_distribution import DigitalNetB2, Lattice
+from ..discrete_distribution import DigitalNetB2, Kronecker, Lattice
 from ..discrete_distribution.abstract_discrete_distribution import (
     AbstractDiscreteDistribution,
     AbstractIIDDiscreteDistribution,
@@ -14,6 +14,7 @@ from ..true_measure.abstract_true_measure import AbstractTrueMeasure
 from ..true_measure.lebesgue import Lebesgue
 from ..true_measure.uniform import Uniform
 from ..util import ParameterError, ParameterWarning, CubatureWarning
+from copy import copy
 from typing import Union, Tuple, Any
 from time import time
 import warnings
@@ -26,9 +27,13 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
     and Quasi-Monte Carlo / Monte Carlo pricing integration.
 
     Note:
-        The error tolerance (`abs_tol`, `rel_tol`) bounds the numerical integration
-        error of the option payoff given the trained exercise policy (`n_train`). Policy
-        training error from finite `n_train` is separate and controlled by choosing `n_train`.
+        The tolerances target the price of the fitted policy on the exercise grid.
+        The default randomized QMC rule uses a nominal Student-t interval across
+        replications. Adaptive stopping does not guarantee its nominal coverage.
+        The interval excludes policy training and time discretization errors.
+        For an unrestricted put with no early exercise decisions, an upper
+        bound below the European price rules out convergence. For a policy
+        that can exercise early, this flags possible suboptimal exercise only.
 
     Examples:
         >>> from qmcpy import FinancialOption, Sobol, CubQMCAmericanG
@@ -46,10 +51,10 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
     def __init__(
         self,
         integrand: AbstractIntegrand,
-        abs_tol: float = 1e-2,
-        rel_tol: float = 0.0,
-        n_init: int = 2**10,
-        n_limit: int = 2**30,
+        abs_tol: Union[None, float] = None,
+        rel_tol: Union[None, float] = None,
+        n_init: Union[None, int] = None,
+        n_limit: Union[None, int] = None,
         n_train: int = 2**12,
         training_discrete_distrib: Union[None, AbstractDiscreteDistribution] = None,
         stopping_criterion: Union[None, type, AbstractStoppingCriterion] = None,
@@ -59,25 +64,28 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
 
         Args:
             integrand (AbstractIntegrand): FinancialOption instance with option="AMERICAN".
-            abs_tol (float): Absolute error tolerance for integration.
-            rel_tol (float): Relative error tolerance for integration.
-            n_init (int): Initial number of samples for pricing integration.
-            n_limit (int): Maximum number of samples for pricing integration.
-            n_train (int): Number of LSM training samples.
+            abs_tol (Union[None, float]): Absolute pricing tolerance. Defaults to 0.01.
+            rel_tol (Union[None, float]): Relative pricing tolerance. Defaults to 0.
+            n_init (Union[None, int]): Initial pricing samples per replication. Defaults to `2**10`.
+            n_limit (Union[None, int]): Total pricing sample limit. For QMC, use a
+                power of two covering the first batch across all replications.
+                Defaults to `2**30`.
+            n_train (int): Training paths per training replication.
             training_discrete_distrib (Union[None, AbstractDiscreteDistribution]): Discrete distribution
                 used to generate training paths for the LSM regression. If None, defaults to an
-                independent spawn of integrand.discrete_distrib.
+                independent spawn of integrand.discrete_distrib. A supplied sampler must
+                use a stream independent of pricing.
             stopping_criterion (Union[None, type, AbstractStoppingCriterion]): Custom stopping criterion
-                class or instance to use for pricing stage.
+                class or instance for pricing. An instance supplies its own settings.
             **kwargs (dict): Extra keyword arguments passed to the pricing stopping criterion.
         """
-        self.abs_tol = abs_tol
-        self.rel_tol = rel_tol
-        self.n_init = n_init
-        self.n_limit = n_limit
-        self.n_train = int(n_train)
-        if not (self.n_train > 0):
+        self.abs_tol = 1e-2 if abs_tol is None else abs_tol
+        self.rel_tol = 0.0 if rel_tol is None else rel_tol
+        self.n_init = 2**10 if n_init is None else n_init
+        self.n_limit = 2**30 if n_limit is None else n_limit
+        if isinstance(n_train, bool) or not isinstance(n_train, (int, np.integer)) or n_train <= 0:
             raise ParameterError("n_train must be a positive integer")
+        self.n_train = int(n_train)
         self.stopping_criterion_custom = stopping_criterion
         self.inner_kwargs = kwargs
 
@@ -89,9 +97,17 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
             raise ParameterError(
                 "CubQMCAmericanG requires a FinancialOption with option='AMERICAN'"
             )
+        if (
+            stopping_criterion is None
+            and isinstance(self.discrete_distrib, Kronecker)
+            and (self.discrete_distrib.input_shift is not None or self.discrete_distrib.randomize == "FALSE")
+        ):
+            raise ParameterError("Default Kronecker pricing requires independent random shifts")
 
         self.training_discrete_distrib = training_discrete_distrib
         if self.training_discrete_distrib is not None:
+            if training_discrete_distrib is self.discrete_distrib:
+                raise ParameterError("Training and pricing require independent samplers")
             if not isinstance(self.training_discrete_distrib, AbstractDiscreteDistribution):
                 raise ParameterError(
                     "training_discrete_distrib must be an instance of AbstractDiscreteDistribution"
@@ -121,13 +137,15 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
                         "pass a stopping criterion class to create a new instance"
                     )
                 conflicting = []
-                for param in ["abs_tol", "rel_tol", "n_init", "n_limit"]:
+                for param, value in (
+                    ("abs_tol", abs_tol), ("rel_tol", rel_tol), ("n_init", n_init), ("n_limit", n_limit)
+                ):
                     if hasattr(stopping_criterion, param):
                         sc_val = getattr(stopping_criterion, param)
-                        self_val = getattr(self, param)
-                        if sc_val != self_val:
+                        setattr(self, param, sc_val)
+                        if value is not None and sc_val != value:
                             conflicting.append(
-                                f"{param} (CubQMCAmericanG: {self_val}, stopping_criterion: {sc_val})"
+                                f"{param} (CubQMCAmericanG: {value}, stopping_criterion: {sc_val})"
                             )
                 if conflicting:
                     warnings.warn(
@@ -188,6 +206,11 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
                 msb=distrib.input_msb,
                 _verbose=False,
             )
+        if isinstance(distrib, Kronecker):
+            return Kronecker(
+                dimension=dim, replications=replications, seed=distrib._base_seed,
+                randomize=distrib.randomize, generating_vector=distrib.input_generating_vector,
+            )
         if isinstance(distrib, Lattice):
             return Lattice(
                 dimension=dim,
@@ -247,9 +270,7 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
             if eff is None:
                 return False
             bounds = sampler._broadcast_box(eff, sampler.d)
-            if bounds is None:
-                return False
-            if not (np.allclose(bounds[:, 0], 0.0) and np.allclose(bounds[:, 1], 1.0)):
+            if bounds is None or not np.all(bounds == [0.0, 1.0]):
                 return False
             if sampler.transform is sampler:
                 return True
@@ -277,6 +298,11 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
         distrib = self.discrete_distrib
         if isinstance(distrib, AbstractIIDDiscreteDistribution):
             if not distrib.no_replications:
+                if distrib.replications > 1:
+                    warnings.warn(
+                        "CubMCCLT uses one IID pricing stream and ignores the requested "
+                        "replications.", ParameterWarning, stacklevel=2,
+                    )
                 unrep = type(distrib)(
                     dimension=self._sampler_dimension(distrib),
                     seed=distrib._base_seed,
@@ -307,14 +333,16 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
 
     def integrate(self, resume: Union[None, object] = None) -> Tuple[float, Any]:
         """
-        Train the Longstaff-Schwartz exercise policy and integrate the option payoff.
+        Retrain the Longstaff-Schwartz exercise policy and integrate its payoff.
 
         Args:
             resume (Union[None, object]): Not supported by this stopping criterion.
                 Defaults to None.
 
         Returns:
-            Tuple[float, Any]: Estimated American option price and integration data container.
+            Tuple[float, Any]: Estimated price and data. `data.integrand` retains this
+                fit. `data.n_train` counts training paths per replication and
+                `data.n_train_total` counts all fitted paths.
         """
         t_start = time()
         trace = self._make_trace_logger()
@@ -340,14 +368,14 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
 
         # Step 2: Frozen-Policy Pricing Phase via selected inner stopping criterion
         inner_sc = self._select_inner_stopping_criterion()
+        if isinstance(inner_sc, (CubQMCRepStudentT, CubQMCNetG, CubQMCLatticeG)):
+            first_batch = inner_sc.n_init * inner_sc.discrete_distrib.replications
+            if not first_batch <= inner_sc.n_limit <= self.n_limit:
+                raise ParameterError("Use a power of two for n_limit covering all first-batch replications")
         solution, data = inner_sc.integrate()
 
-        # Check immediate exercise payoff at t=0
-        now = (
-            max(self.integrand.strike_price - self.integrand.start_price, 0.0)
-            if self.integrand.call_put == "PUT"
-            else max(self.integrand.start_price - self.integrand.strike_price, 0.0)
-        )
+        # Apply the time-zero exercise choice to both the price and its interval.
+        now = max(self.integrand.strike_price - self.integrand.start_price, 0.0)
         if now > solution:
             solution = (
                 np.full_like(solution, now)
@@ -355,16 +383,25 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
                 else float(now)
             )
             data.solution = solution
-            if hasattr(data, "comb_bound_low"):
-                data.comb_bound_low = np.maximum(data.comb_bound_low, now)
-            if hasattr(data, "comb_bound_high"):
-                data.comb_bound_high = np.maximum(data.comb_bound_high, now)
-            if hasattr(data, "bound_low"):
-                data.bound_low = np.maximum(data.bound_low, now)
-            if hasattr(data, "bound_high"):
-                data.bound_high = np.maximum(data.bound_high, now)
+        if hasattr(data, "comb_bound_low") and data.comb_bound_low < now:
+            low = data.comb_bound_low = np.maximum(data.comb_bound_low, now)
+            high = data.comb_bound_high = np.maximum(data.comb_bound_high, now)
+            data.comb_bound_diff = high - low
+            if hasattr(inner_sc, "error_fun"):
+                # Clipping can leave the estimate off center. Check both endpoints.
+                tol = (inner_sc.abs_tol, inner_sc.rel_tol)
+                data.comb_flags = np.asarray(
+                    np.isfinite(high)
+                    & (solution - low <= inner_sc.error_fun(low, *tol))
+                    & (high - solution <= inner_sc.error_fun(high, *tol))
+                )
+        if hasattr(data, "bound_low") and data.bound_low < now:
+            data.bound_low = np.maximum(data.bound_low, now)
+            data.bound_high = np.maximum(data.bound_high, now)
+            data.bound_diff = data.bound_high - data.bound_low
+            data.bound_half_width = data.bound_diff / 2
 
-        # One-date exact sanity check vs multi-date policy-quality diagnostic
+        # With no exercise decisions, waiting to maturity is the European payoff.
         if (
             self._is_unit_uniform_sampler(self.integrand.sampler)
             and self.integrand.call_put == "PUT"
@@ -387,30 +424,29 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
                 else getattr(data, "bound_high", None)
             )
             below_euro = upper_bound is not None and float(np.max(upper_bound)) < euro_put
-            if self.integrand.d == 1:
-                if below_euro:
-                    if hasattr(data, "comb_flags"):
-                        data.comb_flags = np.full_like(data.comb_flags, False, dtype=bool)
-                    if hasattr(data, "flags_indv"):
-                        data.flags_indv = np.full_like(data.flags_indv, False, dtype=bool)
-                    warnings.warn(
-                        "Reported upper bound is below the analytical European put lower bound; "
-                        "error tolerance may not be satisfied.",
-                        CubatureWarning,
-                    )
-            else:
+            if self.integrand.d > 1:
                 data.european_put_bound = euro_put
                 data.policy_below_european_bound = bool(below_euro)
-                if below_euro:
-                    warnings.warn(
-                        "Trained multi-date American policy value upper bound "
-                        f"({float(np.max(upper_bound)):.6g}) is below the European put "
-                        f"lower bound ({euro_put:.6g}); consider increasing n_train.",
-                        ParameterWarning,
-                    )
+            if below_euro and all(beta is None for beta in self.integrand.betas):
+                if hasattr(data, "comb_flags"):
+                    data.comb_flags = np.full_like(data.comb_flags, False, dtype=bool)
+                warnings.warn(
+                    "The pricing interval lies below the analytical European put value "
+                    "for a policy that waits until maturity.", CubatureWarning,
+                )
+            elif below_euro:
+                warnings.warn(
+                    f"The fitted policy's upper bound ({float(np.max(upper_bound)):.6g}) "
+                    f"is below the European put value ({euro_put:.6g}). Consider increasing n_train.",
+                    ParameterWarning,
+                )
 
         # Step 3: Attach training metadata and finalize
+        if hasattr(data, "comb_flags"):
+            data.flags_indv = self.integrand.dependency(data.comb_flags)
+            data.compute_flags = ~data.flags_indv
         data.n_train = self.n_train
+        data.n_train_total = self.n_train * training_sampler.replications
         data.time_train = time_train
         data.betas = self.integrand.betas
         data.stopping_crit = self
@@ -420,6 +456,10 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
         pricing_objects = (data.integrand, data.true_measure, data.discrete_distrib)
         self._finalize_integration_data(data, time() - t_start)
         data.integrand, data.true_measure, data.discrete_distrib = pricing_objects
+        if data.integrand is self.integrand:
+            # Retraining replaces betas. Bind the payoff to this fit's copy.
+            data.integrand = copy(self.integrand)
+            data.integrand.payoff = data.integrand.payoff_american_put
         trace.finalize()
 
         return solution, data
