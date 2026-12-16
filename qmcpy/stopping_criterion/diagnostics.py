@@ -1,5 +1,6 @@
 """Diagnostics helpers for stopping-criterion iteration tracing."""
 from __future__ import annotations
+from ..util.data import Data
 
 from typing import TYPE_CHECKING, Union
 import io
@@ -42,6 +43,17 @@ def _set_dummy_error_fields(data):
         for err_col in _ERROR_FIELDS:
             setattr(data, err_col, 0.0)
     return data
+
+def _get_nonconvergent_index(data: Data) -> int:
+    cond = lambda data, col: hasattr(data, col) and getattr(data, col) is not None
+    some_error = np.stack([getattr(data, err_col) for err_col in ["bound_diff", "comb_bound_diff", "bound_half_width", "rmse_estimate"] if cond(data, err_col)])
+    tols = np.array([getattr(data, tol_col) for tol_col in ["abs_tol", "rmse_tol"] if hasattr(data, tol_col) and getattr(data, tol_col) is not None])
+    if tols.size == 0:
+        tols = np.ones_like(some_error) # no tolrances found, fill with dummy values
+    max_errors = np.max(some_error, 0) # reduce to flat error vector
+    max_tol = np.max(tols)
+    max_tol = np.where(max_tol == 0, 1e-6, max_tol) # avoid divide by zero
+    return int(np.argmax(max_errors/max_tol)) # get the relevant index to display
 
 class _IterationHistoryTable(object):
     """Column-oriented storage for iteration trace rows."""
@@ -122,16 +134,6 @@ class _IterationHistoryTable(object):
         """Return a column-oriented copy of the stored data."""
         return {column: list(values) for column, values in self._columns.items()}
 
-
-def _get_nonconvergent_index(data) -> int:
-    cond = lambda data, col: hasattr(data, col) and getattr(data, col) is not None
-    some_error = np.stack([getattr(data, err_col) for err_col in ["bound_diff", "comb_bound_diff", "bound_half_width", "rmse_estimate"] if cond(data, err_col)])
-    tols = np.array([getattr(data, tol_col) for tol_col in ["abs_tol", "rmse_tol"] if hasattr(data, tol_col) and getattr(data, tol_col) is not None])
-    max_errors = np.max(some_error, 0) # reduce to flat error vector
-    max_tol = np.max(tols)
-    max_tol = np.where(max_tol == 0, 1e-6, max_tol) # avoid divide by zero
-    return int(np.argmax(max_errors/max_tol)) # get the relevant index to display
-
 def _safe_getindex(obj, i):
     try:
         if isinstance(obj, (list, tuple, np.ndarray)) and obj is not None:
@@ -164,7 +166,7 @@ def _extract_diagnostic_row(data):
     n_min = getattr(data, "n_min", None)
     n_total = getattr(data, "n_total", None)
     # index of non convergent integral
-    ind = _get_nonconvergent_index(data)
+    ind = getattr(data, "non_conv_ind")
     return {
         "iter": int(iter_count) if iter_count is not None else None,
         "solution": _safe_getindex(getattr(data, "solution", None), ind),
@@ -280,7 +282,7 @@ def _build_history_data(history, index, stopping_criterion=None):
         if row["rmse_tol"] is not None
         else context.get("rmse_tol", context.get("target_rmse_tol"))
     )
-    data.non_conv_index = row["non_conv_ind"]
+    data.non_conv_ind = row["non_conv_ind"]
     data.n_min = row["n_min"]
     data.n_total = row["n_total"]
     data.m = row["m"]
@@ -733,6 +735,7 @@ class _IterationTraceLogger(object):
         Returns:
             None
         """
+        data.non_conv_ind = _get_nonconvergent_index(data)
         current_signature = self._state_signature(data)
         if (
             self.pending_resume_signature is not None

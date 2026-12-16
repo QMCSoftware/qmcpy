@@ -146,7 +146,8 @@ class TestAbstractStoppingCriterion(unittest.TestCase):
                 "n_min": None,
                 "xfull": np.zeros((2, 3)),
                 "abs_tol": 1e-3,
-                "bound_diff": np.array([1e-5])
+                "bound_diff": np.array([1e-5]),
+                "non_conv_ind": 0,
             },
         )()
         stream = io.StringIO()
@@ -189,7 +190,8 @@ class TestAbstractStoppingCriterion(unittest.TestCase):
                 "n_min": None,
                 "xfull": np.zeros((2, 3)),
                 "abs_tol": 1e-3,
-                "bound_diff": np.array([1e-5])
+                "bound_diff": np.array([1e-5]),
+                "non_conv_ind": 0,
             },
         )()
         throttled = io.StringIO()
@@ -220,7 +222,8 @@ class TestAbstractStoppingCriterion(unittest.TestCase):
                 "solution": [1.25],
                 "n_total": 16,
                 "abs_tol": 1e-3,
-                "bound_diff": np.array([1e-5])
+                "bound_diff": np.array([1e-5]),
+                "non_conv_ind": 0,
             },
         )()
         stream = io.StringIO()
@@ -653,6 +656,13 @@ class TestCubMCCLT(unittest.TestCase):
         replay_stream = io.StringIO()
         sc.print_iteration_log(file=replay_stream)
         self.assertEqual(replay_stream.getvalue().strip(), log_text)
+        # test consistency of `format_iteration_log` with iteration history
+        h = data.iteration_history
+        lines = log_text.splitlines()
+        for col in h.visible_columns:
+            col_i = lines[1].split().index(col)
+            for i in range(2,len(h)):
+                self.assertEqual(h[col][i], lines[i].split()[col_i])
 
     def test_iter_log_without_live_trace(self):
         sc = CubMCCLT(
@@ -1684,7 +1694,8 @@ class TestResumeFeature(unittest.TestCase):
                 sc = stopping_criterion(integrand_factory(), abs_tol=0.2, rmse_tol=0.1)
                 data = type("ResumeData", (), {"solution": 0.0, "levels": 5,
                                                "abs_tol": 1e-3,
-                                               "rmse_estimate": 1e-5})()
+                                               "rmse_estimate": 1e-5,
+                                               "non_conv_ind": 0})()
                 captured = {}
 
                 def fake_integrate(resume_data, skip_level_reset=False, step_tol=None):
@@ -2396,6 +2407,7 @@ class TestDiagnosticsOptionalColumns(unittest.TestCase):
                 "n_total": 128,
                 "m": 8,
                 "xfull": np.zeros((128, 2)),
+                "non_conv_ind": 0,
             },
         )()
 
@@ -2548,6 +2560,7 @@ class TestDiagnosticsOptionalColumns(unittest.TestCase):
                 "n_total": 64,
                 "abs_tol": 0.001,
                 "comb_bound_diff": np.array(1e-2),
+                "non_conv_ind": 0,
             },
         )()
         stream = io.StringIO()
@@ -2571,6 +2584,7 @@ class TestDiagnosticsOptionalColumns(unittest.TestCase):
                 "bound_half_width": 1e-4,
                 "rmse_estimate": 1e-3,
                 "rmse_tol": 1e-2,
+                "non_conv_ind": 0,
             },
         )()
         stream = io.StringIO()
@@ -2592,6 +2606,7 @@ class TestDiagnosticsOptionalColumns(unittest.TestCase):
                 "bound_diff": 1e-2,
                 "abs_tol": 1e-3,
                 "bias_estimate": "non-numeric",
+                "non_conv_ind": 0,
             },
         )()
         stream = io.StringIO()
@@ -2650,6 +2665,7 @@ class TestDiagnosticsOptionalColumns(unittest.TestCase):
                 "n_total": 10,
                 "comb_bound_diff": np.array(1e-2),
                 "abs_tol": 1e-2,
+                "non_conv_ind": 0,
             },
         )()
         stream = io.StringIO()
