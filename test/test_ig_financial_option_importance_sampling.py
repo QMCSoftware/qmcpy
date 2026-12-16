@@ -22,7 +22,7 @@ from qmcpy import (
     ImportanceSampling,
     Uniform,
 )
-from qmcpy.util import DimensionError, ParameterError
+from qmcpy.util import DimensionError, ParameterError, ParameterWarning
 
 
 class TestFinancialOptionImportanceSampling(unittest.TestCase):
@@ -227,6 +227,24 @@ class TestFinancialOptionImportanceSampling(unittest.TestCase):
                 self.assertIs(importance.true_measure.target.discrete_distrib, sampler)
                 self.assertIs(importance.discrete_distrib, sampler)
 
+    def test_proposal_grid_must_match_exactly(self):
+        sampler = DigitalNetB2(8, seed=7)
+        times = np.linspace(0.501 / 8, 0.501, 8)
+        times[5] = nextafter(times[5], np.inf)
+        proposal = self.make_proposal(
+            sampler, t_final=0.501, decomp_type="BrownianBridge", monitoring_times=times,
+        )
+        np.testing.assert_array_equal(proposal.bridge_output_times, times)
+        with self.assertRaisesRegex(ParameterError, "ordered monitoring times"):
+            FinancialOption(sampler, proposal=proposal, **dict(self.model, t_final=0.501))
+
+        sampler = DigitalNetB2(3, seed=7)
+        with self.assertWarns(ParameterWarning):
+            proposal = self.make_proposal(sampler, decomp_type="BrownianBridge")
+        np.testing.assert_array_equal(proposal.time_vec, [0.5, 0.75, 1.])
+        with self.assertRaisesRegex(ParameterError, "ordered monitoring times"):
+            FinancialOption(sampler, proposal=proposal, **self.model)
+
     def test_default_dyadic_grid_matches_across_decompositions_when_spawning(self):
         sampler = DigitalNetB2(4, seed=7)
         model = dict(self.model, t_final=0.1)
@@ -242,7 +260,10 @@ class TestFinancialOptionImportanceSampling(unittest.TestCase):
         self.assertIs(measure.target.discrete_distrib, measure.proposal.discrete_distrib)
         paths, weights = measure(4, return_weights=True)
         self.assertTrue(np.isfinite(paths).all())
-        np.testing.assert_allclose(weights, 1.0, rtol=2e-13, atol=0)
+        np.testing.assert_array_equal(measure.target.time_vec, measure.proposal.time_vec)
+        np.testing.assert_array_equal(weights, np.ones(4))
+        points = child.sampler(4)
+        np.testing.assert_array_equal(child.f(points), child.g(measure.proposal._transform(points)))
 
     def test_high_dimensional_identity_proposal(self):
         # Use the reviewer's configuration with a fixed seed for regression.

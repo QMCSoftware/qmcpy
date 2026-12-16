@@ -187,7 +187,8 @@ class BrownianMotion(Gaussian):
 
                 - a discrete distribution from which to transform samples, or
                 - a true measure by which to compose a transform.
-            t_final (float): End time.
+            t_final (float): End time. For a default power-of-two grid, a
+                positive horizon must allow d distinct positive monitoring times.
             initial_value (float): Initial value $B_0$.
             drift (int): Drift $\gamma$.
             diffusion (int): Diffusion $\sigma^2$.
@@ -202,7 +203,11 @@ class BrownianMotion(Gaussian):
             monitoring_times (Union[None, np.ndarray, list]): Optional custom
                 sampling times for `'BrownianBridge'` with length d. The given
                 order is the insertion order if `'bridge_vdc_gray_ordering'` is
-                False.
+                False. By default, for power-of-two dimensions the bridge
+                visits the same evenly spaced times as PCA and Cholesky in
+                van der Corput order. For other dimensions it uses the first
+                d van der Corput points scaled by the horizon, with the
+                initial zero replaced by the horizon.
             bridge_vdc_gray_ordering (bool): For `'BrownianBridge'` when
                 monitoring_times is specified. If True, monitoring_times is
                 sorted to match van der Corput ordering.
@@ -301,13 +306,37 @@ class BrownianMotion(Gaussian):
         return super()._transform(x)
 
     def _get_construction_times(self, monitoring_times, decomp_type, bridge_vdc_gray_ordering):
-        """Return d construction times"""
-        if str(decomp_type).upper() != "BROWNIANBRIDGE":
-            if monitoring_times is not None:
-                raise ParameterError("monitoring_times is only valid with decomp_type='BrownianBridge'.")
-            return np.linspace(self.t / self.d, self.t, self.d)  # evenly spaced
+        """Return the monitoring grid in construction order."""
+        bridge = str(decomp_type).upper() == "BROWNIANBRIDGE"
         if monitoring_times is None:
-            return self._van_der_corput(self.d, self.t)  # default bridge ordering
+            dyadic = (self.d & (self.d - 1)) == 0
+            if bridge and not dyadic:
+                return self._van_der_corput(self.d, self.t)
+
+            end = self.t
+            if dyadic and np.ndim(end) == 0 and np.asarray(end).dtype.type in (np.float16, np.float32):
+                # Keep the stored horizon but form the shared grid in float64.
+                end = float(end)
+            if dyadic and 0 < end < self.d * np.finfo(float).tiny:
+                # Rounding a subnormal step first can put a date past the
+                # horizon. Scale exact dyadic fractions and round each date once.
+                dtype = np.result_type(float, np.asarray(end).dtype)
+                fractions = np.linspace(1.0 / self.d, 1.0, self.d, dtype=dtype)
+                with np.errstate(under="ignore"):
+                    grid = fractions * end
+                if grid[0] == 0 or np.any(grid[1:] <= grid[:-1]):
+                    raise ParameterError("t_final is too small for distinct positive monitoring times.")
+            else:
+                grid = np.linspace(end / self.d, end, self.d)
+            if bridge:
+                # Each dyadic fraction is exactly k/d. Use it only to order
+                # the grid, since scaling it by the horizon can round differently.
+                indices = (self._van_der_corput(self.d, 1.0) * self.d).astype(int) - 1
+                return grid[indices]
+            return grid
+
+        if not bridge:
+            raise ParameterError("monitoring_times is only valid with decomp_type='BrownianBridge'.")
         s = np.asarray(monitoring_times, dtype=float).flatten()
         if s.shape != (self.d,):
             raise ParameterError(f"monitoring_times must have length d={self.d}. Got length {s.shape[0]}.")

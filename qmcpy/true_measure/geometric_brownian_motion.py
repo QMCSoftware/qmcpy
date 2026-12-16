@@ -298,15 +298,8 @@ class GeometricBrownianMotion(BrownianMotion):
         return self.initial_value * multiplier
 
     def _has_same_monitoring_grid(self, other):
-        """Recognize equivalent default dyadic grids despite rounding differences."""
-        return np.array_equal(self.time_vec, other.time_vec) or (
-            self.d == other.d
-            and self.t == other.t
-            and self.monitoring_times is None
-            and other.monitoring_times is None
-            and (self.d & (self.d - 1)) == 0
-            and "BROWNIANBRIDGE" in (self.decomp_type, other.decomp_type)
-        )
+        """Compare the actual ordered monitoring times of both laws."""
+        return np.array_equal(self.time_vec, other.time_vec)
 
     def _map_effective_range(self, input_range):
         """Certify the positive-orthant envelope of a standalone GBM."""

@@ -23,6 +23,44 @@ from qmcpy.util import DimensionError, ParameterError
 
 class TestImportanceSampling(unittest.TestCase):
 
+    def test_gbm_default_bridge_grid_small_volatility(self):
+        sampler = DigitalNetB2(8, seed=7)
+        params = dict(t_final=0.501, drift=0.05, diffusion=1e-17**2)
+        with np.errstate(all="raise"):
+            target = GeometricBrownianMotion(sampler, **params)
+            proposal = GeometricBrownianMotion(sampler, decomp_type="BrownianBridge", **params)
+            _, weights = ImportanceSampling(target, proposal)(16, return_weights=True)
+        grid = np.linspace(0.501 / 8, 0.501, 8)
+        np.testing.assert_array_equal(target.time_vec, grid)
+        np.testing.assert_array_equal(proposal.time_vec, target.time_vec)
+        np.testing.assert_array_equal(proposal.bridge_output_times, grid)
+        np.testing.assert_array_equal(weights, np.ones(16))
+
+    def test_gbm_default_grid_across_decompositions(self):
+        cases = (
+            (1, 0.1, float), (2, 0.3, np.float32), (4, 0.7, np.float64),
+            (8, 0.501, np.float32), (16, 1., float), (32, 2., np.float64),
+            (256, 0.501, float), (512, 0.1, np.float64),
+        )
+        for d, horizon, dtype in cases:
+            sampler = DigitalNetB2(d, seed=7)
+            end = dtype(horizon)
+            grid = np.linspace(float(end) / d, float(end), d)
+            with self.subTest(d=d, horizon=horizon), np.errstate(all="raise"):
+                laws = [
+                    GeometricBrownianMotion(
+                        sampler, t_final=end, drift=dtype(0.05),
+                        diffusion=dtype(0.2**2), decomp_type=method,
+                    )
+                    for method in ("PCA", "Cholesky", "BrownianBridge")
+                ]
+                for law in laws:
+                    np.testing.assert_array_equal(law.time_vec, grid)
+                for target in laws:
+                    for proposal in laws:
+                        _, weights = ImportanceSampling(target, proposal)(4, return_weights=True)
+                        np.testing.assert_array_equal(weights, np.ones(4))
+
     def test_gbm_equivalent_law_scalars(self):
         sampler = DigitalNetB2(4, seed=7, replications=2)
         params = dict(initial_value=30.1, drift=0.02, diffusion=0.04, t_final=0.7)

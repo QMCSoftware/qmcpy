@@ -22,6 +22,7 @@ from qmcpy import (
     ZeroInflatedExpUniform,
 )
 from qmcpy.util import DimensionError, ParameterError, ParameterWarning
+from math import ulp
 import numpy as np
 import re
 import scipy.stats
@@ -2085,6 +2086,86 @@ class TestBrownianMotion(unittest.TestCase):
             expected, automated, decimal=10,
             err_msg="Manual d=3 BrownianBridge path with replications does not match automated version."
         )
+
+    def test_brownian_default_dyadic_horizon_types(self):
+        sampler = IIDStdUniform(8, seed=7)
+        ends = [0.501]
+        for dtype in (np.float16, np.float32, np.float64):
+            ends.extend([dtype(0.501), np.array(0.501, dtype=dtype)])
+        for end in ends:
+            grid = np.linspace(float(end) / 8, float(end), 8)
+            for method in ("PCA", "Cholesky", "BrownianBridge"):
+                with self.subTest(end=repr(end), method=method), np.errstate(all="raise"):
+                    law = BrownianMotion(sampler, t_final=end, drift=2, decomp_type=method)
+                    np.testing.assert_array_equal(law.time_vec, grid)
+                    np.testing.assert_array_equal(law.drift_time_vec_plus_init, 2 * grid)
+                    if method == "BrownianBridge":
+                        np.testing.assert_array_equal(law.bridge_construction_times, grid[[7, 3, 5, 1, 2, 6, 4, 0]])
+                        np.testing.assert_array_equal(law.bridge_output_times, grid)
+                        paths = law._bridge_transform(np.eye(8))
+                        np.testing.assert_allclose(paths.T @ paths, np.minimum.outer(grid, grid), rtol=3e-15, atol=0)
+
+    def test_brownian_subnormal_spacing(self):
+        unit = ulp(0.)
+        for d in (2, 4, 8, 16, 32, 64):
+            sampler = IIDStdUniform(d, seed=7)
+            for n in (d, d + 1, d + 5):
+                # Round each date independently in units of the smallest positive float.
+                end = n * unit
+                grid = np.array([round(n * j / d) * unit for j in range(1, d + 1)])
+                covariance = 1e308 * np.minimum.outer(grid, grid)
+                with self.subTest(d=d, n=n), np.errstate(all="raise"):
+                    params = dict(t_final=end, drift=0., diffusion=1e308)
+                    bridge = BrownianMotion(sampler, decomp_type="BrownianBridge", **params)
+                    np.testing.assert_array_equal(bridge.bridge_output_times, grid)
+                    if d == 8:
+                        np.testing.assert_array_equal(bridge.bridge_construction_times, grid[[7, 3, 5, 1, 2, 6, 4, 0]])
+                    # Scale before taking the Gram matrix to avoid subnormal products.
+                    paths = bridge._bridge_transform(np.eye(d)) * np.sqrt(1e308)
+                    np.testing.assert_allclose(paths.T @ paths, covariance, rtol=4e-15, atol=0)
+                    target = GeometricBrownianMotion(sampler, **params)
+                    for method in ("PCA", "Cholesky", "BrownianBridge"):
+                        law = GeometricBrownianMotion(sampler, decomp_type=method, **params)
+                        np.testing.assert_array_equal(law.time_vec, grid)
+                        self.assertEqual(law.time_vec[-1], end)
+                        self.assertTrue(np.all(law.time_vec <= end))
+                        self.assertTrue(np.all(np.diff(law.time_vec, prepend=0.) > 0))
+                        np.testing.assert_array_equal(law.covariance, covariance)
+                        _, weights = ImportanceSampling(target, law)(16, return_weights=True)
+                        np.testing.assert_array_equal(weights, np.ones(16))
+
+    def test_brownian_unrepresentable_spacing_and_zero_horizon(self):
+        sampler = IIDStdUniform(8, seed=7)
+        for method in ("PCA", "Cholesky", "BrownianBridge"):
+            with self.subTest(method=method), np.errstate(all="raise"):
+                for end in (ulp(0.), 7 * ulp(0.)):
+                    with self.assertRaisesRegex(ParameterError, "distinct"):
+                        BrownianMotion(sampler, t_final=end, decomp_type=method)
+                law = BrownianMotion(sampler, t_final=0., decomp_type=method)
+                np.testing.assert_array_equal(law.time_vec, np.zeros(8))
+                if method != "Cholesky":  # A zero covariance has no Cholesky factor.
+                    np.testing.assert_array_equal(law(4), np.zeros((4, 8)))
+
+    def test_brownian_bridge_default_grid_and_covariance(self):
+        for d in (8, 32):
+            end = 0.501
+            grid = np.linspace(end / d, end, d)
+            with self.subTest(d=d), np.errstate(all="raise"):
+                bridge = BrownianMotion(
+                    DigitalNetB2(d, seed=7), t_final=end, drift=2, diffusion=0.25,
+                    decomp_type="BrownianBridge",
+                )
+                if d == 8:
+                    np.testing.assert_array_equal(
+                        bridge.bridge_construction_times, grid[[7, 3, 5, 1, 2, 6, 4, 0]]
+                    )
+                np.testing.assert_array_equal(bridge.bridge_output_times, grid)
+                np.testing.assert_array_equal(bridge.drift_time_vec_plus_init, 2 * grid)
+                # Each row is the path from one unit normal innovation.
+                paths = bridge._bridge_transform(np.eye(d))
+                covariance = np.minimum.outer(grid, grid)
+                np.testing.assert_allclose(paths.T @ paths, covariance, rtol=3e-15, atol=0)
+                np.testing.assert_array_equal(bridge.covariance, 0.25 * covariance)
 
     def test_brownian_bridge_custom_monitoring_times(self):
         """Manually construct a BrownianBridge path with custom monitoring times and compare with the automated version."""

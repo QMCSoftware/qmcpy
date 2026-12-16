@@ -34,7 +34,8 @@ class FinancialOption(AbstractIntegrand):
     - Volatility $\sigma$
     - Monitoring times $\boldsymbol{\tau} = (\tau_1,\dots,\tau_d)^T$, with
       $\tau_d$ the exercise time. PCA and Cholesky use $\tau_j = \tau_d j/d$;
-      BrownianBridge uses its default monitoring grid.
+      BrownianBridge uses the same times when $d$ is a power of two and
+      its default van der Corput grid otherwise.
 
     Define the target [geometric brownian
     motion](https://en.wikipedia.org/wiki/Geometric_Brownian_motion) using an
@@ -342,8 +343,8 @@ class FinancialOption(AbstractIntegrand):
                 (subclasses are unsupported). FinancialOption parameters define
                 the target GBM. The proposal must use the same discrete
                 distribution instance and match the target dimension, horizon,
-                and ordered monitoring times. Default dyadic grids match across
-                decompositions despite rounding differences. The proposal's
+                and ordered monitoring times exactly. The default grids agree
+                across decompositions for power-of-two dimensions. The proposal's
                 `initial_value` must exactly equal `float(start_price)`.
                 Its `diffusion` must equal `float(volatility) ** 2` or one of
                 its two adjacent float64 values. For example, `volatility=0.2`
