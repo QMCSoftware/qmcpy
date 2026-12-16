@@ -11,7 +11,7 @@ The software citation in `cite_qmcpy.bib` and the README stays as published unti
 | Blog | `QMCBlog` | Everyone named in a post byline at <https://qmcsoftware.org/blogs/> |
 | Website | `QMCPyWebsite` | The documentation authors, then the other blog authors and webmasters |
 
-In `cite_qmcpy.bib`, `QMCPy` cites the [concept DOI](https://doi.org/10.5281/zenodo.3964489) for the latest version. Its generated title covers versions 1.0 through the newest. Release files use the keys above, with blog and website entries only for the newest release. The software entry cites the version DOI when available and otherwise links to GitHub. The canonical file appends `Canonical` to the other three keys, so it can be loaded alongside any one release file. Release files share keys.
+In `cite_qmcpy.bib`, `QMCPy` cites the [concept DOI](https://doi.org/10.5281/zenodo.3964489) for all versions. Its generated title covers versions 1.0 through the newest. Release files use the keys above, with blog and website entries only for the newest release. The software entry cites the version DOI when available and otherwise links to GitHub. The canonical file appends `Canonical` to the other three keys, so it can be loaded alongside any one release file. Release files share keys.
 
 ## Candidate Author Lists
 
@@ -71,7 +71,7 @@ python scripts/make_qmcpy_bib.py --help
 
 The default is the latest local release tag and a file named `qmcpy_<tag>.bib`. `--refresh` fetches fresh metadata and updates the cache. `--offline` reuses a complete, current cache. For one release, `--out` creates or replaces a preview file. With `--release all`, it names the output directory (default `qmcpy_bib/`). Use `--release HEAD --tag v2.5` to inspect the current commit before that tag exists. Previews can be written while approvals are pending. Choose a preview path separate from the canonical bibliography, README, and Zenodo metadata.
 
-`make qmcpy_bib` updates the approved entries in `cite_qmcpy.bib` and the marked citation in `README.md`. It requires approved decisions for all four products. To refresh those files and also write a preview, use `make qmcpy_bib BIB_ARGS="--refresh --out preview.bib"`. Quote the whole multiword value. After the Zenodo deposit, `make qmcpy_bib BIB_ARGS=--refresh` refreshes the version DOI. [Release Manual](RELEASE.md#citations-and-zenodo-metadata)
+`make qmcpy_bib` updates the approved entries in `cite_qmcpy.bib` and the marked citation in `README.md`. It requires approved decisions for all four products. To refresh those files and also write a preview, use `make qmcpy_bib BIB_ARGS="--refresh --out preview.bib"`. Quote the whole multiword value. After Zenodo archives a release, `make qmcpy_bib BIB_ARGS=--refresh` refreshes the metadata. The software citations in `cite_qmcpy.bib` and `README.md` retain the concept DOI. Release-specific BibTeX files use the version DOI when available. [Release Manual](RELEASE.md#citations-and-zenodo-metadata)
 
 Generated entries put links in `howpublished` so BibTeX's `plain` style prints them. Load `\usepackage{url}` or `\usepackage{hyperref}` for those entries.
 
