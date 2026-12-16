@@ -18,7 +18,7 @@ class NotebookTests(BaseNotebookTest):
         )
         with tempfile.TemporaryDirectory() as tmp:
             test_path = Path(tmp) / Path(notebook_path).name
-            for name in (test_path.name, "iid_ld.pkl", "ld_parallel.pkl"):
+            for name in (test_path.name, "iid_ld.npz", "ld_parallel.npz"):
                 shutil.copy2(Path(notebook_dir) / name, Path(tmp) / name)
             self.run_notebook(
                 test_path,
