@@ -26,7 +26,7 @@ from pymc.logprob.utils import get_related_valued_nodes
 from pymc.pytensorf import PointFunc, replace_vars_in_graphs, Function
 from pymc.model.transform.conditioning import remove_value_transforms
 from pymc import Model
-from pymc.distributions.transforms import Ordered, ZeroSumTransform
+from pymc.distributions.transforms import Ordered, ZeroSumTransform, ChainedTransform
 
 if int(pymc.__version__.split('.')[0]) != 6:
     raise ImportError(
@@ -34,7 +34,7 @@ if int(pymc.__version__.split('.')[0]) != 6:
         name="pymc",
     )
 
-_unsupported_transforms = (Ordered, ZeroSumTransform)
+_unsupported_transforms = (Ordered, ZeroSumTransform, ChainedTransform)
 ###### based on `observe` from pymc model/transform/conditioning
 
 def hide( ## tongue in cheek, opposite of `observe`
