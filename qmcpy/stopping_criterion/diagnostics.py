@@ -128,6 +128,8 @@ class _IterationHistoryTable(object):
         return {column: list(values) for column, values in self._columns.items()}
 
 def _safe_getindex(obj, i):
+    if i is None:
+        return _safe_getindex(obj, 0) # same as develop
     try:
         if isinstance(obj, (list, tuple, np.ndarray)) and obj is not None:
             if isinstance(obj, np.ndarray) and np.prod(obj.shape) > i:
@@ -159,7 +161,7 @@ def _extract_diagnostic_row(data):
     n_min = getattr(data, "n_min", None)
     n_total = getattr(data, "n_total", None)
     # index of non convergent integral
-    ind = getattr(data, "non_conv_ind")
+    ind = getattr(data, "non_conv_ind", None)
     return {
         "iter": int(iter_count) if iter_count is not None else None,
         "solution": _safe_getindex(getattr(data, "solution", None), ind),

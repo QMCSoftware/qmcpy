@@ -2218,6 +2218,7 @@ class TestResumeFeature(unittest.TestCase):
         _, old = CubQMCNetG(f, abs_tol=.01).integrate()
         old_rows = len(old.iteration_history)
         del old.iteration_history._columns["non_conv_ind"]  # absent in histories saved on develop
+        del old.non_conv_ind
         rule = CubQMCNetG(f, abs_tol=.001)
         _, new = rule.integrate(resume=old)
         history = new.iteration_history
@@ -2225,7 +2226,12 @@ class TestResumeFeature(unittest.TestCase):
         self.assertGreater(new.n_total, old.n_total)
         self.assertEqual(len(history["non_conv_ind"]), len(history))
         self.assertEqual(history["non_conv_ind"][:old_rows], [None] * old_rows)
-        self.assertIn("RESUME", rule.format_iteration_log(printed_only=False))
+        log_text = rule.format_iteration_log(printed_only=False)
+        self.assertIn("RESUME", log_text)
+        lines = log_text.splitlines()
+        non_conv_ind_col = lines[0].split().index("non_conv_ind")
+        self.assertIn("RESUME", lines[3])
+        self.assertEqual("None", lines[3].split()[non_conv_ind_col])
 
     def test_resume_missing_rmse_estimate_MLMC(self):
         for _SC, _TM in zip([CubMLMCCont, CubMLQMCCont], [IIDStdUniform(2, seed=7), DigitalNetB2(2, replications=8, seed=7)]):
