@@ -200,7 +200,9 @@ class ImportanceSampling(AbstractTrueMeasure):
         # float to the other operand's lower precision.
         start_p, start_t = float(p.initial_value), float(t.initial_value)
         diff_p, diff_t = float(p.diffusion), float(t.diffusion)
-        if same_grid and start_p == start_t and diff_p == diff_t:
+        # If subtraction overflowed, difference the integrated drifts
+        # below. Their difference can be small on a short horizon.
+        if np.isfinite(drift_change) and same_grid and start_p == start_t and diff_p == diff_t:
             sigma = np.sqrt(diff_p)
             theta = drift_change / sigma
             brownian_terminal = fluctuations[..., -1] / sigma
@@ -220,17 +222,39 @@ class ImportanceSampling(AbstractTrueMeasure):
         )
 
         increments = np.diff(fluctuations, axis=-1, prepend=0.0)
-        z_p = increments / np.sqrt(var_p)
-        z_t = ((increments + shift) + residual) / np.sqrt(var_t)
+        std_p, std_t = np.sqrt(var_p), np.sqrt(var_t)
+        tiny = np.minimum(var_p, var_t) < np.finfo(float).tiny
+        if tiny.any():
+            # A rounded subnormal product can lose most of its precision.
+            std_p[tiny] = np.sqrt(diff_p) * np.sqrt(dt_p[tiny])
+            std_t[tiny] = np.sqrt(diff_t) * np.sqrt(dt_t[tiny])
+        z_p = increments / std_p
+        # TwoDiff recovers the low part of each sampled endpoint
+        # difference. A nearly cancelling mean shift can expose it.
+        right = fluctuations[..., 1:]
+        left = fluctuations[..., :-1]
+        difference = increments[..., 1:]
+        virtual_left = right - difference
+        roundoff = (right - (difference + virtual_left)) + (virtual_left - left)
+        centered = increments + shift
+        centered[..., 0] += residual[0]
+        centered[..., 1:] += residual[1:] + roundoff
+        z_t = centered / std_t
         # Factor the difference of squares. For nearby variances, retain
         # even a one-ULP diffusion change when both square roots round alike.
-        log_var_ratio = np.log(var_p) - np.log(var_t)
-        close = np.abs(log_var_ratio) < 0.5
+        log_var_ratio = np.empty_like(var_p)
+        log_var_ratio[~tiny] = np.log(var_p[~tiny]) - np.log(var_t[~tiny])
+        if tiny.any():
+            # Use mantissas to avoid overflow or underflow in the ratio.
+            mp, ep = np.frexp(std_p[tiny])
+            mt, et = np.frexp(std_t[tiny])
+            log_var_ratio[tiny] = 2 * (np.log(mp / mt) + (ep - et) * np.log(2.0))
+        close = (np.abs(log_var_ratio) < 0.5) & ~tiny
         log_var_ratio[close] = np.log1p(delta_var[close] / var_t[close])
         delta_z = z_t - z_p
         delta_z[..., close] = (
             z_p[..., close] * np.expm1(0.5 * log_var_ratio[close])
-            + shift[close] / np.sqrt(var_t[close])
+            + shift[close] / std_t[close]
         )
         return 0.5 * np.sum(log_var_ratio - delta_z * (z_t + z_p), axis=-1)
 

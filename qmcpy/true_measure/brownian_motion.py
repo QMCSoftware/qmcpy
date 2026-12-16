@@ -12,6 +12,12 @@ import numpy as np
 from scipy.special import ndtri
 
 
+def _bridge_std(left_gap, right_gap, span):
+    """Form the conditional standard deviation without squaring the time scale."""
+    short, long = sorted((left_gap, right_gap))
+    return np.sqrt(short) * np.sqrt(long / span)
+
+
 def _bridge_idx_last_axis(j):
     return (..., j)
 
@@ -351,14 +357,14 @@ class BrownianMotion(Gaussian):
                 s_left, s_right = s[left[j]], s[right[j]]
                 a[j] = (s_right - s[j]) / (s_right - s_left)
                 b[j] = (s[j] - s_left) / (s_right - s_left)
-                w[j] = np.sqrt((s[j] - s_left) * (s_right - s[j]) / (s_right - s_left))
+                w[j] = _bridge_std(s[j] - s_left, s_right - s[j], s_right - s_left)
             elif left[j] >= 0:  # left anchor
                 a[j] = 1.0
                 w[j] = np.sqrt(s[j] - s[left[j]])
             elif right[j] >= 0:  # right anchor
                 s_right = s[right[j]]
                 b[j] = s[j] / s_right
-                w[j] = np.sqrt(s[j] * (s_right - s[j]) / s_right)
+                w[j] = _bridge_std(s[j], s_right - s[j], s_right)
             else:  # first point
                 w[j] = np.sqrt(s[j])
         self._bridge_left = left

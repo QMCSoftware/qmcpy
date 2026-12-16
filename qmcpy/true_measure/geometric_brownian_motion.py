@@ -1,3 +1,5 @@
+from numbers import Real
+
 from .brownian_motion import BrownianMotion
 from .abstract_true_measure import AbstractTrueMeasure
 from ..discrete_distribution import DigitalNetB2
@@ -9,12 +11,27 @@ from typing import Union, Tuple
 from numpy import (
     exp,
     minimum,
-    array,
     log,
     ndarray,
 )
 import numpy as np
-from scipy.stats import multivariate_normal
+
+
+def _gbm_scalar(value, name):
+    """Use the same binary64 law for paths, densities and likelihood ratios."""
+    if isinstance(value, (np.generic, np.ndarray)) and value.ndim == 0:
+        value = value.item()
+    if not isinstance(value, Real):
+        raise TypeError(f"{name} must be a real scalar")
+    try:
+        result = float(value)
+    except OverflowError as error:
+        raise ParameterError(f"{name} must be exactly representable as a float64") from error
+    if not np.isfinite(result):
+        raise ParameterError(f"{name} must be finite and representable as a float64")
+    if value != result:
+        raise ParameterError(f"{name} must be exactly representable as a float64")
+    return result
 
 
 class GeometricBrownianMotion(BrownianMotion):
@@ -74,6 +91,12 @@ class GeometricBrownianMotion(BrownianMotion):
     ) -> None:
         r"""Initialize a GeometricBrownianMotion true measure.
 
+        The four law parameters use float64 precision throughout. Real NumPy
+        scalars and zero-dimensional arrays retain their stored values. A wider
+        scalar that would lose precision requires an explicit conversion.
+        Extremely small covariances whose inverse overflows require
+        `scipy.stats.Covariance` for density calculations.
+
         Args:
             sampler (Union[AbstractDiscreteDistribution, AbstractTrueMeasure]): A discrete distribution
                 or true measure.
@@ -95,16 +118,36 @@ class GeometricBrownianMotion(BrownianMotion):
                 see `BrownianMotion`. Passing this with `'PCA'` or `'Cholesky'`
                 raises `ParameterError`; those constructions always use
                 `linspace(t_final/d, t_final, d)`.
+
+        Raises:
+            TypeError: If a law parameter is not a real scalar.
+            ParameterError: If a law parameter is nonfinite or loses precision
+                in float64, or the horizon or decomposition is invalid.
+            ValueError: If the initial value or diffusion is nonpositive.
         """
-        super().__init__(
-            sampler,
-            t_final=t_final,
-            drift=0,
-            diffusion=diffusion,
-            decomp_type=decomp_type,
-            monitoring_times=monitoring_times,
-            lazy_decomp=lazy_decomp,
-        )
+        # BrownianMotion constructs the grid and covariance during initialization.
+        t_final = _gbm_scalar(t_final, "t_final")
+        initial_value = _gbm_scalar(initial_value, "initial_value")
+        drift = _gbm_scalar(drift, "drift")
+        diffusion = _gbm_scalar(diffusion, "diffusion")
+        # Reject invalid variances before the parent takes square roots
+        # or performs an eager covariance factorization.
+        if diffusion <= 0:
+            raise ValueError(
+                f"Diffusion coefficient must be positive. It should not be {diffusion}."
+            )
+        # Positive subnormal grid coordinates and covariance entries are
+        # permitted. Weighted calls still check the resulting numerical rank.
+        with np.errstate(under="ignore"):
+            super().__init__(
+                sampler,
+                t_final=t_final,
+                drift=0,
+                diffusion=diffusion,
+                decomp_type=decomp_type,
+                monitoring_times=None if monitoring_times is None else np.array(monitoring_times, copy=True),
+                lazy_decomp=lazy_decomp,
+            )
         self.parameters = [
             "time_vec",
             "drift",
@@ -176,17 +219,53 @@ class GeometricBrownianMotion(BrownianMotion):
             self._setup_lognormal_distribution()
         return self._log_mvn_scipy_cache
 
+    def _factorization_parameters(self):
+        """Factor tiny Brownian covariances before rounding the variance."""
+        # Forming diffusion * time first can discard most of the variance,
+        # even though the standard deviation is a normal float64 number.
+        if self.time_vec[0] > 0 and self.sigma[0, 0] < np.finfo(float).tiny:
+            end = self.time_vec[-1]
+            unit = self.time_vec / end
+            # Eager density setup can also have a subnormal scale.
+            with np.errstate(under="ignore"):
+                return minimum.outer(unit, unit), np.sqrt(self.diffusion) * np.sqrt(end)
+        return super()._factorization_parameters()
+
     def _compute_gbm_mean(self):
-        return self.initial_value * exp(self.drift * self.time_vec)
+        with np.errstate(under="ignore"):
+            return self._scale_prices(self.drift * self.time_vec)
 
     def _compute_gbm_covariance(self):
         """Fast covariance computation using vectorized operations."""
-        S0_sq = self.initial_value**2
-        mu = self.drift
-        t = array(self.time_vec)
-        t_sum = t[:, None] + t[None, :]  # Shape: (n, n)
-        t_min = minimum.outer(t, t)  # Shape: (n, n)
-        return S0_sq * exp(mu * t_sum) * (exp(self.diffusion * t_min) - 1)
+        # expm1 preserves small variances. Scale before squaring the
+        # initial price, which need not itself have a representable square.
+        normal = np.finfo(float).tiny
+        with np.errstate(under="ignore", over="ignore", invalid="ignore"):
+            means = self._compute_gbm_mean()
+            times = minimum.outer(self.time_vec, self.time_vec)
+            v = self.diffusion * times
+            factor = np.sqrt(np.expm1(v))
+            tiny = v < normal
+            if tiny.any():
+                factor[tiny] = np.sqrt(self.diffusion) * np.sqrt(times[tiny])
+            scaled = factor * means[:, None]
+            result = scaled * scaled.T
+        # A subnormal intermediate can lose precision or round to zero
+        # before the opposite endpoint scales it back into range.
+        lost = (scaled < normal) | (means[:, None] < normal) | (factor < normal)
+        mask = (times > 0) & (~np.isfinite(result) | lost | lost.T)
+        if mask.any():
+            i, j = np.nonzero(mask)
+            with np.errstate(under="ignore"):
+                log_means = log(self.initial_value) + self.drift * self.time_vec
+                # For tiny v, expm1(v) is v to working precision. Form its
+                # log from the factors even if diffusion * time rounded to zero.
+                log_variance = v[mask]
+                small = log_variance < normal
+                log_variance[small] = log(self.diffusion) + log(times[i[small], j[small]])
+                log_variance[~small] += log(-np.expm1(-log_variance[~small]))
+                result[mask] = exp(log_means[i] + log_means[j] + log_variance)
+        return result
 
     def _transform(self, x):
         return self._transform_with_fluctuations(x)[0]
@@ -194,16 +273,29 @@ class GeometricBrownianMotion(BrownianMotion):
     def _transform_with_fluctuations(self, x):
         """Return prices and the same centered, diffusion-scaled Brownian path."""
         fluctuations = super()._transform(x)
-        exponent = (self.drift - 0.5 * self.diffusion) * self.time_vec + fluctuations
+        return self._scale_prices(self._log_mean() + fluctuations), fluctuations
+
+    def _log_mean(self):
+        """Scale the two rates separately if their difference overflows."""
+        rate = self.drift - 0.5 * self.diffusion
+        with np.errstate(under="ignore"):
+            if np.isfinite(rate) and self.diffusion >= np.finfo(float).tiny:
+                return rate * self.time_vec
+            return self.drift * self.time_vec - 0.5 * (self.diffusion * self.time_vec)
+
+    def _scale_prices(self, exponent):
+        """Keep the ordinary rounding path independent of the rest of the batch."""
         if self.initial_value == 1:
-            return exp(exponent), fluctuations
-        try:
-            with np.errstate(over="raise", under="raise"):
-                multiplier = exp(exponent)
-        except FloatingPointError:
-            # The exponential can overflow or lose precision before scaling.
-            return exp(log(self.initial_value) + exponent), fluctuations
-        return self.initial_value * multiplier, fluctuations
+            return exp(exponent)
+        with np.errstate(over="ignore", under="ignore"):
+            multiplier = exp(exponent)
+        extreme = (multiplier < np.finfo(float).tiny) | np.isinf(multiplier)
+        if extreme.any():
+            result = np.empty_like(multiplier)
+            result[~extreme] = self.initial_value * multiplier[~extreme]
+            result[extreme] = exp(log(self.initial_value) + exponent[extreme])
+            return result
+        return self.initial_value * multiplier
 
     def _has_same_monitoring_grid(self, other):
         """Recognize equivalent default dyadic grids despite rounding differences."""
@@ -259,8 +351,6 @@ class GeometricBrownianMotion(BrownianMotion):
 
         Raises:
             ValueError: If the end time `t_final' is negative.
-            ValueError: If the diffusion coefficient is less than or equal to
-                zero.
             ValueError: If the initial value is less than or equal to zero.
             ParameterError: If the decomposition type is not 'PCA', 'Cholesky',
                 or 'BrownianBridge'.
@@ -268,10 +358,6 @@ class GeometricBrownianMotion(BrownianMotion):
         if self.t < 0:
             raise ValueError(
                 f"End time 't_final' must be non-negative. It should not be {self.t}."
-            )
-        if self.diffusion <= 0:
-            raise ValueError(
-                f"Diffusion coefficient must be positive. It should not be {self.diffusion}."
             )
         if self.initial_value <= 0:
             raise ValueError(
@@ -325,18 +411,14 @@ class GeometricBrownianMotion(BrownianMotion):
     def _setup_lognormal_distribution(self, *, defer_rank_error=False):
         """Prepare the Gaussian log-price density when it is representable."""
         # Mean of log(S(t)/S0): (drift - 0.5*diffusion) * t
-        log_mean = (self.drift - 0.5 * self.diffusion) * self.time_vec
-
-        # Covariance of log returns: diffusion * min(t_i, t_j)
-        time_matrix = minimum.outer(self.time_vec, self.time_vec)
-        log_cov = self.diffusion * time_matrix
+        log_mean = self._log_mean()
 
         # A strictly increasing positive grid defines a full-dimensional law.
         # Do not silently replace its density with SciPy's pseudo-density if
         # the covariance loses rank numerically. Preserve truly singular grids.
         try:
-            self._log_mvn_scipy_cache = multivariate_normal(
-                mean=log_mean, cov=log_cov, allow_singular=not self._has_nondegenerate_grid()
+            self._log_mvn_scipy_cache = self._normal_distribution(
+                mean=log_mean, allow_singular=not self._has_nondegenerate_grid()
             )
         except np.linalg.LinAlgError as error:
             if not defer_rank_error:

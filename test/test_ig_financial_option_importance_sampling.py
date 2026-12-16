@@ -51,6 +51,101 @@ class TestFinancialOptionImportanceSampling(unittest.TestCase):
         ) / sigma
         return np.exp(-theta * terminal_driver + theta**2 * target.t / 2)
 
+    def test_equivalent_float32_drift_digital_payoff(self):
+        sampler = DigitalNetB2(1, randomize=False)
+        drift = np.float32(0.02)
+        proposal = GeometricBrownianMotion(
+            sampler, initial_value=30, drift=drift, diffusion=0.2**2
+        )
+        params = dict(
+            option="DIGITAL", start_price=30, strike_price=29.999999995,
+            interest_rate=float(drift), volatility=0.2, digital_payout=1,
+        )
+        ordinary = FinancialOption(sampler, **params)
+        explicit = FinancialOption(sampler, proposal=proposal, **params)
+        points = sampler(2, warn=False)
+        target_paths = ordinary.true_measure._transform(points)
+        paths, weights = explicit.true_measure._importance_sampling_transform_r(points)
+        np.testing.assert_array_equal(paths, target_paths)
+        np.testing.assert_array_equal(weights, np.ones(2))
+        np.testing.assert_array_equal(ordinary.f(points), np.zeros(2))
+        np.testing.assert_array_equal(explicit.f(points), ordinary.f(points))
+
+    def test_subnormal_integrated_variance_digital(self):
+        sampler = DigitalNetB2(1, seed=644)
+        variance = 5e-324
+        volatility = np.sqrt(variance)
+        horizon = 0.75
+        points = sampler(1024)
+        z = ndtri(points[:, 0])
+        # Half a unit of Brownian drift per unit time. The analytical
+        # weights do not depend on the level of volatility.
+        expected = np.exp(-0.5 * np.sqrt(horizon) * z - horizon / 8)
+        for method in ("PCA", "Cholesky", "BrownianBridge"):
+            with self.subTest(method=method), np.errstate(all="raise"):
+                p = GeometricBrownianMotion(
+                    sampler, initial_value=1, drift=volatility / 2, diffusion=variance,
+                    t_final=horizon, decomp_type=method,
+                )
+                f = FinancialOption(
+                    sampler, option="DIGITAL", start_price=1, strike_price=0.5,
+                    digital_payout=1, volatility=volatility, interest_rate=0,
+                    proposal=p, t_final=horizon,
+                )
+                np.testing.assert_allclose(f.f(points), expected, rtol=3e-15, atol=0)
+                estimate, data = CubQMCNetG(f, abs_tol=0.002, n_limit=2**16).integrate()
+                self.assertTrue(data.comb_flags)
+                self.assertLessEqual(data.comb_bound_low, 1.)
+                self.assertAlmostEqual(float(estimate), 1., delta=0.002)
+
+    def test_financial_scalar_conversion(self):
+        sampler = DigitalNetB2(1, seed=7)
+        for field in (
+            "start_price", "strike_price", "volatility", "interest_rate", "barrier_price", "digital_payout",
+        ):
+            for value in (np.complex64(1 + 2j), np.array([1.])):
+                with self.subTest(field=field, value=value), self.assertRaisesRegex(TypeError, field):
+                    FinancialOption(sampler, **{field: value})
+            with self.subTest(field=field), self.assertRaisesRegex(ParameterError, field):
+                FinancialOption(sampler, **{field: 10**400})
+            option = FinancialOption(sampler, **{field: np.array(1.5, dtype=np.float32)})
+            self.assertEqual(getattr(option, field), 1.5)
+
+    def test_invalid_financial_scalars(self):
+        sampler = DigitalNetB2(1, seed=7)
+        for field, value in (
+            ("volatility", -0.2), ("volatility", 1e155), ("volatility", 1e-162),
+            ("volatility", np.nan), ("interest_rate", np.inf), ("strike_price", np.nan),
+            ("digital_payout", np.nan), ("digital_payout", -np.inf), ("digital_payout", np.inf), ("barrier_price", np.nan), ("start_price", np.inf),
+        ):
+            with self.subTest(field=field, value=value), self.assertRaisesRegex(ParameterError, field):
+                FinancialOption(sampler, option="DIGITAL", **{field: value})
+
+    def test_equivalent_scalar_option_levels(self):
+        sampler = DigitalNetB2(4, seed=7, replications=2)
+        for dtype in (np.float16, np.float32, np.float64):
+            for method in ("PCA", "Cholesky", "BrownianBridge"):
+                with self.subTest(dtype=dtype, method=method), np.errstate(all="raise"):
+                    args = dict(
+                        start_price=dtype(30.1), interest_rate=dtype(0.075),
+                        volatility=dtype(0.5), t_final=dtype(0.7),
+                    )
+                    reference = FinancialOption(
+                        sampler, decomp_type=method,
+                        **{key: float(value) for key, value in args.items()},
+                    )
+                    proposal = GeometricBrownianMotion(
+                        sampler, initial_value=args["start_price"], drift=args["interest_rate"],
+                        diffusion=dtype(0.25), t_final=args["t_final"], decomp_type=method,
+                    )
+                    option = FinancialOption(sampler, proposal=proposal, decomp_type=method, **args)
+                    self.assertEqual(float(option.discount_factor), reference.discount_factor)
+                    points = sampler(8)
+                    np.testing.assert_array_equal(option.f(points), reference.f(points))
+                    for child, ref in zip(option.spawn([0, 1]), reference.spawn([0, 1])):
+                        points = child.sampler(8)
+                        np.testing.assert_array_equal(child.f(points), ref.f(points))
+
     def test_tiny_volatility_digital_call(self):
         sampler = DigitalNetB2(1, seed=7)
         v = 1e-17

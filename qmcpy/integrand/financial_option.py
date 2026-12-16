@@ -12,6 +12,19 @@ import numpy as np
 from scipy.special import ndtr
 
 
+def _financial_float(value, name):
+    """Convert a scalar without discarding an imaginary component."""
+    if np.ndim(value) != 0 or np.iscomplexobj(value):
+        raise TypeError(f"{name} must be a real scalar")
+    try:
+        result = float(value)
+    except OverflowError as error:
+        raise ParameterError(f"{name} must be finite") from error
+    if not np.isfinite(result):
+        raise ParameterError(f"{name} must be finite")
+    return result
+
+
 class FinancialOption(AbstractIntegrand):
     r"""Financial options.
 
@@ -305,7 +318,7 @@ class FinancialOption(AbstractIntegrand):
             option (str): Option type in `['ASIAN', 'EUROPEAN', 'BARRIER',
                 'LOOKBACK', 'DIGITAL']`
             call_put (str): Either `'CALL'` or `'PUT'`.
-            volatility (float): $\sigma$.
+            volatility (float): Positive $\sigma$ with a finite, positive float64 square.
             start_price (float): $S_0$.
             strike_price (float): $K$.
             interest_rate (float): $r$.
@@ -343,8 +356,11 @@ class FinancialOption(AbstractIntegrand):
                 Defaults to ordinary sampling when `None`.
 
         Raises:
+            TypeError: If a financial input is complex or nonscalar.
             DimensionError: If proposal and target dimensions differ.
-            ParameterError: If the proposal is not a standalone GBM, uses a
+            ParameterError: If financial inputs are nonfinite, volatility or
+                its float64 square is not positive and finite, or the proposal
+                is not a standalone GBM, uses a
                 different sampler, or differs in horizon, ordered monitoring
                 times, or initial value, or if its diffusion differs by more
                 than one floating-point step. ImportanceSampling also
@@ -359,21 +375,27 @@ class FinancialOption(AbstractIntegrand):
             "interest_rate",
             "t_final",
         ]
-        self.t_final = t_final
         self.sampler = sampler
         self.decomp_type = decomp_type
-        self.volatility = float(volatility)
-        self.start_price = float(start_price)
-        self.strike_price = float(strike_price)
-        self.interest_rate = float(interest_rate)
+        self.volatility = _financial_float(volatility, "volatility")
+        self.start_price = _financial_float(start_price, "start_price")
+        self.strike_price = _financial_float(strike_price, "strike_price")
+        self.interest_rate = _financial_float(interest_rate, "interest_rate")
+        try:
+            diffusion = self.volatility**2
+        except OverflowError as error:
+            raise ParameterError("volatility squared must be finite") from error
+        if not (self.volatility > 0 and 0 < diffusion < inf):
+            raise ParameterError("volatility and its square must be positive and finite")
         self.true_measure = GeometricBrownianMotion(
             self.sampler,
-            t_final=self.t_final,
+            t_final=t_final,
             initial_value=self.start_price,
             drift=self.interest_rate,
-            diffusion=self.volatility**2,
+            diffusion=diffusion,
             decomp_type=self.decomp_type,
         )
+        self.t_final = self.true_measure.t
         self.proposal = proposal
         if self.proposal is not None:
             self._validate_proposal(self.true_measure)
@@ -415,12 +437,10 @@ class FinancialOption(AbstractIntegrand):
         self.asian_mean = str(asian_mean).upper()
         self.asian_mean_quadrature_rule = str(asian_mean_quadrature_rule).upper()
         self.barrier_in_out = str(barrier_in_out).upper()
-        if not (np.isscalar(barrier_price)):
+        self.barrier_price = _financial_float(barrier_price, "barrier_price")
+        self.digital_payout = _financial_float(digital_payout, "digital_payout")
+        if self.digital_payout <= 0:
             raise AssertionError
-        self.barrier_price = float(barrier_price)
-        if not (np.isscalar(digital_payout) and digital_payout > 0):
-            raise AssertionError
-        self.digital_payout = float(digital_payout)
         if self.option == "EUROPEAN":
             self.payoff = (
                 self.payoff_european_call
