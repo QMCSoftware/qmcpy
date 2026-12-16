@@ -481,20 +481,43 @@ class Kronecker(AbstractLDDiscreteDistribution):
 
         return np.sqrt(self._square_periodic_discrepancies(n, k_tilde, gamma))
 
-    def wssd_discrepancy(self, n: int, sample_weights: np.ndarray, k_tilde: Union[None, Tuple[Callable, float]] = None, gamma: Union[None, np.ndarray] = None) -> np.ndarray:
+    def wssd_discrepancy(
+        self,
+        n: int,
+        sample_weights: Union[None, np.ndarray] = None,
+        k_tilde: Union[None, Tuple[Callable, float]] = None,
+        gamma: Union[None, np.ndarray] = None,
+        *,
+        weights: Union[None, np.ndarray] = None,
+    ) -> Union[float, np.ndarray]:
         """Calculate the weighted sum of squared discrepancies.
 
         Args:
             n (int): The number of sample points.
-            sample_weights (np.ndarray): Weights applied to each squared discrepancy
-                before summing.
+            sample_weights (Union[None, np.ndarray]): One weight per prefix, shape `(n,)`.
             k_tilde (Union[None, Tuple[Callable, float]]): Same as in `periodic_discrepancy`.
             gamma (Union[None, np.ndarray]): Coordinate weights, shape `(d,)`.
+            weights (Union[None, np.ndarray]): Deprecated alias for `sample_weights`.
+                Supply exactly one of the two.
 
         Returns:
-            np.ndarray: A scalar when replications are omitted, or one value
+            Union[float, np.ndarray]: A scalar when replications are omitted, or one value
                 per generating vector otherwise.
+
+        Examples:
+            >>> v = np.array([[0.25, 0.5], [0.375, 0.625]])
+            >>> k = Kronecker(2, generating_vector=v, replications=2, randomize=False, seed=7)
+            >>> k.wssd_discrepancy(1, sample_weights=np.ones(1))
+            array([0.36111111, 0.36111111])
         """
+        if weights is not None:
+            if sample_weights is not None:
+                raise TypeError("Specify only one of sample_weights and weights")
+            warnings.warn("weights is deprecated. Use sample_weights instead.", DeprecationWarning, stacklevel=2)
+            sample_weights = weights
+        elif sample_weights is None:
+            raise TypeError("sample_weights is required")
+
         if gamma is None:
             gamma = np.ones(self.d)
 
@@ -515,7 +538,7 @@ class Kronecker(AbstractLDDiscreteDistribution):
         left_sum = np.cumsum(k_tilde_terms[...,1:], axis=-1) * n_array[1:]
         right_sum = np.cumsum(n_array[:-1] * k_tilde_terms[...,1:], axis=-1)
 
-        k_tilde_zero_terms = k_tilde_terms[...,0] * n_array
+        k_tilde_zero_terms = k_tilde_terms[..., :1] * n_array
         summation = np.zeros_like(k_tilde_terms)
         summation[...,1:] = left_sum - right_sum
         squared = (k_tilde_zero_terms + 2 * summation) / (n_array ** 2) - k_tilde[1]

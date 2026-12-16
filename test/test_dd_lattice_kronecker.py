@@ -113,7 +113,10 @@ class TestLatKron(unittest.TestCase):
         self.assertFalse(np.isclose(lattice.wssd(n), lattice.wssd(n, kernel=bern4)))
 
     def test_lat_search(self):
-        default = lattice_vector_wssd_search(16, 4, None, None)
+        with np.errstate(all="raise"):
+            before = np.geterr()
+            default = lattice_vector_wssd_search(16, 4, None, None)
+            self.assertEqual(np.geterr(), before)
         npt.assert_array_equal(default, [1, 5, 3, 7])
         # passing the built-in weights and kernel explicitly must reproduce the default
         npt.assert_array_equal(
@@ -186,6 +189,26 @@ class TestLatKron(unittest.TestCase):
         self.assertEqual(explicit.periodic_discrepancy(n).shape, (1, n))
         self.assertEqual(explicit.wssd_discrepancy(n, sample_weights).shape, (1,))
         npt.assert_allclose(explicit.periodic_discrepancy(n) ** 2, default_expected[None], rtol=0, atol=5e-15)
+
+    def test_kron_weights(self):
+        k = Kronecker(2, randomize=False, seed=7)
+        w = np.arange(1, 8)
+        expected = k.wssd_discrepancy(7, sample_weights=w)
+        with self.assertWarnsRegex(DeprecationWarning, "sample_weights"):
+            npt.assert_equal(k.wssd_discrepancy(7, weights=w), expected)
+        with self.assertRaises(TypeError):
+            k.wssd_discrepancy(7, sample_weights=w, weights=w)
+        with self.assertRaises(TypeError):
+            k.wssd_discrepancy(7)
+
+    def test_kron_vectors(self):
+        vectors = np.array([[0.25, 0.5], [0.375, 0.625]])
+        k = Kronecker(2, generating_vector=vectors, replications=2, randomize=False, seed=7)
+        for n in (1, 7):
+            expected = np.array([_direct_disc(x, np.ones(2)) for x in k.gen_samples(n)])
+            w = np.arange(1, n + 1)
+            npt.assert_allclose(k.periodic_discrepancy(n)**2, expected, rtol=0, atol=5e-15)
+            npt.assert_allclose(k.wssd_discrepancy(n, w), expected @ w, rtol=0, atol=5e-14)
 
     def test_cbc_mt_fallback(self):
         kronecker = Kronecker(3, generating_vector="CBC_MT", randomize=False)

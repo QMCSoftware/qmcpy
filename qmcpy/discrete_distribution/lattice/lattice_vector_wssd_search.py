@@ -51,7 +51,6 @@ def lattice_vector_wssd_search(
         depend on that tolerance, but the default Bernoulli polynomial is well conditioned.
 
     """
-    np.seterr(all='warn')
     if kernel is None:
         kernel = lambda x: x * (x - 1) + 1 / 6 # default kernel is the second Bernoulli polynomial
     if coord_weights is None:
