@@ -638,7 +638,7 @@ class PyMCWrapper(AbstractTrueMeasure):
         else:
             inputs_list = [x.ravel()]
         inputs_list = [_x.ravel() for _x in inputs_list]
-        if np.prod(inputs_list[-1].shape) == 0:
+        if np.prod(inputs_list[-1].shape) == 0 and x.size > 0:
             inputs_list = inputs_list[:-1]
         inputs_list = [np.reshape(_x, (flat_batch, *shape)) for _x, shape in zip(inputs_list, self.shapes)]
         return inputs_list, batch_shape
@@ -648,7 +648,7 @@ class PyMCWrapper(AbstractTrueMeasure):
         """
         inputs_list, batch_shape = self._prepare_inputs(x, clip=True)
         samples = self.icdf(*inputs_list)
-        samples = samples.reshape(*batch_shape, -1)
+        samples = samples.reshape(*batch_shape, self.dimension)
         return samples[..., self.reorder_to_original_ind]
 
     def _weight(self, x):

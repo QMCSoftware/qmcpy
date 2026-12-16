@@ -173,6 +173,26 @@ class TestPyMC(unittest.TestCase):
                 s = m.gen_samples(n=8)
                 self.assertEqual(s.shape, (2, 8, model_dict["dims"]))
 
+    def test_empty_samples(self):
+        """samples have correct shape when 0 samples are requested"""
+        from qmcpy import PyMCWrapper
+        for model_dict in self.models:
+            for replications in [None, 2]:
+                with self.subTest(name=model_dict["name"]):
+                    m = PyMCWrapper(DigitalNetB2(dimension=model_dict["dims"], replications=replications, seed=self.seed), model_dict["model"])
+                    s_shape = (0, model_dict["dims"]) if replications is None else (replications, 0, model_dict["dims"])
+                    w_shape = (0,) if replications is None else (replications, 0)
+                    s = m(0)
+                    self.assertEqual(s.shape, s_shape)
+                    s = m(n_min=2, n_max=2)
+                    self.assertEqual(s.shape, s_shape)
+                    s, w = m(0, return_weights=True)
+                    self.assertEqual(s.shape, s_shape)
+                    self.assertEqual(w.shape, w_shape)
+                    s, w = m(n_min=2, n_max=2, return_weights=True)
+                    self.assertEqual(s.shape, s_shape)
+                    self.assertEqual(w.shape, w_shape)
+
     def test_unconstrained_space_samples(self):
         from qmcpy import PyMCWrapper
         for model_dict in self.models:
