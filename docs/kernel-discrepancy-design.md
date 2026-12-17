@@ -1,30 +1,22 @@
-# Kernel and discrepancy collaboration
+# Kernel discrepancy and structured Gram operations: design
 
-**Status:** Draft for discussion, updated after auditing `develop` at
-`3c89e7fc`. This branch establishes guidance; it does not implement or approve
-a new public API. See the [audit and reproductions](kernel-discrepancy-audit.md)
-and the [research references and reading guide](references/README.md).
+**Status:** Draft for discussion. This is a planning PR, not an approved public
+API or numerical implementation. The audit distinguishes the historical baseline
+at `3c89e7fc` from the follow-up local diagnostic results after merging
+`develop` at `d3ae7e4e`.
 
 **Collaborators:** Fred Hickernell and [Laasya (`Laasya-73`)](https://github.com/Laasya-73).
+**Coordination:** [Issue #646](https://github.com/QMCSoftware/qmcpy/issues/646)
+and [PR #647](https://github.com/QMCSoftware/qmcpy/pull/647).
 
-**Coordination:** [Issue #646](https://github.com/QMCSoftware/qmcpy/issues/646).
-Planning branch: `codex/kernel-discrepancy-plan`; integration target: `develop`.
-
-## Read this first
-
-Both collaborators and their AI assistants should use this document together
-with the repository's [agent guidance](https://github.com/QMCSoftware/qmcpy/blob/develop/AGENTS.md),
-[contribution workflow](https://github.com/QMCSoftware/qmcpy/blob/develop/CONTRIBUTING.md),
+Read [AGENTS.md](../AGENTS.md), [CONTRIBUTING.md](../CONTRIBUTING.md),
 [good practices](good_practices.md), and [AI policy](ai-assisted-contributions.md).
-
-The design document holds scope, agreed decisions, and open design questions.
-The issue and its linked PRs hold current ownership, work in progress, next
-actions, and validation evidence. Read their latest updates before resuming;
-this initial document is not evidence that a later task is still unclaimed.
-
-The first joint action is to compare the starting code below, discuss the open
-decisions, and agree on a small first implementation. Record each agreement
-here through a reviewed change before treating it as an implementation contract.
+The [audit](kernel-discrepancy-audit.md) records source evidence and reproduction
+status; the [reference guide](references/README.md) links the publications.
+Record agreements in reviewed design changes and ownership, dependencies,
+validation and handoffs in the issue/PR. This consolidation incorporates Fred's
+original plan and Laasya's [supporting review](https://github.com/QMCSoftware/qmcpy/blob/a5a6444f/docs/kernel-discrepancy-pr647-review.md);
+proposals remain subject to review.
 
 ## Goal and scope
 
@@ -59,26 +51,47 @@ calculations for independent validation. A squared-exponential or another
 nonmatching kernel can demonstrate the general path; it does not inherit the
 torus/digital-group shortcut merely by being stationary.
 
-## Verified starting point
+## Mathematical contract
 
-The QMCPy inventory below was checked at
-[`3c89e7fc`](https://github.com/QMCSoftware/qmcpy/tree/3c89e7fc);
-recheck affected interfaces when `develop` advances.
+For a target probability measure $\mu$, points $x_i$ and quadrature weights
+$w_i$, define
 
-| Source | Existing capability and integration constraint |
-| --- | --- |
-| [QMCPy kernel API](api/kernels.md) and [AbstractKernel](https://github.com/QMCSoftware/qmcpy/blob/3c89e7fc/qmcpy/kernel/abstract_kernel.py) | Existing NumPy/PyTorch evaluation, parameter batches, derivatives, and trainable parameters. Calls broadcast arrays with final coordinate dimension; they do not automatically turn two `(n, d)` and `(m, d)` arrays into a Gram matrix. Preserve these capabilities. |
-| Existing `single_integral_01d` and `double_integral_01d` kernel methods | These are unit-cube integrals, not expectations for an arbitrary `TrueMeasure`. Gaussian/squared-exponential and SI/DSI families implement them; not every kernel does. |
-| [Classlib discrepancy prototype](https://github.com/fjhickernell/HickernellAcademicLib/tree/83a47281d7763eb8b4b6b2bc1f44412fa531b7f7/classlib/discrepancy) | Contains sample/sample and sample/analytical-measure comparisons, prefix calculations, and several kernels. The uniform-measure adapter has analytical formulas for the centered kernel. It is reference code to evaluate, not a package to copy wholesale. |
-| [Kronecker helpers](https://github.com/QMCSoftware/qmcpy/blob/3c89e7fc/qmcpy/discrete_distribution/kronecker.py) and [MPMC utilities](https://github.com/QMCSoftware/qmcpy/blob/3c89e7fc/qmcpy/discrete_distribution/mpmc/utils.py) | Existing specialized discrepancy calculations and losses provide comparison cases. Their weight and output conventions need explicit reconciliation with a general interface. |
-| [SI/DSI examples](https://github.com/QMCSoftware/qmcpy/blob/3c89e7fc/qmcpy/kernel/si_dsi_kernels.py) and [Bayesian cubature](https://github.com/QMCSoftware/qmcpy/blob/3c89e7fc/qmcpy/stopping_criterion/abstract_cub_bayes_ld_g.py) | FFT/FWHT products and solves already appear in public-kernel doctests; private Bayesian paths already use first-column spectra. The gap is a shared, validated operator/discrepancy interface. The audit also found baseline correctness defects that must not become the new contract. |
+$$
+m_\mu(x)=\int k(x,y)\,d\mu(y),\qquad
+M_\mu=\iint k(x,y)\,d\mu(x)d\mu(y).
+$$
 
-Related work includes [historical discrepancy PR #378](https://github.com/QMCSoftware/qmcpy/pull/378),
-[Lattice kronecker PR #556](https://github.com/QMCSoftware/qmcpy/pull/556),
-[shift/NaN issue #612](https://github.com/QMCSoftware/qmcpy/issues/612), and
-[shape issue #629](https://github.com/QMCSoftware/qmcpy/issues/629).
-Check their latest state and avoid duplicating pending fixes. Do not base this
-feature on an unmerged branch without an explicit dependency decision.
+The squared norm of the difference between the weighted empirical measure
+and the target in the kernel Hilbert space is
+
+$$
+D^2=w^T K w-2\sum_i w_i m_\mu(x_i)+M_\mu,
+\qquad K_{ij}=k(x_i,x_j).
+$$
+
+This expression includes diagonal terms. For two empirical measures the same
+quadratic form applies with concatenated points and signed weights (positive
+weights for the first measure, negative for the second). For probability
+measures and a positive semidefinite kernel this is the squared maximum mean
+discrepancy (MMD). Unbiased estimators omit or reweight diagonal terms and are
+separate contracts; they can be negative.
+
+The existing `single_integral_01d` and `double_integral_01d` methods are
+unit-cube integrals, not arbitrary `TrueMeasure` expectations. See the audit
+for the inspected implementation and the finite-bit DSI caveat below.
+
+When the single moment is constant, $m_\mu(x)=M_\mu=M$, write
+$R_c=K-M\mathbf{1}\mathbf{1}^T$. With $s=\sum_i w_i$,
+
+$$
+D^2=w^T R_c w+M(s-1)^2.
+$$
+
+For normalized equal weights and a complete compatible design with constant
+row sums, $D^2$ is the mean of any column of $R_c$. If $\rho_0$ is the
+constant-mode eigenvalue of $R_c$, then $D^2=\rho_0/n$. Computing this scalar
+does not require a transform. For nonconstant target moments use the general
+formula and an independently validated stable evaluation, not this shortcut.
 
 ## Structured and general computation paths
 
@@ -101,7 +114,7 @@ the generator column and spectrum using linear additional storage. Repeated
 hyperparameter fitting incurs setup/likelihood work for each parameter trial;
 arbitrary-query cross-covariances and posterior variances have separate costs.
 
-Compatibility checks must cover complete dyadic point sets, ordering and
+Structured Gram compatibility checks must cover complete dyadic point sets, ordering and
 transform normalization, common shifts, digital linear scrambling, binary
 precision, interlacing, independent sampler replications, and kernel batches.
 `fftbr` expects bit-reversed ordering; other lattice orders need a validated
@@ -111,72 +124,157 @@ an additional valid construction. Pooling independent replications does not
 automatically yield one structured Gram matrix. Target transformations,
 derivatives, and observation-noise models need their own compatibility contract.
 
+The scalar discrepancy is invariant under reordering of the same complete point set.
+A restriction on FFT/FWHT indexing is not automatically a restriction on the
+one-column scalar reduction, which requires constant row sums and correct target
+moments.
+
 The proposed Gram interface should provide first-column/remainder data,
 spectrum, matvec, solve, log determinant, kernel integrals, and explicit dense
 materialization. Final method names remain a design decision. Preserve scalar
 scale and parameter conventions when connecting it to Bayesian consumers.
 
+## Proposed initial kernel and design pairs
+
+Laasya proposes starting with one SI/lattice combination and one DSI/digital-net combination, with narrow eligibility rules for independent validation.
+
+| Pair | Proposed initial scope | Existing operation to reuse |
+| --- | --- | --- |
+| `KernelShiftInvar(alpha=1)` + `Lattice` | One complete rank-1 prefix with `n=2^m` points, one replication, `RADICAL INVERSE` order, and either `FALSE` or a common `SHIFT`. Use the continuous unit-cube Uniform measure and equal quadrature weights. | `fftbr` / `ifftbr` for Gram operations in bit-reversed order. |
+| `KernelDigShiftInvar(alpha=1)` + `DigitalNetB2` | One complete compatible dyadic prefix in `RADICAL INVERSE` order, one replication, interlacing factor 1, `return_binary=True`, and matching binary precision `t`. Consider `FALSE`, `DS`, `LMS`, and `LMS DS` initially. | `fwht` for a Gram matrix whose XOR structure has been verified. Discrepancy also needs the correct target moments. |
+
+### SI kernel with a lattice
+
+For the SI case, the kernel evaluates modular differences. If all lattice points have the same shift, that shift disappears in `k(X, X[0])`. In linear group order the Gram matrix is circulant; radical-inverse order gives the bit-reversed indexing expected by the existing FFT code.
+
+The initial proposal does not enable the same FFT indexing for `LINEAR` or `GRAY` yet. They represent valid orderings of a complete lattice, but the transform needs a corresponding permutation or a separately verified indexing rule. That restriction is about the **FFT route**, not the scalar discrepancy: reordering the same complete point set does not change the equal-weight discrepancy or the one-column identity.
+
+For this SI kernel and the continuous Uniform target, the single and double kernel moments are both the scale $S$. With equal quadrature weights and diagonals included, the squared discrepancy is the mean of one **directly evaluated remainder** column. That calculation takes $O(nd)$ work at fixed coordinate cost and does not need an FFT. The FFT is useful when we need structured Gram products and solves.
+
+Sources: [lattice sampling](https://github.com/QMCSoftware/qmcpy/blob/3c89e7fc/qmcpy/discrete_distribution/lattice/lattice.py#L311) · [SI kernel evaluation](https://github.com/QMCSoftware/qmcpy/blob/3c89e7fc/qmcpy/kernel/si_dsi_kernels.py#L480)
+
+### DSI kernel with a digital net
+
+`KernelDigShiftInvar(alpha=1)` and a compatible `DigitalNetB2` prefix are the proposed second pair. For an affine digital construction $x_i=L(i)\oplus\Delta$, we have $x_i\oplus x_j=L(i\oplus j)$. This is why a column formed using binary XOR differences can be used with the existing FWHT, provided the point ordering and precision match the assumed structure.
+
+The historical audit reports passing cases for Gray order and interlacing factor 2. Those are worth following up on, but the initial proposal does not add them to the first supported contract without targeted tests. The initial proposal also excludes NUS pending a kernel-specific compatibility contract. Follow-up diagnostics show that NUS breaks the binary point XOR identity while preserving the order-one DSI Gram structure and FWHT matvecs in the tested configurations. A sufficient point-structure condition is therefore not a necessary condition for all kernels. These results do not establish general NUS eligibility; see the [NUS audit](kernel-discrepancy-audit.md#nus-point-structure-versus-kernel-structure).
+
+For either structured path, compare against a dense reference: symmetry, spectral normalization, matvecs, solves, and positive eigenvalues where a nonsingular covariance solve is required. If the design doesn't match the kernel, or if a prefix is incomplete or replications are pooled, the proposal uses the planned dense or blocked path **only where the kernel–measure moments are supported**. Otherwise, the API should report that the pair is unsupported.
+
+Sources: [digital-net settings](https://github.com/QMCSoftware/qmcpy/blob/3c89e7fc/qmcpy/discrete_distribution/digital_net_b2/digital_net_b2.py#L218) · [DSI evaluation](https://github.com/QMCSoftware/qmcpy/blob/3c89e7fc/qmcpy/kernel/si_dsi_kernels.py#L1007) · [audit probes](kernel-discrepancy-audit.md#compatibility-probes) · [transforms](https://github.com/QMCSoftware/qmcpy/blob/3c89e7fc/qmcpy/fast_transform/ft.py#L6)
+
 ## Cancellation resistance is part of the interface
 
-For the normalized product form in [1, sec. 4.4], compute the remainder
-directly. With coordinate terms `a_j`, use `r_1 = a_1` and
-`r_j = r_(j-1) * (1 + a_j) + a_j`; do not form the product and subtract one.
+For ordinary product kernels in [1, sec. 4.4], let
+$k=S\prod_j(1+a_j)$, where $S$ is the kernel scale. Evaluate the base remainder
+$R_b=k-S$ directly, using
 
-For ordinary SI/DSI kernel values with constant cube integral `S`, retain
-`K = S * 11^T + R` as separate components. Transform the directly evaluated
-remainder column to obtain its constant-mode eigenvalue `rho_0`. For a valid
-matching equal-weight design, squared discrepancy is `rho_0 / n`. For
-normalized sample weights `w`, it is `w^T R w`; nonnormalized weights require
-the additional term `S * (sum(w) - 1)^2`.
+$$
+r_1=a_1,\qquad r_j=r_{j-1}(1+a_j)+a_j,\qquad R_b=Sr_d.
+$$
 
-In the normalized credible-factor calculation of [1], evaluate
-`rho_0 / (n*S + rho_0)` rather than `1 - n*S/lambda_0`. This is a
-dimensionless factor, not by itself every model's posterior variance or full
-Bayes half-width. Preserve the paper's mean/scale estimation, normalization,
-and the distinct MLE/FULL/GCV formulas. A general measure or derivative
-kernel cannot inherit these formulas without verifying their assumptions.
+The existing `combine_per_dim_components_raw_m1(..., stable=True)` recurrence
+can be reused. Ordinary full-kernel evaluation adds the constant back, so
+`kernel(stable=True) - S` can still round away a small remainder. Do not recover
+remainder spectra from full spectra by subtraction either.
 
-Current public kernels have an internal constant/remainder recurrence, but
-ordinary evaluation adds the constant back. Thus `kernel(stable=True) - S`
-can still destroy the small answer. The new interface must expose and carry
-the remainder and its spectrum through discrepancy and Bayesian operations.
-Reconstructing them as `K - S*11^T` or `lambda_0 - n*S` defeats that purpose.
+For ordinary periodic SI kernels with continuous Uniform target and constant
+moment $M=S$, the base remainder and centered remainder coincide. For finite-bit
+DSI kernels they need not coincide (see below). A candidate public method
+`kernel_minus_constant(...)` would return the directly evaluated base remainder,
+with associated scale available through a documented mechanism. Method name,
+return shape, backend scope and supported kernels require review; unsupported
+kernels must not silently perform cancellation-prone subtraction.
 
-Provide a convenient public remainder-evaluation function; a candidate name
-is `kernel_minus_constant(...)`. Its contract is direct evaluation of the
-small remainder, with the same array/backend/batch conventions as the full
-kernel and access to the associated constant `S`. Naming and return type
-remain to be reviewed. Reuse the internal recurrence without requiring users
-to prepare its low-level component/derivative arguments. Initially define
-this for ordinary SI/DSI values; derivative combinations and general
-measure-centered kernels need their own reviewed contracts. Unsupported
-kernels must not silently implement it as full-kernel subtraction while
-claiming cancellation resistance.
+For the normalized credible factor in [1], under its constant-moment and
+compatible-design assumptions, evaluate $\rho_0/(nS+\rho_0)$ rather than
+$1-nS/\lambda_0$, where $\rho_0$ is the directly obtained remainder eigenvalue.
+This dimensionless factor is not the full posterior variance or Bayes half-width.
+Preserve the model's mean/scale estimation, normalization and distinct
+MLE/FULL/GCV formulas. Do not extend the formula to other measures, derivatives
+or finite-bit DSI without verifying its assumptions.
 
-Require high-precision or independently known tiny-discrepancy cases, small
-coordinate weights, increasing dimension/sample size, scale changes, and
-NumPy/PyTorch dtype checks. Include a case where subtraction returns zero but
-the reference is positive; an absolute tolerance that accepts zero is
-insufficient. Define zero/singular cases and distinguish harmless roundoff,
-negative unbiased estimates, and materially invalid covariance spectra.
-Unconditional absolute values or undocumented jitter must not hide defects.
+Test tiny positive discrepancies against analytical/high-precision references
+using relative tolerances that cannot accept zero. Cover weights, dimensions,
+sample size, scale, backend and dtype. Define zero/singular cases and distinguish
+negative unbiased estimates, harmless roundoff and invalid covariance spectra.
+Unconditional absolute values or undocumented jitter must not conceal defects.
+
+## Finite-bit DSI moments (open decision)
+
+The finite-bit DSI moments deserve a decision before we turn on a fast discrepancy calculation. The implemented `to_bin` operation maps a continuous Uniform coordinate onto equally likely binary cells. For the order-1 coordinate term, the average over all $2^t$ XOR values is $4^{-t}$. The zero XOR contributes 1; for each highest set bit $h=0,\ldots,t-1$, there are $2^h$ values contributing $1-3\,2^{h-t}$.
+
+This gives the following single and double moments for the quantized product kernel under independent Uniform coordinates:
+
+$$
+M_t=S\prod_j\left(1+\gamma_j4^{-t}\right),
+$$
+
+where $\gamma_j$ is the coordinate weight. For example, with one dimension, `t=2`, scale 1, and weight 1, the enumerated mean is **1.0625**, but the historical moment hooks returned **1.0**.
+
+For the implemented kernel, the remainder centered at the finite-bit Uniform moment is $k-M_t$. The collaborators must decide which kernel to use for discrepancy. Options are the implemented finite-bit kernel with its induced Uniform grid measure, or an idealized Walsh kernel with its own evaluation rule and Uniform moments. For the finite-bit interpretation, check the moments by exhaustive small-grid enumeration, require zero squared discrepancy for a full grid against its induced target, and test the FWHT constant mode separately from the Gram matvec.
+
+Sources: [binary quantization](https://github.com/QMCSoftware/qmcpy/blob/3c89e7fc/qmcpy/util/dig_shift_invar_ops.py#L164) · [order-1 term](https://github.com/QMCSoftware/qmcpy/blob/3c89e7fc/qmcpy/kernel/si_dsi_kernels.py#L1032) · [moment hooks](https://github.com/QMCSoftware/qmcpy/blob/3c89e7fc/qmcpy/kernel/si_dsi_kernels.py#L140)
+
+For clarity, the coordinate average follows from
+
+$$
+2^{-t}\left[1+\sum_{h=0}^{t-1}2^h(1-3\,2^{h-t})\right]=4^{-t}.
+$$
+
+The base remainder $R_b=k-S$ and the centered remainder $R_c=k-M_t$ are
+therefore distinct. For normalized weights, $D^2=w^T R_b w-(M_t-S)$, not
+$w^T R_b w$. For nonnormalized weights use the constant-moment identity above
+with $M=M_t$. These identities describe the finite-bit kernel, not a claim that
+subtracting the correction is numerically stable. A cancellation-resistant
+centered implementation and its spectrum need separate validation. The existing
+moment hooks returning $S$ are a historical observation, not a validated
+finite-bit moment contract. The formula here is restricted to the ordinary
+order-one product kernel and independent Uniform coordinates; other DSI families,
+orders and derivative combinations need their own moment derivations.
+
+## Proposed first implementation: SI remainder
+
+Laasya proposes starting with **direct remainder evaluation for ordinary `KernelShiftInvar` values**, rather than implementing discrepancy dispatch and structured Gram operators together.
+
+Reuse the [stable product remainder recurrence](#cancellation-resistance-is-part-of-the-interface)
+through a small method such as `KernelShiftInvar.kernel_minus_constant(x0, x1)`,
+returning the remainder only. For the matching SI/Uniform case, the caller
+could obtain $S$ through the existing `double_integral_01d()` hook.
+
+Keep this **additive**: use the existing validation, broadcasting, parameter-batching, and backend conventions without changing `__call__`, supported derivative calls, or the class hierarchy. The likely future code changes would be confined to `qmcpy/kernel/si_dsi_kernels.py` and focused tests in `test/test_kn_kernels.py`. The method name, supported smoothness values, and backend scope still need Fred's agreement.
+
+Sources: [existing stable recurrence](https://github.com/QMCSoftware/qmcpy/blob/3c89e7fc/qmcpy/kernel/si_dsi_kernels.py#L154) · [kernel call path](https://github.com/QMCSoftware/qmcpy/blob/3c89e7fc/qmcpy/kernel/abstract_kernel.py#L110) · [lattice paper, section 4.4](references/README.md)
+
+### First-patch validation
+
+| Check | Independent reference or check |
+| --- | --- |
+| Ordinary values and scaling | For `alpha=1`, use $R=2\pi^2S\gamma B_2(u)$, with $u=(x-y)\bmod1$. At $S=2.5$, $\gamma=1/8$, the values at $u=0$ and $u=1/2$ are $5\pi^2/48$ and $-5\pi^2/96$. In two dimensions, compare with $S(a_1+a_2+a_1a_2)$. Start with `rtol=1e-13`, `atol=2e-14` for float64. |
+| Small positive discrepancy | For a one-dimensional grid with `n=1024`, $S=1$, and $\gamma=10^{-12}$, the expected column mean is $\gamma\pi^2/(3n^2)\approx3.13746274347\times10^{-18}$. Require a positive value with `rtol=1e-8`, `atol=0`. The [audit example](kernel-discrepancy-audit.md#cancellation-sensitive-discrepancy) shows that averaging the full kernel and then subtracting its constant can return zero. |
+| Shapes and existing behavior | Check `(2,1,1)` by `(1,3,1)` inputs with two scale/weight batches, expecting `(2,2,3)`. Confirm ordinary and `stable=True` full-kernel results remain unchanged, and run existing derivative regressions. |
+| Backend behavior | Verify NumPy first. If Torch is included in the approved scope, also test values, shapes, dtype, device, and scale/weight gradients. Include compiled calls if Fred wants those covered in the first patch. |
+
+Leave DSI centering, the general discrepancy API, structured Gram operators, and Bayesian integration for their own issues and implementation PRs. The combined-SI symmetry, shifted spectra, signed-integral, and GCV problems already recorded in the [audit](kernel-discrepancy-audit.md#historical-baseline-problems-to-triage) also deserve separate regression and fix work, rather than being bundled into this feature.
 
 ## Implementation sequence
 
-1. Triage the [audited baseline defects](kernel-discrepancy-audit.md) into
-   focused bug work and independent regression cases. Correctness fixes are
-   separate from introducing a new abstraction.
-2. Agree on kernel/measure, estimator/output, weight, and stable-remainder
-   contracts. Establish a dense/blocked reference without replacing the
-   existing object model.
-3. Expose validated SI/lattice and DSI/digital-net discrepancy and structured
-   Gram operations, preserving remainder information and explicit fast-path
-   eligibility. Validate both against dense and high-precision references.
-4. Connect Bayesian consumers to the shared operations. Check signed
-   integrands, all supported MLE/FULL/GCV modes, hyperparameter conversions,
-   and stable credible factors; do not require parity with known defects.
-5. Expand kernel/measure families, prefix operations, and other uses through
-   focused follow-up issues, with explicit cost and capability documentation.
+1. Triage historical defects into separate issue-linked regression/fix work;
+   recheck the current integration baseline before treating them as open bugs.
+2. Review the mathematical contracts and the proposed narrow SI remainder
+   patch above. Do not combine new discrepancy dispatch with this first patch.
+3. Establish general dense/blocked squared discrepancy, then the validated
+   SI scalar fast path; resolve DSI target moments before enabling its scalar path.
+4. Develop reusable structured Gram operations and validate both FFT and FWHT
+   against dense and independent references.
+5. Integrate Bayesian consumers only after relevant correctness fixes and
+   model-specific credible-factor validation. Expand kernels, measures, prefix
+   operations and other consumers through focused follow-up issues.
+
+The sequence is proposed, not an assignment or approval. Preserve the existing
+kernel hierarchy, public evaluation and GP/Bayesian behavior. Track parallel work
+in issue-linked branches with explicit dependencies. See [AGENTS.md](../AGENTS.md) for safe Git
+workflow; do not edit a shared branch concurrently or force-push it.
 
 ## Decisions to resolve together
 
@@ -203,19 +301,24 @@ Unconditional absolute values or undocumented jitter must not hide defects.
 5. **Array, backend, and resource contracts.** Specify accepted dimensions,
    batching, dtype/device behavior, and memory limits. Begin with a dense
    reference; define blocked evaluation of the same finite sum before large
-   examples. Decide
-   whether the first implementation needs PyTorch/autograd support.
+   examples. Decide whether the first implementation needs PyTorch/autograd support.
 6. **Fast paths and stable representations.** Agree on capability dispatch,
    transform/order metadata, remainder/spectrum access, singular behavior,
    and dense fallback. Validate matrix symmetry/positive semidefiniteness,
    operations, and discrepancy separately; matching a dense multiplication
    alone does not establish a valid covariance.
+7. **Finite-bit DSI moments.** Choose between the implemented quantized kernel
+   and a separately defined idealized Walsh kernel. Confirm centering, moment
+   hooks and full-grid tests before enabling DSI discrepancy.
+8. **First patch ownership and scope.** Laasya proposes the SI remainder method;
+   Fred and Laasya must agree on ownership, supported smoothness, backend and
+   compiled-call requirements in issue #646. No interface is approved here.
 
-## First implementation acceptance criteria
+## Acceptance criteria across implementation stages
 
 After the design decisions above are agreed, create focused implementation
-issues with named owners and concrete completion conditions. The initial PR
-should include:
+issues with named owners and concrete completion conditions. The applicable implementation PRs should include the following checks in
+their respective scopes; the SI remainder patch has its own narrower criteria above:
 
 - A documented contract for the selected comparison and supported pairs,
   including shapes, normalization, outputs, and invalid-input behavior.
@@ -238,58 +341,6 @@ should include:
 
 The planning PR does not close the feature issue or establish that any of
 these implementation criteria have already been met.
-
-## How Fred, Laasya, and their AIs work together
-
-1. **Start with current evidence.** Inspect `git status`, fetch `origin`, and
-   read this document plus the issue and relevant PR. Preserve existing work;
-   fast-forward when safe and reconcile divergence without a force-push.
-2. **Claim a concrete task.** Record the owner, intended files, branch, and
-   acceptance criteria in the issue/PR before editing. One active editor uses
-   a given branch at a time, including across machines and AI sessions.
-3. **Use review comments for planning.** Discuss proposed changes in the draft
-   PR; take turns editing the planning branch. For parallel implementation,
-   create separate issue-linked branches from current `develop` and focused
-   PRs back into `develop`. State dependencies between PRs explicitly.
-4. **Make a durable handoff.** Push coherent work, update this document when
-   a design decision changes, and leave an issue/PR update with what changed,
-   exact validation commands/results, remaining work, and unresolved decisions.
-   Do not leave the only copy in a local checkout or private chat.
-5. **Keep the scope here.** Classlib and course repositories are read-only
-   reference sources for this task. A migration there requires its own scope
-   and publication sequence. Do not merge PRs or publish a release through an
-   AI agent; maintainers retain those responsibilities.
-
-Laasya has repository write access, verified when this branch was created.
-Either collaborator can fetch and check out `codex/kernel-discrepancy-plan`.
-Write access does not make concurrent edits to the same branch safe; agree on
-the current editor or use separate branches.
-
-## Separate machines and Codex projects
-
-Each collaborator works in their own local clone of `QMCSoftware/qmcpy`.
-A local Codex project should point to that clone as its primary folder; its
-name can differ on each machine. The GitHub branch, this guidance, and the
-issue/PR are the shared record; local chats are supporting context.
-
-To begin, fetch `origin` and check out the planning branch. If it is not
-already local, use:
-
-```bash
-git fetch origin
-git switch --track origin/codex/kernel-discrepancy-plan
-```
-
-If the branch already exists locally, switch to it, inspect the worktree, and
-fast-forward with `git pull --ff-only` only when the local work is safe to
-update. Do not discard uncommitted work or reset a diverged branch.
-
-A useful first prompt to either AI is:
-
-> Read AGENTS.md and docs/kernel-discrepancy-design.md, then read issue #646
-> and its linked PRs. Summarize the current decisions, task owner, validation,
-> and next action. Check the branch and worktree before editing; do not begin
-> a task already being edited by the other collaborator.
 
 ## References
 
