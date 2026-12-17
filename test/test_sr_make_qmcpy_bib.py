@@ -70,7 +70,7 @@ def add_commit(repo, who, day, files):
     return git_out(repo, "rev-parse", "HEAD")
 
 
-def seed(cache, versions):
+def seed(cache, versions, metadata=None):
     """Cache a Zenodo index with one version per (id, version, commit), its ZIP tails, and empty GitHub and blog lists."""
     f = Fetcher(cache)
 
@@ -86,6 +86,8 @@ def seed(cache, versions):
                      "metadata": {"version": "v" + v, "title": "QMCPy v" + v, "publication_date": "2020-02-0%d" % id_,
                                   "creators": [{"name": "Sorokin, Aleksei G."}, {"name": "schoi32"}]}})
         put(url, zip_tail(sha.encode()), 4096)
+    if metadata:
+        deps[-1]["metadata"].update(metadata)
     put(LATEST, {"id": 9})
     put("%s/9/versions?size=25&page=1" % ZENODO, {"hits": {"total": len(deps), "hits": deps}})
     put("https://api.github.com/repos/%s/releases?per_page=100" % GITHUB, [])
@@ -443,6 +445,20 @@ class TestRuns(unittest.TestCase):
         release = Path(__file__).resolve().parents[1] / "docs/RELEASE.md"
         self.assertIn("make qmcpy_bib BIB_ARGS=--refresh", release.read_text(encoding="utf-8"))
 
+    def test_group_refresh(self):
+        d, people = self.scratch(), citation_approval(self.c3)
+        people["decisions"]["software"]["*"].update(group="QMCPy", contributors=["Yuhan Ding"])
+        cache, archive, zj, out = d / "cache", d / "archive", d / ".zenodo.json", d / "q.bib"
+        seed(cache, [])
+        args = ("--out", str(out), "--cite-file", str(d / "cite.bib"))
+        self.assertEqual(self.run_main(*args, "--zenodo-json", str(zj), cache=cache, people=people)[0], 0)
+        seed(archive, [(2, "1.1", self.c3)], json.loads(zj.read_text(encoding="utf-8")))
+        with mock.patch("scripts.make_qmcpy_bib.download", side_effect=Fetcher(archive, offline=True).get):
+            code, report = self.run_main(*args, "--strict", cache=cache, cache_flags=("--refresh",), people=people)
+        self.assertEqual(code, 0, report)
+        self.assertIn("author = {{QMCPy}}", (d / "cite.bib").read_text(encoding="utf-8"))
+        self.assertIn("https://doi.org/10.5281/zenodo.2}", out.read_text(encoding="utf-8"))
+
     def test_links_tagged_docs(self):
         folder = self.scratch() / "all"
         self.assertEqual(self.run_main("--release", "all", "--out", str(folder))[0], 0)
@@ -517,6 +533,7 @@ class TestRuns(unittest.TestCase):
 
     def test_citation_drift(self):
         d = self.scratch()
+        preview = self.scratch() / "preview.bib"
         cite, readme, zenodo = d / "cite.bib", d / "README.md", d / ".zenodo.json"
         cite.write_text(CITE, encoding="utf-8")
         readme.write_text(f"{README_START}\nold\n{README_END}\n", encoding="utf-8")
@@ -527,11 +544,13 @@ class TestRuns(unittest.TestCase):
                             ({"commit": self.c3[:8]}, "full commit ID")):
             people = citation_approval(self.c3)
             people["decisions"]["software"]["*"].update(change)
-            for flags in (("--cite-file", str(cite)), ("--readme", str(readme)),
+            for flags in (("--cite-file", str(cite)), ("--readme", str(readme)), ("--strict", "--out", str(preview)),
                           ("--zenodo-json", str(zenodo), "--out", str(d / "preview.bib"))):
                 with self.subTest(change=change, flag=flags[0]):
+                    preview.write_bytes(b"keep")
                     code, report = self.run_main(*flags, people=people)
                     self.assertEqual((code, cite.read_bytes(), readme.read_bytes()), (1, *before))
+                    self.assertEqual(preview.read_bytes(), b"keep")
                     self.assertEqual(set(d.iterdir()), {cite, readme})
                     self.assertIn(why, report)
 

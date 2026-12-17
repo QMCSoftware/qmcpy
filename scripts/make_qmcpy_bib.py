@@ -507,14 +507,22 @@ def blog_posts(fetch):
 
 # ---- author lists ----
 
-def creators(dep):
-    return [c.get("name") or c.get("person_or_org", {}).get("name", "") for c in dep["metadata"].get("creators", [])]
+def creators(dep, group=None):
+    """A group deposit lists the individual names under contributors."""
+    def names(field):
+        return [c.get("name") or c.get("person_or_org", {}).get("name", "") for c in dep["metadata"].get(field, [])]
+    listed = names("creators")
+    if group and listed == [group]:
+        return names("contributors") or None  # Use the release history if Zenodo lists only the group.
+    return listed
 
 
 def software_authors(rel, people, order="commits", all_contributors=False):
     stats, tag = rel["stats"], rel["tag"]
     contributors = by_commits([s["name"] for s in stats.values()], stats, people)
-    base = dedupe([people.name(c) for c in creators(rel["zenodo"])] if rel["zenodo"] else contributors, people)
+    group = people.decision("software", tag).get("group")
+    listed = creators(rel["zenodo"], group) if rel["zenodo"] else None
+    base = dedupe([people.name(c) for c in listed], people) if listed is not None else contributors
     extra = [people.name(a) for a in rel["package_authors"]] + people.listed("software", tag, "add")
     if all_contributors:
         extra += contributors
@@ -726,7 +734,7 @@ def report_release(rel, software, docs, people):
         if wrong:
             lines.append("  its GitHub link names another tag: " + ", ".join(wrong))
         merged = {}
-        for c in creators(z):
+        for c in creators(z, people.decision("software", rel["tag"]).get("group")) or []:
             n = people.name(c)
             if n:
                 merged.setdefault(people.key(n), (n, []))[1].append(c)
@@ -805,7 +813,7 @@ def main(argv=None):
     ap.add_argument("--rename", action="append", default=[], metavar="OLD=NEW", help="print a name differently, e.g. as a macro")
     ap.add_argument("--count-editors", action="store_true", help='count "with edits by" in bylines as blog authors')
     ap.add_argument("--strict", action="store_true",
-                    help="write nothing if a GitHub handle has no alias, a decision is open, or a Zenodo version is left unmatched")
+                    help="require approved decisions, commit and creator order, aliases for handles, and matched Zenodo versions")
     ap.add_argument("--zenodo-json", metavar="PATH",
                     help="also write the approved Zenodo creators of the newest requested release (.zenodo.json)")
     ap.add_argument("--cite-file", metavar="PATH",
@@ -865,12 +873,18 @@ def main(argv=None):
         rel = build_release(tag, repo, people, commits, found, gh, newest, is_tag=not candidate)
         fields, software, lines, open_ = render(rel, people, *author_options, posts=posts if tag == newest else None)
         report += lines
-        if args.strict and open_:
-            blocked.append("open decisions for " + tag)
+        rec = people.decision("software", tag)
+        publish = software_authors(rel, people) if args.all_contributors or args.order != "commits" else software
+        why = approval_problems(rec, people.approvers.get("software", []), rel["changed"], publish)
         head = ("%% QMCPy citation candidates for %s (commit %s), written by scripts/make_qmcpy_bib.py.\n"
                 "%% Rules in docs/citing.md. \\url needs the url or hyperref package.\n\n" % (tag, rel["commit"][:8]))
-        if open_:
+        if open_ or why or software != publish:
             head += "% Candidate author lists pending maintainer approval.\n\n"
+            if args.strict:
+                blocked.append("unapproved citation for " + tag)
+                report.extend(why)
+                if software != publish:
+                    report.append("  preview creators differ from the software citation")
         if per_release:
             path = folder / ("qmcpy_%s.bib" % tag) if folder else Path(args.out or "qmcpy_%s.bib" % tag)
             if (folder and is_publication_path(folder, publications)) or is_publication_path(path, publications):
@@ -896,9 +910,6 @@ def main(argv=None):
             except (OSError, ValueError) as e:
                 blocked.append("%s: %s" % (path, e))
         if tag == wanted[-1] and (args.zenodo_json or args.cite_file or args.readme):
-            rec = people.decision("software", tag)
-            publish = software_authors(rel, people)
-            why = approval_problems(rec, people.approvers.get("software", []), rel["changed"], publish)
             if why:
                 target = args.zenodo_json or "software citation"
                 blocked.append("%s is not approved for %s" % (target, tag))
