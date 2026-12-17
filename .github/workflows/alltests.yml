@@ -385,7 +385,7 @@ jobs:
             for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
               $global:LASTEXITCODE = 0
               try {
-                & $Script
+                & $Script $attempt
                 if ($LASTEXITCODE -eq 0) {
                   return
                 }
@@ -464,15 +464,20 @@ jobs:
             foreach ($file in $missing) {
               $pkg = $packages[$file]
               Write-Host "Missing $file. Checking MiKTeX package $pkg."
-              $installed = miktex --admin packages info --template='{isInstalled}' $pkg
-              if ($LASTEXITCODE) { throw "Cannot query MiKTeX package $pkg" }
-              if ($installed -eq 'true') {
-                miktex --admin packages verify $pkg
-                if ($LASTEXITCODE -eq 0) { continue }
-                miktex --admin packages remove $pkg
-                if ($LASTEXITCODE) { throw "Cannot remove damaged MiKTeX package $pkg" }
-              }
               Invoke-WithRetry -Description "Install MiKTeX package $pkg" -Script {
+                param($attempt)
+                $installed = miktex --admin packages info --template='{isInstalled}' $pkg
+                if ($LASTEXITCODE) { throw "Cannot query MiKTeX package $pkg" }
+                if ($installed -eq 'true') {
+                  miktex --admin packages verify $pkg
+                  if ($LASTEXITCODE -eq 0) {
+                    # A timeout can leave the package installed but its font maps unfinished.
+                    if ($attempt -gt 1) { miktex --admin fontmaps configure }
+                    return
+                  }
+                  miktex --admin packages remove $pkg
+                  if ($LASTEXITCODE) { throw "Cannot remove damaged MiKTeX package $pkg" }
+                }
                 miktex --admin packages install $pkg
               }
             }
