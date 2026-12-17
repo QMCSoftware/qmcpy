@@ -198,6 +198,7 @@ class CubMLMCCont(AbstractCubMLMC):
                 if replay_data is not None:
                     data = replay_data
             if resume is not None:
+                resume.rmse_estimate = self._rmse(resume) # fill in rmse estimate
                 checkpoint = self._prepare_resume_data(
                     resume, self._validate_resume, self._restore_resume_state
                 )

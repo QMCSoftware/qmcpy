@@ -2238,25 +2238,26 @@ class TestResumeFeature(unittest.TestCase):
         self.assertEqual("None", lines[3].split()[non_conv_ind_col])
 
     def test_resume_missing_rmse_estimate_MLMC(self):
-        for _SC, _TM in zip([CubMLMCCont, CubMLQMCCont], [IIDStdUniform(2, seed=7), DigitalNetB2(2, replications=8, seed=7)]):
-            with self.subTest(stopping_criteria=str(_SC)):
-                f = FinancialOption(_TM)
-                _, old = _SC(f, abs_tol=.1, levels_min=2, levels_max=5).integrate()
-                old_rows = len(old.iteration_history)
-                if "rmse_estimate" in old.iteration_history._columns.keys() or hasattr(old, "rmse_estimate"):
-                    if "rmse_estimate" in old.iteration_history._columns:
-                        del old.iteration_history._columns["rmse_estimate"] # absent in histories saved on develop
-                    if hasattr(old, "rmse_estimate"):
-                        del old.rmse_estimate # absent in data saved on develop
-                    rule = _SC(f, abs_tol=.01, levels_min=2, levels_max=5)
-                    _, new = rule.integrate(resume=old)
-                    history = new.iteration_history
-                    self.assertGreater(new.n_total, old.n_total)
-                    self.assertEqual(len(history["rmse_estimate"]), len(history))
-                    self.assertEqual(history["rmse_estimate"][:old_rows], [None] * old_rows)
-                    self.assertIn("RESUME", rule.format_iteration_log(printed_only=False))
-                else:
-                    self.skipTest(f"rmse_estimate not present in {_SC} history on current version")
+        for resume_tol in [0.01, 0.1, 0.2]:
+            for _SC, _TM in zip([CubMLMCCont, CubMLQMCCont], [IIDStdUniform(2, seed=7), DigitalNetB2(2, replications=8, seed=7)]):
+                with self.subTest(stopping_criteria=str(_SC)):
+                    f = FinancialOption(_TM)
+                    _, old = _SC(f, abs_tol=.1, levels_min=2, levels_max=5).integrate()
+                    old_rows = len(old.iteration_history)
+                    if "rmse_estimate" in old.iteration_history._columns.keys() or hasattr(old, "rmse_estimate"):
+                        if "rmse_estimate" in old.iteration_history._columns:
+                            del old.iteration_history._columns["rmse_estimate"] # absent in histories saved on develop
+                        if hasattr(old, "rmse_estimate"):
+                            del old.rmse_estimate # absent in data saved on develop
+                        rule = _SC(f, abs_tol=resume_tol, levels_min=2, levels_max=5)
+                        _, new = rule.integrate(resume=old)
+                        history = new.iteration_history
+                        self.assertGreater(new.n_total, old.n_total)
+                        self.assertEqual(len(history["rmse_estimate"]), len(history))
+                        self.assertEqual(history["rmse_estimate"][:old_rows], [None] * old_rows)
+                        self.assertIn("RESUME", rule.format_iteration_log(printed_only=False))
+                    else:
+                        self.skipTest(f"rmse_estimate not present in {_SC} history on current version")
 
 ########################################################################
 # Resume Validation Helper Tests
