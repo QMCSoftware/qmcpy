@@ -148,7 +148,7 @@ Doctests for BoTorch integration.
 - **Note**: Usually called via `doctests_no_docker`; rarely used standalone
 
 #### `make doctests_pymc`
-Runs the `PyMCWrapper` doctests with the `pymc` extra installed.
+Runs the `PyMCWrapper` doctests with the `pymc` extra installed. The local composite doctest targets include this target when PyMC and PyTensor are installed.
 
 #### `make doctests_umbridge`
 Doctests for UMBridge wrapper (requires Docker).
