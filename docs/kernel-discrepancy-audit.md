@@ -8,7 +8,7 @@ that the defects below have been fixed. No production code changed.
 
 The [design plan](kernel-discrepancy-design.md) separates the proposed
 interfaces, staged work, and required human decisions. Its
-[paper copies](references/README.md) supply the mathematical starting point.
+[reference publications](references/README.md) supply the mathematical starting point.
 
 ## What already exists
 

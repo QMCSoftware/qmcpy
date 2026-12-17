@@ -3,7 +3,7 @@
 **Status:** Draft for discussion, updated after auditing `develop` at
 `3c89e7fc`. This branch establishes guidance; it does not implement or approve
 a new public API. See the [audit and reproductions](kernel-discrepancy-audit.md)
-and the [paper copies and reading guide](references/README.md).
+and the [research references and reading guide](references/README.md).
 
 **Collaborators:** Fred Hickernell and [Laasya (`Laasya-73`)](https://github.com/Laasya-73).
 
@@ -296,10 +296,10 @@ A useful first prompt to either AI is:
 [1] R. Jagadeeswaran and F. J. Hickernell, "Fast automatic Bayesian cubature
 using lattice sampling," *Statistics and Computing*, vol. 29, pp. 1215–1229,
 2019, doi: [10.1007/s11222-019-09895-9](https://doi.org/10.1007/s11222-019-09895-9).
-See sec. 4.4, printed p. 1224, in the [local paper copy](references/jagadeeswaran-hickernell-2019-lattice.pdf).
+See Section 4.4, p. 1224, in the [published article](https://doi.org/10.1007/s11222-019-09895-9). An [author preprint](https://arxiv.org/abs/1809.09803v2) is also available.
 
 [2] R. Jagadeeswaran and F. J. Hickernell, "Fast Automatic Bayesian Cubature
 Using Sobol’ Sampling," in *Advances in Modeling and Simulation: Festschrift
 for Pierre L’Ecuyer*, Z. Botev, A. Keller, C. Lemieux, and B. Tuffin, Eds.,
 pp. 301–318, 2022, doi: [10.1007/978-3-031-10193-9_15](https://doi.org/10.1007/978-3-031-10193-9_15).
-See sec. 3.3, printed pp. 307–310, in the [local paper copy](references/jagadeeswaran-hickernell-2022-sobol.pdf).
+See Section 3.3, pp. 307–310, in the [published chapter](https://doi.org/10.1007/978-3-031-10193-9_15).
