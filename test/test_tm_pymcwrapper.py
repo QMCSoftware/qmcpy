@@ -287,6 +287,7 @@ class TestPyMC(unittest.TestCase):
     def test_reject_unsupported_transforms(self):
         import pymc
         from pymc.distributions.transforms import ordered, ZeroSumTransform, Chain
+        from pymc.distributions.transforms import log as log_transform
         from qmcpy import PyMCWrapper
         with pymc.Model() as ordered_transform_model:
             pymc.Normal("x", mu=np.array([0.0, 0.0]), sigma=np.array([1.0, 2.0]),
@@ -305,6 +306,12 @@ class TestPyMC(unittest.TestCase):
                         transform=Chain([ordered]))
         with self.assertRaisesRegex(ValueError, r".*unsupported transform.*"):
             PyMCWrapper(self._make_sampler(2), chained_transform_model)
+
+        # doesnt raise
+        with pymc.Model() as chained_supported_model:
+            pymc.HalfNormal("x", mu=np.array([0.0, 0.0]), sigma=np.array([1.0, 2.0]),
+                            transform=Chain([log_transform]))
+        PyMCWrapper(self._make_sampler(2), chained_supported_model)
 
     def test_warn_dropping_potentials(self):
         import pymc

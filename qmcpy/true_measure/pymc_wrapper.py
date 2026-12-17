@@ -34,7 +34,12 @@ if int(pymc.__version__.split('.')[0]) != 6:
         name="pymc",
     )
 
-_unsupported_transforms = (Ordered, ZeroSumTransform, ChainedTransform)
+_unsupported_transforms = (Ordered, ZeroSumTransform)
+def _raise_on_unsupported_transform(rv, transform):
+    if isinstance(transform, ChainedTransform):
+        [_raise_on_unsupported_transform(rv, _t) for _t in transform.transform_list]
+    if any([isinstance(transform, _t) for _t in _unsupported_transforms]):
+        raise ValueError(f"PyMCWrapper: model contains unsupported transform {transform.name} in the {rv.name} random variable.")
 ###### based on `observe` from pymc model/transform/conditioning
 
 def hide( ## tongue in cheek, opposite of `observe`
@@ -576,8 +581,7 @@ class PyMCWrapper(AbstractTrueMeasure):
                 )
         self.domain = np.tile([0, 1], (sampler.d, 1))
         for rv,transform in model.rvs_to_transforms.items():
-            if isinstance(transform,_unsupported_transforms):
-                raise ValueError(f"PyMCWrapper: model contains unsupported transform {transform.name} in the {rv.name} random variable.")
+            _raise_on_unsupported_transform(rv, transform)
         self._parse_sampler(sampler)
         self.unconstrained_samples = unconstrained_samples
         # remember original ordering of the model random variables because the transformations used here can reorder them
