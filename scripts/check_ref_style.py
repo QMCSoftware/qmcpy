@@ -20,7 +20,8 @@ Scope, and what is deliberately excluded:
   completely different (and already-correct) mechanism. Rewriting its prose
   citations here would not match what Pandoc actually renders.
 
-What is checked (informational by default; ``--strict`` fails the build):
+All checks are informational by default. With ``--strict``, only
+``unused-reference`` remains a warning because reading lists need no inline citations.
 
 * ``header-not-colon`` (docstrings only) -- ``References`` / ``**References**``
   instead of the canonical ``References:`` every other Google-style section
@@ -33,13 +34,9 @@ What is checked (informational by default; ``--strict`` fails the build):
 * ``undefined-citation`` (``*.md``/``*.ipynb`` only) -- a ``[N]`` cited in
   the text has no matching ``[N]`` entry in that same document's References
   section.
-* ``unused-reference`` (``*.md``/``*.ipynb`` only) -- a References entry
-  ``[N]`` is never cited anywhere else in that same document. Citation and
-  entry must be in the same file; this does not check across files. Not
-  checked for ``qmcpy/**/*.py`` docstrings: a class's References: section
-  commonly lists its one or two source papers without an inline ``[N]``
-  marker anywhere in the prose, a looser convention than this project
-  expects of notebooks/markdown.
+* ``invalid-citation-range`` -- a citation range runs backwards.
+* ``unused-reference`` (``*.md``/``*.ipynb`` only) -- no citation was found
+  for an entry. Both ``[3, 4, 5]`` and ``[3]-[5]`` include ``[4]``.
 
 What ``--fix`` actually rewrites (only the unambiguous, purely presentational
 cases; everything else above is reported but left for a human, since blindly
@@ -57,8 +54,8 @@ Usage:
                                       [--diff [REF]]
 
 PATH defaults to the whole repository. ``--fix`` rewrites files in place and
-then reports what remains; combine with ``--strict`` to fail if anything is
-still flagged after fixing. ``--diff [REF]`` (REF defaults to ``develop``)
+then reports what remains. With ``--strict``, only unused references can
+remain without failing the check. ``--diff [REF]`` (REF defaults to ``develop``)
 restricts scanning/fixing to files that changed relative to REF -- committed
 on the branch, modified in the working tree, or untracked. A malformed Markdown
 cell reports its file and cell number. With ``--fix``, validation precedes all writes.
@@ -71,6 +68,11 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+
+if __package__:
+    from .check_latex_math import _strip_math
+else:
+    from check_latex_math import _strip_math
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -287,9 +289,14 @@ def _iter_notebook_files(root):
 # line-start ("following [2]", "[1] Author..."); require that so code-like
 # indexing (`s(1)[0]`, `w[0]`, `data['x'][-1]`) in a doctest/example line
 # doesn't get mistaken for citing reference [0].
-_CITATION = re.compile(r"(?<![\w)\]'\"])\[(\d+)\]")
+# Only positive numbers form a citation group. The two hyphens in [1 -- 3]
+# distinguish a range from a character class such as [0-9].
+_CITATION = re.compile(
+    r"(?<![\w)\]'\"])\[(?:(\d+)"
+    r"(?:(?:\]\s*(?:–|--?)\s*\[|\s*--\s*)(\d+))?"
+    r"|(?P<group>[1-9]\d*(?:\s*,\s*[1-9]\d*)+))\]"
+)
 _CODE_FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
-_INLINE_CODE = re.compile(r"(`+).*?\1")
 
 
 def _mask_fences(lines):
@@ -321,21 +328,34 @@ def _citation_key_findings(scan_lines, definitions):
         definitions: ``[(loc, number), ...]``, one per ``[N] ...`` entry.
 
     Returns:
-        list of ``(loc, category, detail)``: ``undefined-citation`` for a
-        ``[N]`` cited in `scan_lines` with no matching `definitions` entry,
-        ``unused-reference`` for a `definitions` entry never cited in
-        `scan_lines`.
+        list of ``(loc, category, detail)`` for undefined citations,
+        reversed ranges and unused references.
     """
     defined = {}
     for loc, number in definitions:
         defined.setdefault(number, loc)
 
-    cited = {}
+    cited, findings = {}, []
     for loc, line in scan_lines:
-        for m in _CITATION.finditer(_INLINE_CODE.sub("", line)):
-            cited.setdefault(int(m.group(1)), loc)
+        for m in _CITATION.finditer(line):
+            if m["group"]:
+                for number in m["group"].split(","):
+                    cited.setdefault(int(number), loc)
+                continue
+            first = int(m[1])
+            last = int(m[2]) if m[2] else first
+            if last < first:
+                findings.append((loc, "invalid-citation-range", f"{m[0]} runs backwards"))
+                continue
+            # A typo such as [1]–[999999999] must not allocate a billion entries.
+            if last - first > len(defined):
+                findings.append((loc, "undefined-citation", f"{m[0]} spans more entries than defined"))
+                numbers = (n for n in defined if first <= n <= last)
+            else:
+                numbers = range(first, last + 1)
+            for number in numbers:
+                cited.setdefault(number, loc)
 
-    findings = []
     for number, loc in sorted(cited.items()):
         if number not in defined:
             findings.append((
@@ -346,7 +366,7 @@ def _citation_key_findings(scan_lines, definitions):
         if number not in cited:
             findings.append((
                 loc, "unused-reference",
-                f"[{number}] is defined in References but never cited elsewhere in this document",
+                f"no citation found for [{number}] in this document",
             ))
     return findings
 
@@ -364,13 +384,8 @@ def _bracket_entries(section):
 # --------------------------------------------------------------------------
 
 def check_python_file(path):
-    # Citation-key matching (undefined-citation/unused-reference) is skipped
-    # for .py docstrings on purpose: a class docstring's References: section
-    # commonly lists the one or two papers a whole algorithm is based on
-    # without an inline [N] marker anywhere in the prose, since there's only
-    # one obvious source. That's a different, looser convention than
-    # notebooks/markdown, where this project does expect every entry to be
-    # inline-cited. Still runs the other four checks below.
+    # Docstrings often list sources for the whole algorithm without inline
+    # citations. Check entry formatting only.
     lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
     findings = []
     for section in _find_sections_in_lines(lines, is_docstring=True):
@@ -395,7 +410,7 @@ def check_markdown_file(path):
 
     definitions = [pair for s in sections for pair in _bracket_entries(s)]
     definition_linenos = {lineno for lineno, _ in definitions}
-    scan_lines = [(i + 1, l) for i, l in enumerate(lines) if (i + 1) not in definition_linenos]
+    scan_lines = [(i + 1, l) for i, l in _strip_math(lines) if (i + 1) not in definition_linenos]
     findings.extend(_citation_key_findings(scan_lines, definitions))
     return findings
 
@@ -460,7 +475,7 @@ def check_notebook_file(path):
                 defined_lines.add(lineno)
                 definitions.append((f"cell {idx}, line {lineno}", number))
         scan_lines.extend(
-            (f"cell {idx}, line {i}", line) for i, line in enumerate(lines, 1) if i not in defined_lines
+            (f"cell {idx}, line {i + 1}", line) for i, line in _strip_math(lines) if i + 1 not in defined_lines
         )
     findings.extend(_citation_key_findings(scan_lines, definitions))
     return findings
@@ -591,6 +606,8 @@ def main(argv):
             py_files = [f for f in py_files if f.resolve() in changed]
             md_files = [f for f in md_files if f.resolve() in changed]
             nb_files = [f for f in nb_files if f.resolve() in changed]
+    elif paths:
+        changed = None  # Report unused entries in explicitly requested files too.
     else:
         # unused-reference is noisy on pre-existing bibliography-style
         # References sections (e.g. community.md's publication list) that
@@ -645,15 +662,16 @@ def main(argv):
         print(f"  - fixed {n_fixed} file(s) (header colon / `$[N]$` -> `[N]`)")
     print("  - " + _summary(total, n_files, by_cat, f"{n_files} file(s) scanned"))
 
+    failed = strict and any(cat != "unused-reference" for cat in by_cat)
     if total == 0:
         print(f"clean  (0 of {n_files} files)")
     else:
-        prefix = "ERROR" if (strict and total) else "WARNING"
+        prefix = "ERROR" if failed else "WARNING"
         print(
             f"{prefix}: {len(per_file)} file(s) with issues  "
             f"({len(per_file)} of {n_files} files)"
         )
-    return 1 if (strict and total) else 0
+    return int(failed)
 
 
 if __name__ == "__main__":

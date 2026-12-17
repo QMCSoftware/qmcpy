@@ -147,17 +147,13 @@ REFERENCES_STYLE_ARGS ?=
 # order. See scripts/check_ref_style.py's module docstring for
 # exact scope (generated docs/ copies and paper/ are excluded) and for
 # what each finding category means.
-# Informational by default; pass --strict (STRICT=--strict make
-# check_ref_style) to make it fail the build.
+# STRICT=--strict fails the build on all issues except unused references.
 check_ref_style:
 	@$(PYTHON) scripts/check_ref_style.py $(REFERENCES_STYLE_PATH) $(REFERENCES_STYLE_ARGS) $(STRICT)
 
-# Nudge, not a style check: does each demo notebook changed relative to
-# develop end with a References section at all? Always exits 0: a demo
-# genuinely has nothing to cite is not an error, just a question worth
-# asking the author. See scripts/check_demo_references.py.
+# Remind authors when a changed demo has no References section.
 check_demo_references:
-	@$(PYTHON) scripts/check_demo_references.py --diff develop
+	@$(PYTHON) scripts/check_demo_references.py --diff "$(QUALITY_DIFF_BASE)"
 
 NOTEBOOK_EXECUTION_PATH ?=
 NOTEBOOK_EXECUTION_ARGS ?=
@@ -898,8 +894,8 @@ check:
 	@echo
 	@echo
 	@echo
-	@echo "make check: done. check_ref_style and check_demo_references are"
-	@echo "informational only and never fail the build; re-read their output above"
+	@echo "make check: done. STRICT=--strict enforces notebook execution and citation checks."
+	@echo "Unused references and check_demo_references reminders remain advisory."
 	@echo "$(RULE2)"
 	@echo
 	@# check_links_external deliberately NOT included: its own comment already
@@ -930,9 +926,8 @@ strip_notebook_execution_metadata:
 # dozens of pre-existing files nobody's touching, so making that strict
 # repo-wide would block every future push regardless of what changed. This
 # instead runs read-only formatting checks and the two strict checks that
-# catch the most common recurring mistakes (a notebook saved
-# without being fully re-run; a citation added without updating
-# References, or vice versa), strictly on changed files. The hook supplies the
+# catch incomplete notebook runs and undefined citations in changed files.
+# Unused references remain warnings. The hook supplies the
 # outgoing comparison base. `make check` then gives whole-repo feedback.
 # Static checks run first (seconds) so a doc mistake fails fast before paying
 # for the slower test suite below.

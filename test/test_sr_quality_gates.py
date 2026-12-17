@@ -144,7 +144,7 @@ class TestQualityGates(unittest.TestCase):
                 "cell_type": "code", "source": ["1 + 1"], "outputs": [],
                 "execution_count": 5,
             }]}), encoding="utf-8")
-            for name in ("check_notebook_execution.py", "check_ref_style.py"):
+            for name in ("check_notebook_execution.py", "check_ref_style.py", "check_latex_math.py"):
                 shutil.copyfile(REPO_ROOT / "scripts" / name, repo / "scripts" / name)
             # Use the real gate and validators; stub unrelated checks.
             (repo / "makefile").write_text(

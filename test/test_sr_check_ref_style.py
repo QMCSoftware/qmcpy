@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from scripts.check_demo_references import _has_references
 from scripts.check_ref_style import check_markdown_file, check_notebook_file, fix_notebook_file, main
 
 
@@ -81,6 +82,16 @@ class TestCheckRefStyle(unittest.TestCase):
                         path.write_text(text, encoding="utf-8")
                         self.assertEqual([category for _, category, _ in check(path)], expected)
 
+    def test_demo_references(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "demo.ipynb")
+            tail = [{"cell_type": "code", "source": "# References"}] * 5
+            for source, expected in (("## References", True), (["**Biblio", "graphy**"], True),
+                                     ("~~~\n## References\n~~~", False)):
+                cell = {"cell_type": "markdown", "source": source}
+                path.write_text(json.dumps({"cells": [cell, *tail]}), encoding="utf-8")
+                self.assertEqual(_has_references(path), expected, source)
+
     def test_notebook_sources(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "example.ipynb"
@@ -97,6 +108,54 @@ class TestCheckRefStyle(unittest.TestCase):
                         with redirect_stdout(StringIO()):
                             status = main([str(path), "--strict"])
                         self.assertEqual(status, int(bool(expected)))
+
+    def test_unused_warning(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for ext in (".md", ".ipynb"):
+                path = Path(folder, "reading" + ext)
+                for prose, status in (("", 0), ("See [2].\n", 1)):
+                    with self.subTest(ext=ext, prose=prose), redirect_stdout(StringIO()) as out:
+                        text = prose + "\n## References\n\n[1] A. Author, 2024.\n"
+                        if ext == ".ipynb":
+                            text = json.dumps({"cells": [{"cell_type": "markdown", "source": text}]})
+                        path.write_text(text, encoding="utf-8")
+                        self.assertEqual(main([str(path), "--strict"]), status)
+                        self.assertIn("unused-reference", out.getvalue())
+                        self.assertIn("ERROR:" if status else "WARNING:", out.getvalue())
+                        self.assertEqual("undefined-citation" in out.getvalue(), bool(status))
+
+    def test_ranges(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for ext, check in ((".md", check_markdown_file), (".ipynb", check_notebook_file)):
+                path = Path(folder, "ranges" + ext)
+                for span in ("[3]–[5]", "[3]-[5]", "[3] -- [5]", "[3 -- 5]", "[3, 4, 5]", "[3,4,5]"):
+                    for missing in (False, True):
+                        with self.subTest(ext=ext, span=span, missing=missing):
+                            text = (f"**REMARK.** For additional references, see [1, 2] and {span}.\n"
+                                    "See [1] (Sec. 1, pp. 1-2). Ignore `[6]–[8]`, `[6, 7]` and [0-9].\n"
+                                    "The domain is $[0, 1]$ or $$\n[4, 6]\n$$.\n\n## References\n")
+                            entries = (1, 2, 3, 5) if missing else range(1, 6)
+                            text += "".join(f"[{i}] A. Author, 2024.\n" for i in entries)
+                            if ext == ".ipynb":
+                                text = json.dumps({"cells": [{"cell_type": "markdown", "source": list(text)}]})
+                            path.write_text(text, encoding="utf-8")
+                            findings = check(path)
+                            if missing:
+                                errors = [msg for _, cat, msg in findings if cat == "undefined-citation"]
+                                self.assertEqual(len(errors), 1)
+                                self.assertIn("[4]", errors[0])
+                            else:
+                                self.assertEqual(findings, [])
+
+    def test_bad_ranges(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "ranges.md")
+            path.write_text("See [3]–[1] and [1]–[9999].\n\n## References\n[1] A, 2024.\n",
+                            encoding="utf-8")
+            self.assertEqual([cat for _, cat, _ in check_markdown_file(path)],
+                             ["invalid-citation-range", "undefined-citation"])
+            with redirect_stdout(StringIO()):
+                self.assertEqual(main([str(path), "--strict"]), 1)
 
     def test_notebook_fix_sources(self):
         with tempfile.TemporaryDirectory() as directory:

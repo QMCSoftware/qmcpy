@@ -61,13 +61,18 @@ There is intentionally no full third-party docstring reformatter in the Makefile
 
 ### Citing sources: IEEE style
 
-Any `References:` section (in a docstring, a `.md` file, or a demo notebook) should use **IEEE style**: numbered brackets in the order each source is first cited, not Chicago/APA-style `(Author, Year)` parenthetical citations.
+Number sources in order of first citation. Reuse the same number for later citations. The [IEEE Reference Guide, Sec. I](https://journals.ieeeauthorcenter.ieee.org/wp-content/uploads/sites/7/IEEE_Reference_Guide.pdf#page=4) uses separate brackets for each number. QMCPy accepts two shortcuts in Markdown and notebooks.
 
-- **Inline**: `[1]`, `[2]`, ... in the order they are first cited — not alphabetical, not by year.
-- **Bibliography entry**: `[N] A. Author, B. Author, "Title," *Journal*, vol. X, no. Y, pp. Z–Z, Year.` (adapt the template for a book, report, or URL as needed, but keep the leading `[N]` marker and the year.)
-- Number entries sequentially starting at `[1]`; do not reuse `1.` for every entry or renumber a list that starts mid-sequence.
+- **Individual citations.** Write `[1]` or `[1], [2]` before the punctuation.
+- **Groups.** `[1, 2]` and `[1,2]` cite both sources. Use math delimiters for intervals such as `$[1, 2]$` and backticks for lists in code.
+- **Ranges.** Use one ASCII hyphen in `[3]-[5]` to cite entries 3, 4 and 5. The checker also accepts `[3]--[5]`, `[3 -- 5]` and an en dash between brackets. For IEEE manuscripts, write `[3], [4], [5]`.
+- **Sections and pages.** Keep the number alone in brackets so the checker can match it. Write `[1] (Sec. 1, pp. 1-2)`. The IEEE form `[1, Sec. 1, pp. 1-2]` is outside the checker's citation syntax.
+- **Further reading.** Keep useful uncited sources. Where a pointer helps, add a line such as `**REMARK.** For additional references on lattice rules, see [3]-[5].`
+- **Entries.** Start at `[1]` and number consecutively. Include the year, as in `[1] A. Author, "Title," *Journal*, vol. X, no. Y, pp. 1-2, 2025.` Use `References:` in Python docstrings.
 
-`make check_ref_style` scans `qmcpy/**/*.py` docstrings, `*.md` files, and `demos/**/*.ipynb` notebooks for `References` sections and flags: a docstring header written as `References`/`**References**` instead of the canonical `References:`; an entry numbered some other way (`$[N]$`, `N.`, an unnumbered bullet, an HTML anchor); numbering that is not exactly `1, 2, 3, ...` in order; and an entry with no year at all. It is informational by default; `STRICT=--strict make check_ref_style` fails the build. `make fix_ref_style` applies only the two fixes that are unambiguous and purely mechanical — the docstring header's missing colon, and stripping a `$[N]$` LaTeX wrapper down to `[N]` — everything else it reports is left for a human, since rewriting free-text author/title/venue text automatically risks silently mangling content or breaking a cross-reference elsewhere in the same document. `paper/paper.md` and `*.bib` files are out of scope: that paper is built by Pandoc from BibTeX keys under its own citation-style template, a different (and already-correct) mechanism.
+Run `make check_ref_style STRICT=--strict` to check entry format, numbering and years. In Markdown and notebooks, undefined citations and reversed ranges also fail. An unused reference raises a warning even in strict mode. Docstrings need no inline citations.
+
+`make fix_ref_style` adds missing docstring header colons and removes math delimiters from entry numbers. Review the remaining findings by hand. The checker excludes `paper/paper.md` and BibTeX files.
 
 ## Extend the Existing Object Model
 
