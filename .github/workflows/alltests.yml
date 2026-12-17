@@ -437,7 +437,7 @@ jobs:
             'lmodern.sty' = 'lm'
             'type1cm.sty' = 'type1cm'
             'tgtermes.sty' = 'tex-gyre'
-            'l3backend-dvips.def' = 'l3backend'
+            'l3backend-dvips.def' = 'l3kernel'
             'geometry.sty' = 'geometry'
             'underscore.sty' = 'underscore'
             'psfrag.sty' = 'psfrag'
