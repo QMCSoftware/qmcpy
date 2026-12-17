@@ -198,7 +198,6 @@ class CubMLMCCont(AbstractCubMLMC):
                 if replay_data is not None:
                     data = replay_data
             if resume is not None:
-                resume.rmse_estimate = self._rmse(resume) # fill in rmse estimate
                 checkpoint = self._prepare_resume_data(
                     resume, self._validate_resume, self._restore_resume_state
                 )
@@ -422,6 +421,7 @@ class CubMLMCCont(AbstractCubMLMC):
             # Take additional samples
             update_data_fn(data)
             self._update_trace_solution(data)
+            data.rmse_estimate = self._rmse(data)
             if trace is not None:
                 data.rmse_tol = step_tol
                 if t_start is not None:
@@ -438,7 +438,6 @@ class CubMLMCCont(AbstractCubMLMC):
                 snapshots.append(copy.deepcopy(data))
 
             # Check for convergence
-            data.rmse_estimate = self._rmse(data) # fill in rmse estimate
             converged = data.rmse_estimate < step_tol
             if not converged:
                 if data.levels == self.levels_max:

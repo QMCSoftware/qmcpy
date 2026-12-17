@@ -2240,7 +2240,7 @@ class TestResumeFeature(unittest.TestCase):
     def test_resume_missing_rmse_estimate_MLMC(self):
         for resume_tol in [0.01, 0.1, 0.2]:
             for _SC, _TM in zip([CubMLMCCont, CubMLQMCCont], [IIDStdUniform(2, seed=7), DigitalNetB2(2, replications=8, seed=7)]):
-                with self.subTest(stopping_criteria=str(_SC)):
+                with self.subTest(stopping_criterion=_SC.__name__, resume_tol=resume_tol):
                     f = FinancialOption(_TM)
                     _, old = _SC(f, abs_tol=.1, levels_min=2, levels_max=5).integrate()
                     old_rows = len(old.iteration_history)
@@ -2252,9 +2252,15 @@ class TestResumeFeature(unittest.TestCase):
                         rule = _SC(f, abs_tol=resume_tol, levels_min=2, levels_max=5)
                         _, new = rule.integrate(resume=old)
                         history = new.iteration_history
-                        self.assertGreater(new.n_total, old.n_total)
+                        self.assertFalse(hasattr(old, "rmse_estimate"))
+                        if resume_tol < .1:
+                            self.assertGreater(new.n_total, old.n_total)
+                        else:
+                            self.assertEqual(new.n_total, old.n_total)
+                            self.assertAlmostEqual(new.solution, old.solution)
+                        self.assertLessEqual(new.rmse_estimate, rule.target_rmse_tol)
                         self.assertEqual(len(history["rmse_estimate"]), len(history))
-                        self.assertEqual(history["rmse_estimate"][:old_rows], [None] * old_rows)
+                        self.assertEqual(history["rmse_estimate"][:old_rows + 1], [None] * (old_rows + 1))
                         self.assertIn("RESUME", rule.format_iteration_log(printed_only=False))
                     else:
                         self.skipTest(f"rmse_estimate not present in {_SC} history on current version")
