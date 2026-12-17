@@ -23,7 +23,7 @@ This document describes the available test targets in the Makefile for QMCSoftwa
 | `make open_notebook NOTEBOOK=...` | Open the working-tree notebook in local JupyterLab | Instant | Edit/run a demo notebook locally with full repo context |
 | `make refresh_notebooks` | Preview all demos or specify `NOTEBOOK=...` | Fast preview | Add `RUN=1` to execute and save outputs |
 | `make refresh_notebooks_changed` | Preview demos changed on this branch or locally | Fast preview | Add `RUN=1` to refresh just those demos |
-| `make compare_notebook_outputs` | Compare saved outputs with Git | Fast | Review results without running a kernel |
+| `make compare_notebook_outputs` | Compare saved outputs with Git in a Markdown table | Fast | Add `DETAILS=1` for per-cell differences |
 | `make coverage` | Display coverage report | Instant | View test coverage summary |
 | `make delcoverage` | Reset coverage tracking | Instant | Start fresh coverage analysis |
 
@@ -269,7 +269,17 @@ Use `make refresh_notebooks_changed RUN=1` to run the changed demos with their o
 
 Each demo runs in its own directory in a fresh Python kernel using the test dependencies and any packages the demo requires. The default timeout is 1,800 seconds per cell. To change it, use `python -m scripts.refresh_notebooks --notebook demos/quickstart.ipynb --timeout 600 --run`. Successful runs update saved counts and outputs in place. A failed run leaves that notebook intact and returns a nonzero status. Other notebooks and external side effects are independent.
 
-`make compare_notebook_outputs` compares saved results with `HEAD` or the commit specified by `NOTEBOOK_BASE`. It reports zero-based cell positions, count changes, a short text diff and changed images. Inspect the results before committing. Timings and randomized estimates can vary between runs.
+The preview reports missing and out-of-order execution counts. A refresh checks that the kernel numbers nonempty code cells consecutively from 1, skipping an unnumbered standard Colab setup cell. It refuses to save an unexpected count or any change to cell source, including seeds, prose and citations.
+
+`make compare_notebook_outputs` compares the working tree with `HEAD` or `NOTEBOOK_BASE` without executing or editing notebooks. A different base branch can include source changes from either branch. Use `HEAD` to review local edits before committing.
+
+```bash
+make compare_notebook_outputs NOTEBOOK_BASE=origin/develop
+make compare_notebook_outputs NOTEBOOK=demos/quickstart.ipynb
+make compare_notebook_outputs DETAILS=1 > notebook-diff.md
+```
+
+The table counts cells with source, execution count and output differences by position. Text and image changes can overlap. The Order column checks the current sequence independently of the comparison base. `DETAILS=1` or `NOTEBOOK=...` shows zero-based cell positions, expected counts, plain-text differences and changed image formats. Timings and randomized estimates can vary between runs.
 
 ### Opening a demo notebook
 

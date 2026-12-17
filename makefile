@@ -391,7 +391,7 @@ check_colab_notebooks_smoke:  # slower; executes bootstrap + a few cells of ever
 refresh_notebooks refresh_notebooks_changed compare_notebook_outputs:
 	@$(PYTHON) -m scripts.refresh_notebooks \
 		$(if $(filter refresh_notebooks_changed,$@),--changed) \
-		$(if $(filter compare_notebook_outputs,$@),--compare,$(if $(filter 1,$(RUN)),--run)) \
+		$(if $(filter compare_notebook_outputs,$@),--compare $(if $(filter 1,$(DETAILS)),--details),$(if $(filter 1,$(RUN)),--run)) \
 		$(if $(NOTEBOOK),--notebook "$(NOTEBOOK)") $(if $(NOTEBOOK_BASE),--base "$(NOTEBOOK_BASE)")
 
 harden_colab_notebook:  # Add Colab setup using the manifest git_ref by default
