@@ -449,14 +449,18 @@ class TestRuns(unittest.TestCase):
         d, people = self.scratch(), citation_approval(self.c3)
         people["decisions"]["software"]["*"].update(group="QMCPy", contributors=["Yuhan Ding"])
         cache, archive, zj, out = d / "cache", d / "archive", d / ".zenodo.json", d / "q.bib"
+        cite, readme = d / "cite.bib", d / "README.md"
+        readme.write_text(f"{README_START}\n{README_END}\n", encoding="utf-8")
         seed(cache, [])
-        args = ("--out", str(out), "--cite-file", str(d / "cite.bib"))
+        args = ("--out", str(out), "--cite-file", str(cite), "--readme", str(readme))
         self.assertEqual(self.run_main(*args, "--zenodo-json", str(zj), cache=cache, people=people)[0], 0)
         seed(archive, [(2, "1.1", self.c3)], json.loads(zj.read_text(encoding="utf-8")))
         with mock.patch("scripts.make_qmcpy_bib.download", side_effect=Fetcher(archive, offline=True).get):
             code, report = self.run_main(*args, "--strict", cache=cache, cache_flags=("--refresh",), people=people)
         self.assertEqual(code, 0, report)
-        self.assertIn("author = {{QMCPy}}", (d / "cite.bib").read_text(encoding="utf-8"))
+        self.assertIn("author = {{QMCPy}}", cite.read_text(encoding="utf-8"))
+        for path in (cite, readme):
+            self.assertIn("https://doi.org/10.5281/zenodo.3964489", path.read_text(encoding="utf-8"))
         self.assertIn("https://doi.org/10.5281/zenodo.2}", out.read_text(encoding="utf-8"))
 
     def test_links_tagged_docs(self):
