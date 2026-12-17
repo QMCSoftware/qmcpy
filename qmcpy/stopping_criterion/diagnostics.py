@@ -117,7 +117,7 @@ class _IterationHistoryTable(object):
 
     def _row(self, index):
         """Return one row as a dictionary."""
-        return {column: self._columns[column][index] for column in self._column_names}
+        return {column: self._columns[column][index] for column in self._column_names if column in self._columns}
 
     def _rows(self):
         """Return all rows as dictionaries."""
@@ -276,7 +276,7 @@ def _build_history_data(history, index, stopping_criterion=None):
         if row["rmse_tol"] is not None
         else context.get("rmse_tol", context.get("target_rmse_tol"))
     )
-    data.non_conv_ind = row["non_conv_ind"]
+    data.non_conv_ind = row.get("non_conv_ind", None)
     data.n_min = row["n_min"]
     data.n_total = row["n_total"]
     data.m = row["m"]

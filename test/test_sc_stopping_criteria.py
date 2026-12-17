@@ -2220,6 +2220,10 @@ class TestResumeFeature(unittest.TestCase):
         del old.iteration_history._columns["non_conv_ind"]  # absent in histories saved on develop
         del old.non_conv_ind
         rule = CubQMCNetG(f, abs_tol=.001)
+        # check printing old format
+        log_text = rule.format_iteration_log(old.iteration_history, printed_only=False)
+        self.assertIn("non_conv_ind", log_text)
+        # test resume
         _, new = rule.integrate(resume=old)
         history = new.iteration_history
         self.assertTrue(new.comb_flags)
