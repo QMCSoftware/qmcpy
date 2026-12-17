@@ -31,6 +31,9 @@ class TestFinancialOptionAmerican(unittest.TestCase):
         with self.assertRaises(ParameterError):
             FinancialOption(self.sampler, option="AMERICAN", call_put="PUT", level=0, **self.opt_params)
 
+        with self.assertRaisesRegex(ParameterError, "proposal must be None"):
+            FinancialOption(self.sampler, option="AMERICAN", call_put="PUT", proposal=opt.true_measure, **self.opt_params)
+
     def test_laguerre_basis(self):
         opt = FinancialOption(self.sampler, option="AMERICAN", call_put="PUT", **self.opt_params)
         # Test x = 0
