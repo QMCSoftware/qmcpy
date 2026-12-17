@@ -76,8 +76,9 @@ botorch = [
     "botorch >= 0.10.0, <= 1.17.0", # some issue with gpytorch == 1.15.2, see qmcpy/util/exact_gpytorch_regression_model.py, see # https://github.com/cornellius-gp/gpytorch/issues/2736
     ]
 pymc = [
-    "pymc >= 6.0.1",
-    "pytensor >= 3.0.4"
+    "pymc >= 6.0.1, < 7",
+    "pytensor >= 3.0.4; sys_platform != 'darwin'",
+    "pytensor >= 3.3.4; sys_platform == 'darwin'", # fixes ld64 linking with Apple Clang 21+
 ]
 umbridge = [
     "umbridge >= 1.2.1",
@@ -131,8 +132,9 @@ test_botorch = [
     "botorch >= 0.10.0, <= 1.17.0", # some issue with gpytorch == 1.15.2, see qmcpy/util/exact_gpytorch_regression_model.py, see # https://github.com/cornellius-gp/gpytorch/issues/2736
     ]
 test_pymc = [
-    "pymc >= 6.0.1",
-    "pytensor >= 3.0.4"
+    "pymc >= 6.0.1, < 7",
+    "pytensor >= 3.0.4; sys_platform != 'darwin'",
+    "pytensor >= 3.3.4; sys_platform == 'darwin'", # fixes ld64 linking with Apple Clang 21+
 ]
 test_umbridge = [
     "umbridge >= 1.2.4",

@@ -287,7 +287,6 @@ class TestPyMC(unittest.TestCase):
     def test_reject_unsupported_transforms(self):
         import pymc
         from pymc.distributions.transforms import ordered, ZeroSumTransform, Chain
-        from pymc.distributions.transforms import log as log_transform
         from qmcpy import PyMCWrapper
         with pymc.Model() as ordered_transform_model:
             pymc.Normal("x", mu=np.array([0.0, 0.0]), sigma=np.array([1.0, 2.0]),
@@ -303,15 +302,36 @@ class TestPyMC(unittest.TestCase):
 
         with pymc.Model() as chained_transform_model:
             pymc.Normal("x", mu=np.array([0.0, 0.0]), sigma=np.array([1.0, 2.0]),
-                        transform=Chain([ordered]))
-        with self.assertRaisesRegex(ValueError, r".*unsupported transform.*"):
-            PyMCWrapper(self._make_sampler(2), chained_transform_model)
+                        transform=Chain([Chain([ordered])]))
+        with self.assertRaisesRegex(ValueError, r"unsupported transform ordered"):
+            PyMCWrapper(
+                self._make_sampler(2),
+                chained_transform_model,
+                unconstrained_samples=True,
+            )
 
-        # doesnt raise
-        with pymc.Model() as chained_supported_model:
-            pymc.HalfNormal("x", mu=np.array([0.0, 0.0]), sigma=np.array([1.0, 2.0]),
-                            transform=Chain([log_transform]))
-        PyMCWrapper(self._make_sampler(2), chained_supported_model)
+    def test_supported_chain_unconstrained_samples_and_weights(self):
+        import pymc
+        from pymc.distributions.transforms import Chain, log as log_transform
+        from qmcpy import PyMCWrapper
+
+        scale = np.array([1.0, 2.0])
+        with pymc.Model() as model:
+            pymc.HalfNormal(
+                "x", sigma=scale, default_transform=None, transform=Chain([log_transform])
+            )
+
+        sampler = self._make_sampler(2)
+        wrapper = PyMCWrapper(sampler, model, unconstrained_samples=True)
+        samples, weights = wrapper(8, return_weights=True)
+        expected_constrained = stats.halfnorm.ppf(sampler(8), scale=scale)
+        # For y = log(x), dx/dy = x in each independent coordinate.
+        expected_density = np.prod(
+            stats.halfnorm.pdf(expected_constrained, scale=scale) * expected_constrained,
+            axis=-1,
+        )
+        np.testing.assert_allclose(samples, np.log(expected_constrained), rtol=1e-12)
+        np.testing.assert_allclose(weights, 1 / expected_density, rtol=1e-12)
 
     def test_warn_dropping_potentials(self):
         import pymc
