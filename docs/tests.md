@@ -500,6 +500,15 @@ A second workflow, `.github/workflows/unittests.yml`, runs a matrix across Pytho
 
 ### Troubleshooting
 
+**Windows LaTeX setup or EPS export fails**
+
+Check the `Cache MiKTeX` and `Install minimal LaTeX` logs in All Tests. A complete
+cache skips database refreshes. If a file is missing, setup logs its package,
+attempts a repair and checks again. For example, `dvips.exe` needs the separate
+`tex.pro` header from the `dvips` package. The next step tests a small Matplotlib
+EPS export with LaTeX enabled. To reproduce the Argonne export locally, run
+`python -m pytest -q tb_Argonne_2023_Talk_Figures.py` from `test/booktests/`.
+
 **Coverage numbers seem wrong or incomplete:**
 - Run `make delcoverage` to clean old data before starting fresh
 - Ensure all test commands use `--cov-append` or `coverage run --append`

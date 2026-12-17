@@ -357,7 +357,6 @@ jobs:
           retry_cmd 3 sudo tlmgr update --self
           retry_cmd 3 sudo tlmgr install latexmk dvipng collection-fontsrecommended type1cm
       - name: Cache MiKTeX (Windows)
-        id: cache-miktex
         if: runner.os == 'Windows'
         uses: actions/cache@v4
         with:
@@ -375,7 +374,6 @@ jobs:
           $ErrorActionPreference = "Stop"
           $MiKTeXBin = "C:\Program Files\MiKTeX\miktex\bin\x64"
           $MiKTeXAdminData = "C:\ProgramData\MiKTeX"
-          $HasExactMiKTeXCache = '${{ steps.cache-miktex.outputs.cache-hit }}' -eq 'true'
 
           function Invoke-WithRetry {
             param(
@@ -406,10 +404,7 @@ jobs:
 
           $HasMiKTeXTree =
             (Test-Path (Join-Path $MiKTeXBin 'latex.exe')) -and
-            (Test-Path (Join-Path $MiKTeXBin 'latexmk.exe')) -and
-            (Test-Path (Join-Path $MiKTeXBin 'dvipng.exe')) -and
             (Test-Path $MiKTeXAdminData)
-          $NeedsPackageBootstrap = (-not $HasExactMiKTeXCache) -or (-not $HasMiKTeXTree)
 
           if (-not $HasMiKTeXTree) {
             Invoke-WithRetry -Description "Install MiKTeX via Chocolatey" -Script {
@@ -434,47 +429,84 @@ jobs:
             throw "MiKTeX install did not produce latex.exe in $MiKTeXBin"
           }
 
-          # Enable auto-install of missing packages (MiKTeX "just enough TeX" approach)
-          Invoke-WithRetry -Description "Configure MiKTeX package auto-install" -Script {
-            initexmf --admin --set-config-value [MPM]AutoInstall=1
+          # Check the files even on a cache hit. Argonne's EPS export needs both dvips and tex.pro.
+          $packages = [ordered]@{
+            'latexmk.exe' = 'latexmk'
+            'dvipng.exe' = 'miktex-dvipng-bin-x64-2.9'
+            'dvips.exe' = 'miktex-dvips-bin-x64-2.9'
+            'lmodern.sty' = 'lm'
+            'type1cm.sty' = 'type1cm'
+            'tgtermes.sty' = 'tex-gyre'
+            'l3backend-dvips.def' = 'l3backend'
+            'geometry.sty' = 'geometry'
+            'underscore.sty' = 'underscore'
+            'psfrag.sty' = 'psfrag'
+            'type1ec.sty' = 'cm-super'
+            'tex.pro' = 'dvips'
+          }
+          function Test-TeXFile($file) {
+            if ($file -like '*.exe') {
+              return Test-Path (Join-Path $MiKTeXBin $file) -PathType Leaf
+            }
+            $found = kpsewhich $file
+            return $LASTEXITCODE -eq 0 -and $found -and (Test-Path -LiteralPath $found -PathType Leaf)
           }
 
-          if ($NeedsPackageBootstrap) {
-            # Fresh or repaired installs need a package DB refresh before the binaries are safe to use.
+          # Even a filename database refresh can contact a mirror. Skip it on a healthy restore.
+          $missing = @($packages.Keys | Where-Object { -not (Test-TeXFile $_) })
+          if (-not $HasMiKTeXTree -or $missing.Count) {
+            Invoke-WithRetry -Description "Configure MiKTeX package auto-install" -Script {
+              initexmf --admin --set-config-value [MPM]AutoInstall=1
+            }
             Invoke-WithRetry -Description "Refresh MiKTeX package database" -Script {
-              mpm --admin --update-db
+              miktex --admin packages update-package-database
             }
-            # Matplotlib uses geometry and underscore for LaTeX labels, and psfrag for Argonne's EPS figures.
-            $packages = @('latexmk','dvipng','lmodern','type1cm','tex-gyre','l3backend',
-                          'geometry','underscore','psfrag')
-            foreach ($pkg in $packages) {
+            foreach ($file in $missing) {
+              $pkg = $packages[$file]
+              Write-Host "Missing $file. Checking MiKTeX package $pkg."
+              $installed = miktex --admin packages info --template='{isInstalled}' $pkg
+              if ($LASTEXITCODE) { throw "Cannot query MiKTeX package $pkg" }
+              if ($installed -eq 'true') {
+                miktex --admin packages verify $pkg
+                if ($LASTEXITCODE -eq 0) { continue }
+                miktex --admin packages remove $pkg
+                if ($LASTEXITCODE) { throw "Cannot remove damaged MiKTeX package $pkg" }
+              }
               Invoke-WithRetry -Description "Install MiKTeX package $pkg" -Script {
-                mpm --admin --install=$pkg
+                miktex --admin packages install $pkg
               }
             }
-          }
-
-          Invoke-WithRetry -Description "Refresh MiKTeX filename database" -Script {
-            initexmf --admin --update-fndb
-          }
-          # Matplotlib checks for type1ec.sty. Repair missing cm-super even on a cache hit.
-          if (-not (kpsewhich type1ec.sty)) {
-            Invoke-WithRetry -Description "Install cm-super for Matplotlib" -Script {
-              mpm --admin --install=cm-super
+            if ($missing -like '*.exe') {
+              miktex --admin links install
+              if ($LASTEXITCODE) { throw "Cannot restore MiKTeX executable links" }
+            }
+            Invoke-WithRetry -Description "Refresh MiKTeX filename database" -Script {
               initexmf --admin --update-fndb
-              if (-not (kpsewhich type1ec.sty)) {
-                throw "MiKTeX install did not provide type1ec.sty"
-              }
+            }
+            foreach ($file in $packages.Keys) {
+              if (-not (Test-TeXFile $file)) { throw "MiKTeX install did not provide $file" }
             }
           }
-          foreach ($file in @('l3backend-dvips.def','geometry.sty','underscore.sty','psfrag.sty')) {
-            if (-not (kpsewhich $file)) {
-              throw "MiKTeX install did not provide $file"
-            }
+          foreach ($tool in @('latex','latexmk','dvipng','dvips')) {
+            & $tool --version
+            if ($LASTEXITCODE) { throw "$tool --version failed" }
           }
-          latex --version
-          latexmk -v
-          dvipng --version
+          Write-Host "Required MiKTeX files and commands verified."
+
+      - name: Check Matplotlib LaTeX EPS export (Windows)
+        if: runner.os == 'Windows' && env.RUN_BOOKTESTS == 'true'
+        shell: pwsh
+        run: |
+          @'
+          from io import BytesIO
+          from matplotlib import rcParams
+          from matplotlib.figure import Figure
+
+          rcParams["text.usetex"] = True
+          fig = Figure(figsize=(1, 1))
+          fig.text(0.1, 0.5, r"$x^2$")
+          fig.savefig(BytesIO(), format="eps")
+          '@ | python -
 
       # -----------------------------------------------------------
       # Run doctests (OS-specific)
