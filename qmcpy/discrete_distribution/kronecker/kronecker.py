@@ -459,9 +459,10 @@ class Kronecker(AbstractLDDiscreteDistribution):
         Args:
             n (int): The number of sample points.
             k_tilde (Union[None, Tuple[Callable, float]]): A `(function, integral)` pair
-                where the function takes the sample points and coordinate
-                weights and returns kernel values, and `integral` is that
-                function's integral over the unit hypercube.
+                where the function takes points and coordinate weights and returns
+                one value per point. Points have shape `(n, d)` when replications
+                are omitted and `(g, n, d)` otherwise. `integral` is the function's
+                integral over the unit hypercube.
             gamma (Union[None, np.ndarray]): Coordinate weights, shape `(d,)`.
 
         Returns:
@@ -509,6 +510,12 @@ class Kronecker(AbstractLDDiscreteDistribution):
             >>> k = Kronecker(2, generating_vector=v, replications=2, randomize=False, seed=7)
             >>> k.wssd_discrepancy(1, sample_weights=np.ones(1))
             array([0.36111111, 0.36111111])
+            >>> k = Kronecker(2, generating_vector=v[0], randomize=False, seed=7)
+            >>> def kernel(x, gamma):
+            ...     return np.prod(1 + gamma * (x * (x - 1) + 1/6), axis=1)
+            >>> score = k.wssd_discrepancy(2, np.array([1., 2.]), (kernel, 1), np.array([1., 0.5]))
+            >>> print(f"{score:.7f}")
+            0.4661458
         """
         if weights is not None:
             if sample_weights is not None:
@@ -533,7 +540,7 @@ class Kronecker(AbstractLDDiscreteDistribution):
         # we need the points without a random shift for the calculation, so we can't use self._gen_samples
         i = np.arange(0, n)
         points = (i[:,None] * self.gen_vec[:,None,:]) % 1
-        k_tilde_terms = k_tilde[0](points, gamma)
+        k_tilde_terms = k_tilde[0](points[0] if self.no_replications else points, gamma)
 
         left_sum = np.cumsum(k_tilde_terms[...,1:], axis=-1) * n_array[1:]
         right_sum = np.cumsum(n_array[:-1] * k_tilde_terms[...,1:], axis=-1)
@@ -541,8 +548,7 @@ class Kronecker(AbstractLDDiscreteDistribution):
         k_tilde_zero_terms = k_tilde_terms[..., :1] * n_array
         summation = np.zeros_like(k_tilde_terms)
         summation[...,1:] = left_sum - right_sum
-        squared = (k_tilde_zero_terms + 2 * summation) / (n_array ** 2) - k_tilde[1]
-        return squared[0] if self.no_replications else squared
+        return (k_tilde_zero_terms + 2 * summation) / (n_array ** 2) - k_tilde[1]
 
 
     def _spawn(self, child_seed, dimension):

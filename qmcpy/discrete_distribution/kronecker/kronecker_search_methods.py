@@ -16,8 +16,8 @@ def kronecker_vector_search_mobius_transform(
 
     A deterministic CBC search method for finding a generating vector for a Kronecker sequence, minimizing the weighted sum of squared discrepancies (WSSD).
         - The first component is gen_vec_init, defaults to the golden ratio.
-        - We use a modified mobius transformation f(x) = (a*x + b)/(c*x + d) where a, c are distinct primes and b, d are the two pairs of the smallest positive integers such that |a*d - b*c| = 1.
-        - Each subsequent component is found by performing the mobius transformation on the previous component, searching over all pairs of distinct primes from the first searchsize many primes.
+        - Each subsequent component is a Möbius transform of the previous one, reduced modulo one.
+        - For each pair of distinct primes `a, c` among the first `searchsize` primes, the search tests the two smallest positive pairs `(b, d)` satisfying `abs(a*d - b*c) = 1`.
     
     Args:
         n_max (int): The maximum sample size to be searched over.
@@ -28,11 +28,10 @@ def kronecker_vector_search_mobius_transform(
         gen_vec_init (Union[None, float]): The initial value for the generating vector. If None, the golden ratio is used for the first component. Note that gen_vec_init is taken mod 1.
     
     Returns:
-        generating_vector, wssd, discrepancies, coeff (tuple):
-        - generating_vector (numpy array): The generating vector found by the search.
-        - wssd (float): The weighted sum of squared discrepancies for n = 1,...,n_max, for the generating vector found.
-        - discrepancies (numpy array): The discrepancies for n = 1,...,n_max.
-        - coeff (numpy array): The coefficients of the linear transformation used in the search. A description of the coeff array is found below.
+        tuple: `(gen_vec, wssd, discrepancies, coeff)` contains the generating vector,
+            its weighted sum of squared discrepancies, the squared periodic discrepancies
+            for prefixes 1 through `n_max`, and the Möbius coefficients of shape
+            `(d_max - 1, 4)`.
     
     Time cost:
         The time cost of the search is O(searchsize^2 * d_max * n_max).
@@ -41,8 +40,8 @@ def kronecker_vector_search_mobius_transform(
         Conducts a deterministic CBC search for a generating vector, minimizing the weighted sum of squared discrepancies (wssd) with sample weights w_n = n.
     
     Details on coeff array:
-        The coeff array is a (d_max-1) x 4 array where each row corresponds to a dimension from 2 to d_max. The columns correspond to the coefficients of the linear transformation used to compute the gen_vec component for that dimension. Specifically,
-        - gen_vec[dim+1] = (coeff[dim, 0] * gen_vec[dim] + coeff[dim, 1]) / (coeff[dim, 2] * gen_vec[dim] + coeff[dim, 3])
+        For `(a, b, c, d) = coeff[i]` and `x = gen_vec[i]`, the next component is
+        `gen_vec[i + 1] = ((a*x + b) / (c*x + d)) % 1`.
     """
 
     if searchsize < 2:

@@ -201,6 +201,23 @@ class TestLatKron(unittest.TestCase):
         with self.assertRaises(TypeError):
             k.wssd_discrepancy(7)
 
+    def test_kron_kernel(self):
+        def kernel(x, gamma):
+            return np.prod(1 + gamma * _bern2(x), axis=1)
+
+        k = Kronecker(2, generating_vector=np.array([0.25, 0.5]), randomize=False, seed=7)
+        gamma = np.array([1.0, 0.5])
+        kw = dict(k_tilde=(kernel, 1), gamma=gamma)
+        for n in (2, 7):
+            with self.subTest(n=n):
+                w = np.arange(1, n + 1)
+                expected = _direct_disc(k(n), gamma)
+                with self.assertWarnsRegex(DeprecationWarning, "sample_weights"):
+                    score = k.wssd_discrepancy(n, weights=w, **kw)
+                npt.assert_allclose(score, w @ expected, rtol=0, atol=5e-14)
+                npt.assert_equal(score, k.wssd_discrepancy(n, sample_weights=w, **kw))
+                npt.assert_allclose(k.periodic_discrepancy(n, **kw)**2, expected, rtol=0, atol=5e-15)
+
     def test_kron_vectors(self):
         vectors = np.array([[0.25, 0.5], [0.375, 0.625]])
         k = Kronecker(2, generating_vector=vectors, replications=2, randomize=False, seed=7)
@@ -231,6 +248,9 @@ class TestLatKron(unittest.TestCase):
         self.assertEqual(vector.shape, (3,))
         self.assertEqual(discrepancies.shape, (n,))
         self.assertEqual(coefficients.shape, (2, 4))
+        a, b, c, d = coefficients.T
+        x = vector[:-1]
+        npt.assert_allclose(vector[1:], ((a * x + b) / (c * x + d)) % 1)
         self.assertTrue(np.isfinite(vector).all())
         self.assertTrue(np.isfinite(discrepancies).all())
         self.assertTrue(np.all((0 <= vector) & (vector < 1)))
