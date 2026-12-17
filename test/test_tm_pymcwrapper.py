@@ -8,6 +8,7 @@ torch = pytest.importorskip("pymc")
 from qmcpy import DigitalNetB2
 from qmcpy.util import (
     DimensionError,
+    ParameterError,
 )
 import numpy as np
 from scipy import stats
@@ -129,6 +130,28 @@ class TestPyMC(unittest.TestCase):
                     model_dict["weight"](s), 2
                 )
 
+    def test_vectorized_logp_selects_model_terms(self):
+        import pymc
+        from qmcpy.true_measure.pymc_wrapper import compile_vectorized_logp
+
+        with pymc.Model() as model:
+            x = pymc.Normal("x")
+            y = pymc.Normal("y", mu=x, sigma=2)
+            pymc.Normal("observation", mu=y, observed=1.5)
+            pymc.Potential("penalty", -(x ** 2))
+
+        x_samples = np.array([-0.5, 0.25, 1.0])
+        y_samples = np.array([0.25, -1.0, 0.75])
+        expected_y = stats.norm.logpdf(y_samples, loc=x_samples, scale=2)
+
+        selected_logp = compile_vectorized_logp(model, vars=y, point_fn=False)
+        default_logp = compile_vectorized_logp(model, point_fn=False)
+        np.testing.assert_allclose(selected_logp(x_samples, y_samples), expected_y)
+        np.testing.assert_allclose(
+            default_logp(x_samples, y_samples),
+            stats.norm.logpdf(x_samples) + expected_y,
+        )
+
     def test_continued_sampling_matches_single_call(self):
         """Two batches via n_min/n_max equal one single call."""
         for model_dict in self.models:
@@ -163,6 +186,13 @@ class TestPyMC(unittest.TestCase):
                         DigitalNetB2(dimension=10, seed=self.seed),
                         model_dict["model"]
                     )
+
+    def test_error_true_measure_sampler(self):
+        from qmcpy import PyMCWrapper, Uniform
+
+        sampler = Uniform(self._make_sampler(1))
+        with self.assertRaisesRegex(ParameterError, r"sampler.*AbstractDiscreteDistribution"):
+            PyMCWrapper(sampler, self.models[0]["model"])
 
     def test_replications(self):
         """replications work as expected"""

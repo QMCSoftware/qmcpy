@@ -428,25 +428,27 @@ def compile_vectorized_logp(
         sum: bool = True,
         **compile_kwargs: Mapping,
     ) -> Union[PointFunc, Function]:
-        """Compiled log probability density function.
+        """Compile selected log-probability terms for batched model values.
 
         Args:
-            model (Model): PyMC Model
-            vars (Union[Variable, Sequence[Variable], None]): list of random variables or potential terms, optional
-                Compute the gradient with respect to those variables. If None, use all
-                free and observed random variables, as well as potential terms in model.
+            model (Model): PyMC model.
+            vars (Union[Variable, Sequence[Variable], None]): Random variables,
+                their value variables, or potential terms to include. If None,
+                include only the model's free-variable terms.
             jacobian (bool):
-                Whether to include jacobian terms in logprob graph. Defaults to True.
+                Include transform Jacobian terms. Defaults to False.
             sum (bool): 
-                Whether to sum all logp terms or return elemwise logp for each variable.
+                Sum the selected terms or return the individual terms.
                 Defaults to True.
             **compile_kwargs (Mapping): compilation related options
 
         Returns:
-            logp (Union[PointFunc, Function]): compiled vectorized logp function
+            logp (Union[PointFunc, Function]): Compiled log-probability function
+                accepting batched inputs for all model value variables.
         """
         compile_kwargs.setdefault("on_unused_input", "ignore")
-        logp_graph = model.logp(vars=model.value_vars, jacobian=jacobian, sum=sum)
+        logp_vars = model.value_vars if vars is None else vars
+        logp_graph = model.logp(vars=logp_vars, jacobian=jacobian, sum=sum)
         # use `vectorize_graph` to convert the input shapes to (None,*old_shape) to automatically vectorize the calculations
         var_shapes = [x.type.shape for x in model.value_vars]
         replacements = {var: pt.TensorType(dtype="float64", shape=(None,*size))(var.name) for (var, size) in
@@ -609,14 +611,9 @@ class PyMCWrapper(AbstractTrueMeasure):
                 "model parameter must be a pymc.Model object."
             )
         if not isinstance(sampler, AbstractDiscreteDistribution):
-            if not (
-                hasattr(sampler, "d")
-                and hasattr(sampler, "gen_samples")
-                and callable(sampler.gen_samples)
-            ):
-                raise ParameterError(
-                    "PyMCWrapper requires sampler to be an AbstractDiscreteDistribution."
-                )
+            raise ParameterError(
+                "PyMCWrapper requires sampler to be an AbstractDiscreteDistribution."
+            )
         self.domain = np.tile([0, 1], (sampler.d, 1))
         for rv,transform in model.rvs_to_transforms.items():
             _raise_on_unsupported_transform(rv, transform)

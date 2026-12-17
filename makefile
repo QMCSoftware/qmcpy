@@ -294,6 +294,7 @@ doctests_minimal: ensure_artifacts
 		--ignore qmcpy/util/shift_invar_ops.py \
 		--ignore qmcpy/util/exact_gpytorch_regression_model.py \
 		--ignore qmcpy/integrand/umbridge_wrapper.py \
+		--ignore qmcpy/true_measure/pymc_wrapper.py \
 		--ignore qmcpy/integrand/hartmann6d.py \
 		--ignore qmcpy/discrete_distribution/mpmc/ \
 
