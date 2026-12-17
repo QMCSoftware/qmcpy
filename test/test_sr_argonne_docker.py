@@ -70,6 +70,7 @@ class TestArgonneDocker(unittest.TestCase):
 
         launch, port_lookup = self.docker_output.call_args_list
         self.assertEqual(launch.args[0][:2], ["docker", "run"])
+        self.assertIn("--rm", launch.args[0])
         self.assertIn("127.0.0.1::4243", launch.args[0])
         self.assertNotIn("--name", launch.args[0])
         self.assertEqual(
@@ -85,7 +86,7 @@ class TestArgonneDocker(unittest.TestCase):
         exec(self.cleanup_cell, self.namespace)
         exec(self.cleanup_cell, self.namespace)
         self.docker_run.assert_called_once_with(
-            ["docker", "rm", "-f", "owned-container"], check=True
+            ["docker", "stop", "owned-container"], check=True
         )
 
     def test_rerun_replaces_only_the_container_created_by_this_kernel(self):
@@ -98,15 +99,15 @@ class TestArgonneDocker(unittest.TestCase):
         exec(self.setup_cell, self.namespace)
         exec(self.setup_cell, self.namespace)
         self.docker_run.assert_called_once_with(
-            ["docker", "rm", "-f", "first-container"], check=True
+            ["docker", "stop", "first-container"], check=True
         )
 
         exec(self.cleanup_cell, self.namespace)
         self.assertEqual(
             self.docker_run.call_args_list,
             [
-                call(["docker", "rm", "-f", "first-container"], check=True),
-                call(["docker", "rm", "-f", "second-container"], check=True),
+                call(["docker", "stop", "first-container"], check=True),
+                call(["docker", "stop", "second-container"], check=True),
             ],
         )
 
@@ -125,7 +126,7 @@ class TestArgonneDocker(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             exec(self.setup_cell, self.namespace)
         self.docker_run.assert_called_once_with(
-            ["docker", "rm", "-f", "owned-container"], check=True
+            ["docker", "stop", "owned-container"], check=True
         )
         self.model.assert_not_called()
 
@@ -136,7 +137,7 @@ class TestArgonneDocker(unittest.TestCase):
         self.assertEqual(self.model.call_count, 30)
         self.assertEqual(self.sleep.call_count, 29)
         self.docker_run.assert_called_once_with(
-            ["docker", "rm", "-f", "owned-container"], check=True
+            ["docker", "stop", "owned-container"], check=True
         )
 
     def test_parallel_archive_cell_reports_its_own_tip(self):

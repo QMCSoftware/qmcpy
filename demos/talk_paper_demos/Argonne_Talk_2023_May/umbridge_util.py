@@ -1,5 +1,6 @@
 """HTTP connection reuse for the beam benchmark."""
 
+import os
 from threading import local
 
 import requests
@@ -107,6 +108,9 @@ class PooledHTTPModel(umbridge.Model):  # pylint: disable=abstract-method
             raise ValueError("Parameters must be a list of lists!")
         if not hasattr(self._sessions, "session"):
             self._sessions.session = requests.Session()
+            # Some Docker Desktop setups delay responses on persistent connections.
+            if os.environ.get("QMCPY_BEAM_CLOSE") == "1":
+                self._sessions.session.headers["Connection"] = "close"
         response = self._sessions.session.post(
             f"{self.url}/Evaluate",
             json={
