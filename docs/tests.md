@@ -21,6 +21,9 @@ This document describes the available test targets in the Makefile for QMCSoftwa
 | `make open_colab_notebook NOTEBOOK=...` | Open a notebook in Colab from the current branch | Fast | Preview branch-only notebook changes in Colab before merge |
 | `make open_colab_notebook_gist NOTEBOOK=...` | Upload the working-tree notebook to a secret gist and open it in Colab | Fast | Preview uncommitted notebook edits in Colab (needs `gh`) |
 | `make open_notebook NOTEBOOK=...` | Open the working-tree notebook in local JupyterLab | Instant | Edit/run a demo notebook locally with full repo context |
+| `make refresh_notebooks` | Preview all demos or specify `NOTEBOOK=...` | Fast preview | Add `RUN=1` to execute and save outputs |
+| `make refresh_notebooks_changed` | Preview demos changed on this branch or locally | Fast preview | Add `RUN=1` to refresh just those demos |
+| `make compare_notebook_outputs` | Compare saved outputs with Git | Fast | Review results without running a kernel |
 | `make coverage` | Display coverage report | Instant | View test coverage summary |
 | `make delcoverage` | Reset coverage tracking | Instant | Start fresh coverage analysis |
 
@@ -250,6 +253,23 @@ Every enabled notebook, grouped by its Colab bootstrap pattern family (regenerat
 - **LaTeX bootstrap** (4): [dakota_genz.ipynb](https://colab.research.google.com/github/QMCSoftware/QMCSoftware/blob/develop/demos/DAKOTA_Genz/dakota_genz.ipynb), [elliptic-pde.ipynb](https://colab.research.google.com/github/QMCSoftware/QMCSoftware/blob/develop/demos/elliptic-pde.ipynb), [vectorized_qmc.ipynb](https://colab.research.google.com/github/QMCSoftware/QMCSoftware/blob/develop/demos/vectorized_qmc.ipynb), [vectorized_qmc_bayes.ipynb](https://colab.research.google.com/github/QMCSoftware/QMCSoftware/blob/develop/demos/vectorized_qmc_bayes.ipynb)
 - **Repo-local bootstrap** (7): [gbm_examples.ipynb](https://colab.research.google.com/github/QMCSoftware/QMCSoftware/blob/develop/demos/GBM/gbm_examples.ipynb), [accuracy_and_resume.ipynb](https://colab.research.google.com/github/QMCSoftware/QMCSoftware/blob/develop/demos/demo_resume_data/accuracy_and_resume.ipynb), [resume_examples.ipynb](https://colab.research.google.com/github/QMCSoftware/QMCSoftware/blob/develop/demos/demo_resume_data/resume_examples.ipynb), [01_sequential.ipynb](https://colab.research.google.com/github/QMCSoftware/QMCSoftware/blob/develop/demos/talk_paper_demos/Parslfest_2025/01_sequential.ipynb), [02_parallel.ipynb](https://colab.research.google.com/github/QMCSoftware/QMCSoftware/blob/develop/demos/talk_paper_demos/Parslfest_2025/02_parallel.ipynb), [03_visualize_speedup.ipynb](https://colab.research.google.com/github/QMCSoftware/QMCSoftware/blob/develop/demos/talk_paper_demos/Parslfest_2025/03_visualize_speedup.ipynb), [01_sequential_output.ipynb](https://colab.research.google.com/github/QMCSoftware/QMCSoftware/blob/develop/demos/talk_paper_demos/Parslfest_2025/output/01_sequential_output.ipynb)
 - **Repo-local bootstrap + extra pip installs** (1): [gbm_demo.ipynb](https://colab.research.google.com/github/QMCSoftware/QMCSoftware/blob/develop/demos/GBM/gbm_demo.ipynb)
+
+### Refreshing and comparing demo outputs
+
+Start with a preview. The selection includes untracked demos. Review the list before adding `RUN=1`. Only run trusted notebooks. Their cells can install packages, launch Docker containers, remove files or run long benchmarks.
+
+```bash
+make refresh_notebooks
+make refresh_notebooks_changed
+make refresh_notebooks NOTEBOOK=demos/quickstart.ipynb RUN=1
+make compare_notebook_outputs
+```
+
+Use `make refresh_notebooks_changed RUN=1` to run the changed demos with their original sample sizes. Selection starts at the merge base with the fetched `origin/develop`, falling back to local `develop`. Override the branch with `NOTEBOOK_BASE=...`.
+
+Each demo runs in its own directory in a fresh Python kernel using the test dependencies and any packages the demo requires. The default timeout is 1,800 seconds per cell. To change it, use `python -m scripts.refresh_notebooks --notebook demos/quickstart.ipynb --timeout 600 --run`. Successful runs update saved counts and outputs in place. A failed run leaves that notebook intact and returns a nonzero status. Other notebooks and external side effects are independent.
+
+`make compare_notebook_outputs` compares saved results with `HEAD` or the commit specified by `NOTEBOOK_BASE`. It reports zero-based cell positions, count changes, a short text diff and changed images. Inspect the results before committing. Timings and randomized estimates can vary between runs.
 
 ### Opening a demo notebook
 

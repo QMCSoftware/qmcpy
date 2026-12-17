@@ -386,6 +386,14 @@ check_colab_notebooks:  # faster
 check_colab_notebooks_smoke:  # slower; executes bootstrap + a few cells of every enabled notebook
 	$(PYTHON) -m scripts.smoke_test_colab_notebooks --cells-after-bootstrap $(SMOKE_CODE_CELLS)
 
+# Preview first. RUN=1 executes full demos, including their external commands.
+.PHONY: refresh_notebooks refresh_notebooks_changed compare_notebook_outputs
+refresh_notebooks refresh_notebooks_changed compare_notebook_outputs:
+	@$(PYTHON) -m scripts.refresh_notebooks \
+		$(if $(filter refresh_notebooks_changed,$@),--changed) \
+		$(if $(filter compare_notebook_outputs,$@),--compare,$(if $(filter 1,$(RUN)),--run)) \
+		$(if $(NOTEBOOK),--notebook "$(NOTEBOOK)") $(if $(NOTEBOOK_BASE),--base "$(NOTEBOOK_BASE)")
+
 harden_colab_notebook:  # Add Colab setup using the manifest git_ref by default
 	@if [ -n "$(NOTEBOOK)" ]; then \
 		if [ -n "$(FORCE)" ]; then \
