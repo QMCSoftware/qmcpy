@@ -1,15 +1,49 @@
+from ..discrete_distribution.abstract_discrete_distribution import (
+    AbstractDiscreteDistribution,
+)
+from ..true_measure.abstract_true_measure import AbstractTrueMeasure, _clip_unit_interval
+from typing import Union
 from .gaussian import Gaussian
+from .abstract_true_measure import _clip_unit_interval
 from ..discrete_distribution import DigitalNetB2
 from ..util import ParameterError, ParameterWarning
 import warnings
 import numpy as np
-from scipy.stats import norm
+from scipy.special import ndtri
+
+
+def _bridge_std(left_gap, right_gap, span):
+    """Form the conditional standard deviation without squaring the time scale."""
+    short, long = sorted((left_gap, right_gap))
+    return np.sqrt(short) * np.sqrt(long / span)
+
+
+def _bridge_idx_last_axis(j):
+    return (..., j)
+
+
+def _bridge_idx_first_axis(j):
+    return j
+
+
+def _bridge_scalar_step(paths, src, idx_of, j, left, right, a, b, w):
+    # Owen's per-dimension update rule, shared by both scalar-fallback branches of
+    # BrownianMotion._bridge_transform (`idx_of` accounts for the only difference between
+    # them: which axis holds j). A plain module-level function, not a closure defined inside
+    # _bridge_transform, so it isn't re-created on every call.
+    ij = idx_of(j)
+    paths[ij] = w[j] * src[ij]
+    if left[j] >= 0:
+        paths[ij] += a[j] * paths[idx_of(left[j])]
+    if right[j] >= 0:
+        paths[ij] += b[j] * paths[idx_of(right[j])]
 
 
 class BrownianMotion(Gaussian):
-    r"""
-    Brownian Motion as described in [https://en.wikipedia.org/wiki/Brownian_motion](https://en.wikipedia.org/wiki/Brownian_motion).
-    For a standard Brownian Motion $W$ we define the Brownian Motion $B$ with initial value $B_0$, drift $\gamma$, and diffusion $\sigma^2$ to be
+    r"""Brownian Motion as described in
+    [https://en.wikipedia.org/wiki/Brownian_motion](https://en.wikipedia.org/wiki/Brownian_motion).
+    For a standard Brownian Motion $W$ we define the Brownian Motion $B$ with
+    initial value $B_0$, drift $\gamma$, and diffusion $\sigma^2$ to be
 
     $$B(t) = B_0 + \gamma t + \sigma W(t).$$
 
@@ -70,7 +104,8 @@ class BrownianMotion(Gaussian):
             bridge_construction_times [1.   0.5  0.75 0.25]
             bridge_output_times [0.25 0.5  0.75 1.  ]
 
-        Example 4: With Brownian Bridge construction and independent replications
+        Example 4: With Brownian Bridge construction and independent
+        replications
 
         >>> x = BrownianMotion(DigitalNetB2(4,seed=7,replications=3),decomp_type='BrownianBridge')(2)
         >>> x.shape
@@ -85,9 +120,10 @@ class BrownianMotion(Gaussian):
                [[ 0.59845146,  1.10849282,  1.34022073,  1.02092441],
                 [-0.20298903, -0.23324496, -0.3026512 , -0.35202342]]])
 
-        Example 5: With custom monitoring times and passing bridge_vdc_gray_ordering=False (reaches all four cases)
+        Example 5: With custom monitoring times and passing
+        bridge_vdc_gray_ordering=False (reaches all four cases)
 
-        >>> true_measure = BrownianMotion(DigitalNetB2(4,seed=7),decomp_type='BrownianBridge',monitoring_times=[0.6,1.0,0.3,0.8],bridge_vdc_gray_ordering=False)        
+        >>> true_measure = BrownianMotion(DigitalNetB2(4,seed=7),decomp_type='BrownianBridge',monitoring_times=[0.6,1.0,0.3,0.8],bridge_vdc_gray_ordering=False)
         >>> true_measure.time_vec
         array([0.3, 0.6, 0.8, 1. ])
         >>> true_measure(2)
@@ -98,7 +134,8 @@ class BrownianMotion(Gaussian):
         >>> true_measure.bridge_output_times
         array([0.3, 0.6, 0.8, 1. ])
 
-        Example 6: With custom monitoring times. By default the times are sorted and inserted in van der Corput order 
+        Example 6: With custom monitoring times. By default the times are
+        sorted and inserted in van der Corput order
 
         >>> true_measure = BrownianMotion(DigitalNetB2(4,seed=7),decomp_type='BrownianBridge',monitoring_times=[0.6,1.0,0.3,0.8])
         >>> true_measure.time_vec
@@ -126,48 +163,58 @@ class BrownianMotion(Gaussian):
 
         **References:**
 
-        1.  Art B. Owen. 
-            Monte Carlo theory, methods and examples.
-            Section 6.4, Detailed Simulation of Brownian Motion, 2013
-            [https://artowen.su.domains/mc/](https://artowen.su.domains/mc/)
+        [1] A. B. Owen, "Monte Carlo theory, methods and examples," Sec. 6.4, Detailed Simulation of Brownian Motion, 2013. [Online]. Available: [https://artowen.su.domains/mc/](https://artowen.su.domains/mc/)
     """
 
     def __init__(
         self,
-        sampler,
-        t_final=1,
-        initial_value=0,
-        drift=0,
-        diffusion=1,
-        decomp_type="PCA",
-        lazy_decomp=True,
-        monitoring_times=None,
-        bridge_vdc_gray_ordering=True,
-        bridge_output_order='increasing',
-    ):
-        r"""
+        sampler: Union[AbstractDiscreteDistribution, AbstractTrueMeasure],
+        t_final: float = 1,
+        initial_value: float = 0,
+        drift: int = 0,
+        diffusion: int = 1,
+        decomp_type: str = "PCA",
+        lazy_decomp: bool = True,
+        monitoring_times: Union[None, np.ndarray, list] = None,
+        bridge_vdc_gray_ordering: bool = True,
+        bridge_output_order: str = 'increasing',
+    ) -> None:
+        r"""Initialize a BrownianMotion true measure.
+
         Args:
-            sampler (Union[AbstractDiscreteDistribution, AbstractTrueMeasure]): Either
+            sampler (Union[AbstractDiscreteDistribution, AbstractTrueMeasure]):
+                Either
 
                 - a discrete distribution from which to transform samples, or
                 - a true measure by which to compose a transform.
-            t_final (float): End time.
+            t_final (float): End time. For a default power-of-two grid, a
+                positive horizon must allow d distinct positive monitoring times.
             initial_value (float): Initial value $B_0$.
             drift (int): Drift $\gamma$.
             diffusion (int): Diffusion $\sigma^2$.
-            decomp_type (str): Method for decomposition for covariance matrix. Options include
+            decomp_type (str): Method for decomposition for covariance matrix.
+                Options include
 
                 - `'PCA'` for principal component analysis,
                 - `'Cholesky'` for cholesky decomposition, or
                 - `'BrownianBridge'` or `'Bridge'` for brownian bridge construction.
-            lazy_decomp (bool): If True, defer expensive matrix decomposition until needed.
-            monitoring_times (Union[np.ndarray, list]): Optional custom sampling times for `'BrownianBridge'` 
-                with length d. The given order is the insertion order if `'bridge_vdc_gray_ordering'` is False.
-            bridge_vdc_gray_ordering (bool): For `'BrownianBridge'` when monitoring_times is specified. If True, 
-                monitoring_times is sorted to match van der Corput ordering. 
-            bridge_output_order (str): If `'increasing'`, output is returned in increasing order. If `'input'`, 
-                output matches the order given in `'monitoring_times'`. If a custom monitoring times is not given,
-                the output is given in increasing order.
+            lazy_decomp (bool): If True, defer expensive matrix decomposition
+                until needed.
+            monitoring_times (Union[None, np.ndarray, list]): Optional custom
+                sampling times for `'BrownianBridge'` with length d. The given
+                order is the insertion order if `'bridge_vdc_gray_ordering'` is
+                False. By default, for power-of-two dimensions the bridge
+                visits the same evenly spaced times as PCA and Cholesky in
+                van der Corput order. For other dimensions it uses the first
+                d van der Corput points scaled by the horizon, with the
+                initial zero replaced by the horizon.
+            bridge_vdc_gray_ordering (bool): For `'BrownianBridge'` when
+                monitoring_times is specified. If True, monitoring_times is
+                sorted to match van der Corput ordering.
+            bridge_output_order (str): If `'increasing'`, output is returned in
+                increasing order. If `'input'`, output matches the order given
+                in `'monitoring_times'`. If a custom monitoring times is not
+                given, the output is given in increasing order.
         """
         if str(decomp_type).upper() == "BRIDGE":
             decomp_type = "BrownianBridge"
@@ -252,20 +299,44 @@ class BrownianMotion(Gaussian):
 
     def _transform(self, x):
         if self.decomp_type == "BROWNIANBRIDGE":
-            z = norm.ppf(x)
+            z = ndtri(_clip_unit_interval(x))
             w = self._bridge_transform(z)
             paths = self.drift_time_vec_plus_init + np.sqrt(self.diffusion) * w
             return paths[..., self._output_order]
         return super()._transform(x)
 
     def _get_construction_times(self, monitoring_times, decomp_type, bridge_vdc_gray_ordering):
-        """Return d construction times"""
-        if str(decomp_type).upper() != "BROWNIANBRIDGE":
-            if monitoring_times is not None:
-                raise ParameterError("monitoring_times is only valid with decomp_type='BrownianBridge'.")
-            return np.linspace(self.t / self.d, self.t, self.d)  # evenly spaced
+        """Return the monitoring grid in construction order."""
+        bridge = str(decomp_type).upper() == "BROWNIANBRIDGE"
         if monitoring_times is None:
-            return self._van_der_corput(self.d, self.t)  # default bridge ordering
+            dyadic = (self.d & (self.d - 1)) == 0
+            if bridge and not dyadic:
+                return self._van_der_corput(self.d, self.t)
+
+            end = self.t
+            if dyadic and np.ndim(end) == 0 and np.asarray(end).dtype.type in (np.float16, np.float32):
+                # Keep the stored horizon but form the shared grid in float64.
+                end = float(end)
+            if dyadic and 0 < end < self.d * np.finfo(float).tiny:
+                # Rounding a subnormal step first can put a date past the
+                # horizon. Scale exact dyadic fractions and round each date once.
+                dtype = np.result_type(float, np.asarray(end).dtype)
+                fractions = np.linspace(1.0 / self.d, 1.0, self.d, dtype=dtype)
+                with np.errstate(under="ignore"):
+                    grid = fractions * end
+                if grid[0] == 0 or np.any(grid[1:] <= grid[:-1]):
+                    raise ParameterError("t_final is too small for distinct positive monitoring times.")
+            else:
+                grid = np.linspace(end / self.d, end, self.d)
+            if bridge:
+                # Each dyadic fraction is exactly k/d. Use it only to order
+                # the grid, since scaling it by the horizon can round differently.
+                indices = (self._van_der_corput(self.d, 1.0) * self.d).astype(int) - 1
+                return grid[indices]
+            return grid
+
+        if not bridge:
+            raise ParameterError("monitoring_times is only valid with decomp_type='BrownianBridge'.")
         s = np.asarray(monitoring_times, dtype=float).flatten()
         if s.shape != (self.d,):
             raise ParameterError(f"monitoring_times must have length d={self.d}. Got length {s.shape[0]}.")
@@ -315,14 +386,14 @@ class BrownianMotion(Gaussian):
                 s_left, s_right = s[left[j]], s[right[j]]
                 a[j] = (s_right - s[j]) / (s_right - s_left)
                 b[j] = (s[j] - s_left) / (s_right - s_left)
-                w[j] = np.sqrt((s[j] - s_left) * (s_right - s[j]) / (s_right - s_left))
+                w[j] = _bridge_std(s[j] - s_left, s_right - s[j], s_right - s_left)
             elif left[j] >= 0:  # left anchor
                 a[j] = 1.0
                 w[j] = np.sqrt(s[j] - s[left[j]])
             elif right[j] >= 0:  # right anchor
                 s_right = s[right[j]]
                 b[j] = s[j] / s_right
-                w[j] = np.sqrt(s[j] * (s_right - s[j]) / s_right)
+                w[j] = _bridge_std(s[j], s_right - s[j], s_right)
             else:  # first point
                 w[j] = np.sqrt(s[j])
         self._bridge_left = left
@@ -331,19 +402,70 @@ class BrownianMotion(Gaussian):
         self._bridge_b = b
         self._bridge_w = w
         self._increasing_order = np.argsort(s)  # increasing time
+        # Group indices by bisection depth: left[j] and right[j] are always < j (enforced by the
+        # anchor search above, which only ever looks at k < j), so a single forward pass yields a
+        # valid topological depth. Nodes at the same depth are mutually independent (each depends
+        # only on strictly shallower nodes), so `_bridge_transform` can update a whole depth level
+        # with one vectorized op instead of a per-j Python loop. Check the invariant explicitly:
+        # if it were ever broken, `depth = np.full(..., -1)` turns a silent uninitialized-memory
+        # read into an immediate, loud failure instead of silently wrong Brownian paths.
+        if not ((left < np.arange(d)).all() and (right < np.arange(d)).all()):
+            raise AssertionError(
+                "_setup_bridge invariant violated: left[j] and right[j] must always be < j"
+            )
+        depth = np.full(d, -1, dtype=int)
+        for j in range(d):
+            dl = depth[left[j]] if left[j] >= 0 else -1
+            dr = depth[right[j]] if right[j] >= 0 else -1
+            depth[j] = max(dl, dr) + 1
+        self._bridge_levels = [np.where(depth == lvl)[0] for lvl in range(depth.max() + 1)]
+        # Batching a level only pays for the moveaxis/reshape/fancy-indexing overhead it costs
+        # once that level has enough members -- below _BRIDGE_LEVEL_BATCH_MIN it's cheaper to
+        # update those few indices with the original scalar per-j loop. This also self-heals the
+        # degenerate case (e.g. an already-increasing monitoring_times with
+        # bridge_vdc_gray_ordering=False, which collapses the bisection tree into a linear
+        # chain of all-singleton levels): if no level ever reaches the threshold, every level
+        # falls back to the scalar loop, which is then identical in cost to the pre-batching code.
+        self._bridge_max_level_size = max(len(level) for level in self._bridge_levels)
+
+    _BRIDGE_LEVEL_BATCH_MIN = 8
 
     def _bridge_transform(self, z):
-        """Build Brownian Motion paths (Owen Algorithm 6.2)"""
+        """Build Brownian Motion paths (Owen Algorithm 6.2), vectorized by bisection depth level"""
         left = self._bridge_left
         right = self._bridge_right
         a = self._bridge_a
         b = self._bridge_b
         w = self._bridge_w
-        paths = np.empty(z.shape[:-1] + (self.d,))
-        for j in range(self.d):
-            paths[..., j] = w[j] * z[..., j]
-            if left[j] >= 0:
-                paths[..., j] += a[j] * paths[..., left[j]]
-            if right[j] >= 0:
-                paths[..., j] += b[j] * paths[..., right[j]]
-        return paths[..., self._increasing_order]
+
+        if self._bridge_max_level_size < self._BRIDGE_LEVEL_BATCH_MIN:
+            # No level is big enough for batching to pay for itself: skip the moveaxis/reshape
+            # setup entirely and fall back to the plain scalar per-dimension update.
+            paths = np.empty(z.shape[:-1] + (self.d,))
+            for j in range(self.d):
+                _bridge_scalar_step(paths, z, _bridge_idx_last_axis, j, left, right, a, b, w)
+            return paths[..., self._increasing_order]
+        # Move the dimension axis to the front so each level's fancy-indexed gather/scatter
+        # touches contiguous rows instead of a strided last axis: NumPy advanced indexing on a
+        # strided axis is expensive enough to erase the win from batching by level otherwise.
+        z_t = np.moveaxis(z, -1, 0)
+        paths = np.empty(z_t.shape)
+        pad = (1,) * (z_t.ndim - 1)
+        for js in self._bridge_levels:
+            if len(js) < self._BRIDGE_LEVEL_BATCH_MIN:
+                # Same update rule as the scalar fallback above, applied index-by-index to this
+                # one small level (too small for the vectorized form below to pay for itself).
+                for j in js:
+                    _bridge_scalar_step(paths, z_t, _bridge_idx_first_axis, j, left, right, a, b, w)
+                continue
+            # Vectorized form of the same update rule, batched across this whole level.
+            paths[js] = w[js].reshape((-1,) + pad) * z_t[js]
+            has_left = left[js] >= 0
+            if has_left.any():
+                jl = js[has_left]
+                paths[jl] += a[jl].reshape((-1,) + pad) * paths[left[jl]]
+            has_right = right[js] >= 0
+            if has_right.any():
+                jr = js[has_right]
+                paths[jr] += b[jr].reshape((-1,) + pad) * paths[right[jr]]
+        return np.moveaxis(paths[self._increasing_order], 0, -1)

@@ -1,84 +1,153 @@
+from ..discrete_distribution.abstract_discrete_distribution import (
+    AbstractDiscreteDistribution,
+)
+from ..true_measure.abstract_true_measure import AbstractTrueMeasure
+from math import inf, nextafter
+from typing import Union
 from .abstract_integrand import AbstractIntegrand
 from ..discrete_distribution import DigitalNetB2
-from ..true_measure import GeometricBrownianMotion
-from ..util import ParameterError
+from ..true_measure import GeometricBrownianMotion, ImportanceSampling
+from ..util import DimensionError, ParameterError
 import numpy as np
-from scipy.stats import norm
+from scipy.special import ndtr
+
+
+def _financial_float(value, name):
+    """Convert a scalar without discarding an imaginary component."""
+    if np.ndim(value) != 0 or np.iscomplexobj(value):
+        raise TypeError(f"{name} must be a real scalar")
+    try:
+        result = float(value)
+    except OverflowError as error:
+        raise ParameterError(f"{name} must be finite") from error
+    if not np.isfinite(result):
+        raise ParameterError(f"{name} must be finite")
+    return result
 
 
 class FinancialOption(AbstractIntegrand):
-    r"""
-    Financial options.
+    r"""Financial options.
 
     - Start price $S_0$
     - Strike price $K$
     - Interest rate $r$
     - Volatility $\sigma$
-    - Drift $\gamma$
-    - Equidistant monitoring times $\boldsymbol{\tau} = (\tau_1,\dots,\tau_d)^T$ with $\tau_d$ the final (exercise) time and $\tau_j = \tau_d j/d$.
+    - Monitoring times $\boldsymbol{\tau} = (\tau_1,\dots,\tau_d)^T$, with
+      $\tau_d$ the exercise time. PCA and Cholesky use $\tau_j = \tau_d j/d$;
+      BrownianBridge uses the same times when $d$ is a power of two and
+      its default van der Corput grid otherwise.
 
-    Define the [geometric brownian motion](https://en.wikipedia.org/wiki/Geometric_Brownian_motion) as
+    Define the target [geometric brownian
+    motion](https://en.wikipedia.org/wiki/Geometric_Brownian_motion) using an
+    underlying Brownian driver:
 
-    $$\boldsymbol{S}(\boldsymbol{t}) = S_0 e^{(\gamma-\sigma^2/2)\boldsymbol{\tau}+\sigma\boldsymbol{t}}, \qquad \boldsymbol{T} \sim \mathcal{N}(\boldsymbol{0},\mathsf{\Sigma})$$
+    $$\boldsymbol{S}(\boldsymbol{w}) = S_0
+    e^{(r-\sigma^2/2)\boldsymbol{\tau}+\sigma\boldsymbol{w}}, \qquad
+    \boldsymbol{W} \sim \mathcal{N}(\boldsymbol{0},\mathsf{\Sigma})$$
 
-    where $\boldsymbol{T}$ is a standard Brownian motion so $\mathsf{\Sigma} = \left(\min\{\tau_j,\tau_{j'}\}\right)_{j,j'=1}^d$.
+    where $\boldsymbol{W}$ contains standard Brownian motion values at the
+    monitoring times, so $\mathsf{\Sigma} =
+    \left(\min\{\tau_j,\tau_{j'}\}\right)_{j,j'=1}^d$.
+    FinancialOption uses the interest rate $r$ (`interest_rate`) as the target
+    GBM drift.
 
-    The discounted payoff is
+    The payoff method consumes the generated asset-price path $\boldsymbol{S}$.
+    Its discounted payoff is
 
-    $$g(\boldsymbol{t}) = P(\boldsymbol{S}(\boldsymbol{t}))e^{-r \tau_d}$$
+    $$g(\boldsymbol{S}) = P(\boldsymbol{S})e^{-r T}, \qquad T=\tau_d$$
 
-    where the payoff function $P$ will be defined depending on the option.
+    where the payoff function $P$ depends on the option. An explicit
+    importance-sampling proposal generates paths in the same monitoring-time
+    coordinates with the same initial price and diffusion within one
+    floating-point step of the target. For example, `volatility=0.2` accepts
+    `diffusion=0.04`. Drift and compatible decompositions may differ.
+    Changing the initial price or materially changing diffusion can
+    concentrate the importance weights as the monitoring grid is refined.
 
-    Below we will use $S_{-1}$ to denote the final element of $\boldsymbol{S}$, the value of the path at exercise time.
+    Computing the likelihood ratio from the underlying Brownian path avoids
+    losing fluctuations when prices are rounded. Even finite, positive weights
+    do not guarantee adequate overlap. A large drift shift can move the proposal
+    away from paths that contribute most to the target payoff. The sampled
+    points can then miss important contributions, and a stopping criterion can
+    report convergence to an inaccurate estimate. Choose a proposal that covers
+    those paths and check estimates against known prices when available.
+
+    With an explicit proposal, a finite nonzero discounted payoff times its
+    finite importance weight must remain representable. If any such product
+    overflows or rounds to zero, the entire evaluation raises `ParameterError`.
+    Genuine zero payoffs and nonzero subnormal products are supported.
+
+    Below we will use $S_{-1}$ to denote the final element of $\boldsymbol{S}$,
+    the value of the path at exercise time.
 
     # European Options
 
     *European Call and Put Options* have respective payoffs
 
-    $$P(\boldsymbol{S}) = \max\{S_{-1}-K,0\}, \qquad P(\boldsymbol{S}) = \max\{K-S_{-1},0\}.$$
+    $$P(\boldsymbol{S}) = \max\{S_{-1}-K,0\}, \qquad P(\boldsymbol{S}) =
+    \max\{K-S_{-1},0\}.$$
 
     # Asian Options
 
-    An asian option considers the average value of an asset path across time. We use the trapezoidal rule to approximate either the *arithmetic mean* by
+    An asian option considers the average value of an asset path across time.
+    We use the trapezoidal rule to approximate either the *arithmetic mean* by
 
-    $$A(\boldsymbol{S}) = \frac{1}{d}\left[\frac{1}{2} S_0 + \sum_{j=1}^{d-1} S_j + \frac{1}{2} S_{-1}\right]$$
+    $$A(\boldsymbol{S}) = \frac{1}{d}\left[\frac{1}{2} S_0 + \sum_{j=1}^{d-1}
+    S_j + \frac{1}{2} S_{-1}\right]$$
 
     or the *geometric mean* by
 
-    $$A(\boldsymbol{S}) = \left[\sqrt{S_0} \prod_{j=1}^{d-1} S_j \sqrt{S_{-1}}\right]^{1/d}.$$
+    $$A(\boldsymbol{S}) = \left[\sqrt{S_0} \prod_{j=1}^{d-1} S_j
+    \sqrt{S_{-1}}\right]^{1/d}.$$
 
     *Asian Call and Put Option* have respective payoffs
 
-    $$P(\boldsymbol{S}) = \max\{A(\boldsymbol{S})-K,0\}, \qquad P(\boldsymbol{S}) = \max\{K-A(\boldsymbol{S}),0\}.$$
+    $$P(\boldsymbol{S}) = \max\{A(\boldsymbol{S})-K,0\}, \qquad
+    P(\boldsymbol{S}) = \max\{K-A(\boldsymbol{S}),0\}.$$
 
     # Barrier Options
 
     - Barrier $B$.
 
-    *In* options are activate when the path crosses the barrier $B$, while *out* options are activated only if the path never crosses the barrier $B$.
-    An *up* option satisfies $S_0<B$ while a *down* option satisfies $S_0>B$, both indicating the direction of the barrier from the start price.
+    *In* options are activate when the path crosses the barrier $B$, while
+    *out* options are activated only if the path never crosses the barrier $B$.
+    An *up* option satisfies $S_0<B$ while a *down* option satisfies $S_0>B$,
+    both indicating the direction of the barrier from the start price.
 
     *Barrier Up-In Call and Put Options* have respective payoffs
 
-    $$P(\boldsymbol{S}) = \begin{cases} \max\{S_{-1})-K,0\}, & \text{any } \boldsymbol{S} \geq B \\ 0, & \mathrm{otherwise} \end{cases}, \qquad P(\boldsymbol{S}) = \begin{cases} \max\{K-S_{-1}),0\}, & \text{any } \boldsymbol{S} \geq B \\ 0, & \mathrm{otherwise} \end{cases}.$$
+    $$P(\boldsymbol{S}) = \begin{cases} \max\{S_{-1})-K,0\}, & \text{any }
+    \boldsymbol{S} \geq B \\ 0, & \mathrm{otherwise} \end{cases}, \qquad
+    P(\boldsymbol{S}) = \begin{cases} \max\{K-S_{-1}),0\}, & \text{any }
+    \boldsymbol{S} \geq B \\ 0, & \mathrm{otherwise} \end{cases}.$$
 
     *Barrier Up-Out Call and Put Options* have respective payoffs
 
-    $$P(\boldsymbol{S}) = \begin{cases} \max\{S_{-1})-K,0\}, & \text{all } \boldsymbol{S} < B \\ 0, & \mathrm{otherwise} \end{cases}, \qquad P(\boldsymbol{S}) = \begin{cases} \max\{K-S_{-1}),0\}, & \text{all } \boldsymbol{S} < B \\ 0, & \mathrm{otherwise} \end{cases}.$$
+    $$P(\boldsymbol{S}) = \begin{cases} \max\{S_{-1})-K,0\}, & \text{all }
+    \boldsymbol{S} < B \\ 0, & \mathrm{otherwise} \end{cases}, \qquad
+    P(\boldsymbol{S}) = \begin{cases} \max\{K-S_{-1}),0\}, & \text{all }
+    \boldsymbol{S} < B \\ 0, & \mathrm{otherwise} \end{cases}.$$
 
     *Barrier Down-In Call and Put Options* have respective payoffs
 
-    $$P(\boldsymbol{S}) = \begin{cases} \max\{S_{-1})-K,0\}, & \text{any } \boldsymbol{S} \leq B \\ 0, & \mathrm{otherwise} \end{cases}, \qquad P(\boldsymbol{S}) = \begin{cases} \max\{K-S_{-1}),0\}, & \text{any } \boldsymbol{S} \leq B \\ 0, & \mathrm{otherwise} \end{cases}.$$
+    $$P(\boldsymbol{S}) = \begin{cases} \max\{S_{-1})-K,0\}, & \text{any }
+    \boldsymbol{S} \leq B \\ 0, & \mathrm{otherwise} \end{cases}, \qquad
+    P(\boldsymbol{S}) = \begin{cases} \max\{K-S_{-1}),0\}, & \text{any }
+    \boldsymbol{S} \leq B \\ 0, & \mathrm{otherwise} \end{cases}.$$
 
     *Barrier Down-Out Call and Put Options* have respective payoffs
 
-    $$P(\boldsymbol{S}) = \begin{cases} \max\{S_{-1})-K,0\}, & \text{all } \boldsymbol{S} > B \\ 0, & \mathrm{otherwise} \end{cases}, \qquad P(\boldsymbol{S}) = \begin{cases} \max\{K-S_{-1}),0\}, & \text{all } \boldsymbol{S} > B \\ 0, & \mathrm{otherwise} \end{cases}.$$
+    $$P(\boldsymbol{S}) = \begin{cases} \max\{S_{-1})-K,0\}, & \text{all }
+    \boldsymbol{S} > B \\ 0, & \mathrm{otherwise} \end{cases}, \qquad
+    P(\boldsymbol{S}) = \begin{cases} \max\{K-S_{-1}),0\}, & \text{all }
+    \boldsymbol{S} > B \\ 0, & \mathrm{otherwise} \end{cases}.$$
 
     # Lookback Options
 
     *Lookback Call and Put Options* have respective payoffs
 
-    $$P(\boldsymbol{S}) = S_{-1}-\min(S_0, \ldots S_{-1}), \qquad P(\boldsymbol{S}) = \max(S_0, \ldots S_{-1})-S_{-1}.$$
+    $$P(\boldsymbol{S}) = S_{-1}-\min(S_0, \ldots S_{-1}), \qquad
+    P(\boldsymbol{S}) = \max(S_0, \ldots S_{-1})-S_{-1}.$$
 
     # Digital Option
 
@@ -86,21 +155,30 @@ class FinancialOption(AbstractIntegrand):
 
     *Digital Call and Put Options* have respective payoffs
 
-    $$P(\boldsymbol{S}) = \begin{cases} \rho, & S_{-1} \geq K \\ 0, & \mathrm{otherwise} \end{cases}, \qquad P(\boldsymbol{S}) =  \begin{cases} \rho, & S_{-1} \leq K \\ 0, & \mathrm{otherwise} \end{cases}.$$
+    $$P(\boldsymbol{S}) = \begin{cases} \rho, & S_{-1} \geq K \\ 0, &
+    \mathrm{otherwise} \end{cases}, \qquad P(\boldsymbol{S}) =  \begin{cases}
+    \rho, & S_{-1} \leq K \\ 0, & \mathrm{otherwise} \end{cases}.$$
 
     # Multilevel Options
 
     - Initial level $\ell_0 \geq 0$.
     - Level $\ell \geq \ell_0$.
 
-    Let $\boldsymbol{S}_\mathrm{fine}=\boldsymbol{S}$ be the *fine* full path. For $\ell>\ell_0$ write the *coarse* path as $\boldsymbol{S}_\mathrm{coarse} = (S_j)_{j \text{ even}}$ which only considers every other element of $\boldsymbol{S}$.
-    In this multilevel setting the payoff is
+    Let $\boldsymbol{S}_\mathrm{fine}=\boldsymbol{S}$ be the *fine* full path.
+    For $\ell>\ell_0$ write the *coarse* path as
+    $\boldsymbol{S}_\mathrm{coarse} = (S_j)_{j \text{ even}}$ which only
+    considers every other element of $\boldsymbol{S}$. In this multilevel
+    setting the payoff is
 
-    $$P_\ell(\boldsymbol{S}) = \begin{cases} P(\boldsymbol{S}_\mathrm{fine}), & \ell = \ell_0, \\ P(\boldsymbol{S}_\mathrm{fine})-P(\boldsymbol{S}_\mathrm{coarse}), & \ell > \ell_0 \end{cases}.$$
+    $$P_\ell(\boldsymbol{S}) = \begin{cases} P(\boldsymbol{S}_\mathrm{fine}), &
+    \ell = \ell_0, \\
+    P(\boldsymbol{S}_\mathrm{fine})-P(\boldsymbol{S}_\mathrm{coarse}), & \ell >
+    \ell_0 \end{cases}.$$
 
     Cancellations from the telescoping sum allow us to write
 
-    $$\lim_{\ell \to \infty} P_\ell = P_{\ell_0} + \sum_{\ell=\ell_0+1}^\infty P_\ell.$$
+    $$\lim_{\ell \to \infty} P_\ell = P_{\ell_0} + \sum_{\ell=\ell_0+1}^\infty
+    P_\ell.$$
 
     Examples:
         >>> integrand = FinancialOption(DigitalNetB2(dimension=3,seed=7),option="EUROPEAN")
@@ -150,6 +228,15 @@ class FinancialOption(AbstractIntegrand):
         >>> print("%.4f"%muhats.mean())
         1.7765
 
+        Explicit importance sampling uses a proposal in asset-price coordinates.
+        The financial parameters still define the target model.
+
+        >>> dd = DigitalNetB2(4, seed=7)
+        >>> proposal = GeometricBrownianMotion(dd, initial_value=30, drift=0.25, diffusion=0.25)
+        >>> option = FinancialOption(dd, proposal=proposal)
+        >>> bool(np.isfinite(option(16)).all())
+        True
+
         Multi-level options
 
         >>> seed_seq = np.random.SeedSequence(7)
@@ -197,56 +284,88 @@ class FinancialOption(AbstractIntegrand):
 
     **References:**
 
-    1.  M.B. Giles.
-        Improved multilevel Monte Carlo convergence using the Milstein scheme.
-        343-358, in Monte Carlo and Quasi-Monte Carlo Methods 2006, Springer, 2008.
-        [http://people.maths.ox.ac.uk/~gilesm/files/mcqmc06.pdf](http://people.maths.ox.ac.uk/~gilesm/files/mcqmc06.pdf).
+    [1] M. B. Giles, "Improved multilevel Monte Carlo convergence using the Milstein scheme," in *Monte Carlo and Quasi-Monte Carlo Methods 2006*. Springer, 2008, pp. 343-358. [Online]. Available: [http://people.maths.ox.ac.uk/~gilesm/files/mcqmc06.pdf](http://people.maths.ox.ac.uk/~gilesm/files/mcqmc06.pdf)
     """
 
     def __init__(
         self,
-        sampler,
-        option="ASIAN",
-        call_put="CALL",
-        volatility=0.5,
-        start_price=30,
-        strike_price=35,
-        interest_rate=0,
-        t_final=1,
-        decomp_type="PCA",
-        level=None,
-        d_coarsest=2,
-        asian_mean="ARITHMETIC",
-        asian_mean_quadrature_rule="TRAPEZOIDAL",
-        barrier_in_out="IN",
-        barrier_price=38,
-        digital_payout=10,
-    ):
-        r"""
+        sampler: Union[AbstractDiscreteDistribution, AbstractTrueMeasure],
+        option: str = "ASIAN",
+        call_put: str = "CALL",
+        volatility: float = 0.5,
+        start_price: float = 30,
+        strike_price: float = 35,
+        interest_rate: float = 0,
+        t_final: float = 1,
+        decomp_type: str = "PCA",
+        level: Union[None, int] = None,
+        d_coarsest: Union[None, int] = 2,
+        asian_mean: str = "ARITHMETIC",
+        asian_mean_quadrature_rule: str = "TRAPEZOIDAL",
+        barrier_in_out: str = "IN",
+        barrier_price: float = 38,
+        digital_payout: float = 10,
+        *,
+        proposal: Union[None, GeometricBrownianMotion] = None,
+    ) -> None:
+        r"""Initialize a FinancialOption integrand.
+
         Args:
-            sampler (Union[AbstractDiscreteDistribution, AbstractTrueMeasure]): Either
+            sampler (Union[AbstractDiscreteDistribution, AbstractTrueMeasure]):
+                Either
 
                 - a discrete distribution from which to transform samples, or
                 - a true measure by which to compose a transform.
-            option (str): Option type in `['ASIAN', 'EUROPEAN', 'BARRIER', 'LOOKBACK', 'DIGITAL']`
+            option (str): Option type in `['ASIAN', 'EUROPEAN', 'BARRIER',
+                'LOOKBACK', 'DIGITAL']`
             call_put (str): Either `'CALL'` or `'PUT'`.
-            volatility (float): $\sigma$.
+            volatility (float): Positive $\sigma$ with a finite, positive float64 square.
             start_price (float): $S_0$.
             strike_price (float): $K$.
             interest_rate (float): $r$.
             t_final (float): $\tau_d$.
-            decomp_type (str): Method for decomposition for covariance matrix. Options include
+            decomp_type (str): Method for decomposition for covariance matrix.
+                Options include
 
                 - `'PCA'` for principal component analysis,
                 - `'Cholesky'` for cholesky decomposition, or
                 - `'BrownianBridge'` or `'Bridge'` for brownian bridge construction.
             level (Union[None, int]): Level for multilevel problems
-            d_coarsest (Union[None, int]): Dimension of the problem on the coarsest level.
+            d_coarsest (Union[None, int]): Dimension of the problem on the
+                coarsest level.
             asian_mean (str): Either `'ARITHMETIC'` or `'GEOMETRIC'`.
             asian_mean_quadrature_rule (str): Either 'TRAPEZOIDAL' or 'RIGHT'.
             barrier_in_out (str): Either `'IN'` or `'OUT'`.
             barrier_price (float): $B$.
             digital_payout (float): $\rho$.
+            proposal (Union[None, GeometricBrownianMotion]): Keyword-only
+                standalone, built-in GBM proposal in asset-price coordinates
+                (subclasses are unsupported). FinancialOption parameters define
+                the target GBM. The proposal must use the same discrete
+                distribution instance and match the target dimension, horizon,
+                and ordered monitoring times exactly. The default grids agree
+                across decompositions for power-of-two dimensions. The proposal's
+                `initial_value` must exactly equal `float(start_price)`.
+                Its `diffusion` must equal `float(volatility) ** 2` or one of
+                its two adjacent float64 values. For example, `volatility=0.2`
+                accepts `diffusion=0.04`. The proposal drift may differ from
+                `interest_rate`, and compatible decompositions may differ.
+                Choose a drift that maintains overlap with payoff-relevant
+                target paths. Even with finite positive weights, poor overlap
+                can lead to misleading convergence. Check against a known
+                reference price when possible.
+                Defaults to ordinary sampling when `None`.
+
+        Raises:
+            TypeError: If a financial input is complex or nonscalar.
+            DimensionError: If proposal and target dimensions differ.
+            ParameterError: If financial inputs are nonfinite, volatility or
+                its float64 square is not positive and finite, or the proposal
+                is not a standalone GBM, uses a
+                different sampler, or differs in horizon, ordered monitoring
+                times, or initial value, or if its diffusion differs by more
+                than one floating-point step. ImportanceSampling also
+                requires certified nondegenerate support.
         """
         self.parameters = [
             "option",
@@ -257,56 +376,72 @@ class FinancialOption(AbstractIntegrand):
             "interest_rate",
             "t_final",
         ]
-        self.t_final = t_final
         self.sampler = sampler
         self.decomp_type = decomp_type
-        self.volatility = float(volatility)
-        self.start_price = float(start_price)
-        self.strike_price = float(strike_price)
-        self.interest_rate = float(interest_rate)
+        self.volatility = _financial_float(volatility, "volatility")
+        self.start_price = _financial_float(start_price, "start_price")
+        self.strike_price = _financial_float(strike_price, "strike_price")
+        self.interest_rate = _financial_float(interest_rate, "interest_rate")
+        try:
+            diffusion = self.volatility**2
+        except OverflowError as error:
+            raise ParameterError("volatility squared must be finite") from error
+        if not (self.volatility > 0 and 0 < diffusion < inf):
+            raise ParameterError("volatility and its square must be positive and finite")
         self.true_measure = GeometricBrownianMotion(
             self.sampler,
-            t_final=self.t_final,
+            t_final=t_final,
             initial_value=self.start_price,
             drift=self.interest_rate,
-            diffusion=self.volatility**2,
+            diffusion=diffusion,
             decomp_type=self.decomp_type,
         )
+        self.t_final = self.true_measure.t
+        self.proposal = proposal
+        if self.proposal is not None:
+            self._validate_proposal(self.true_measure)
+            self.true_measure = ImportanceSampling(
+                target=self.true_measure, proposal=self.proposal
+            )
         self.discount_factor = np.exp(-self.interest_rate * self.t_final)
         self.level = level
         self.d_coarsest = d_coarsest
         if self.level is not None:
             self.multilevel = True
             self.parameters += ["level", "d_coarsest"]
-            assert np.isscalar(self.level) and self.level % 1 == 0
-            assert (
+            if not (np.isscalar(self.level) and self.level % 1 == 0):
+                raise AssertionError
+            if not (
                 np.isscalar(self.d_coarsest)
                 and self.d_coarsest % 1 == 0
                 and d_coarsest > 0
                 and np.log2(d_coarsest) % 1 == 0
-            ), "d_coarsest must be an integer power of 2"
+            ):
+                raise AssertionError("d_coarsest must be an integer power of 2")
             self.level = int(self.level)
             self.d_coarsest = int(self.d_coarsest)
-            assert (
+            if not (
                 self.sampler.d == self.d_coarsest * 2**self.level
-            ), "the dimension of the sampler must equal d_coarsest*2^level = %d" % (
-                d_coarsest * 2**self.level
-            )
+            ):
+                raise AssertionError("the dimension of the sampler must equal d_coarsest*2^level = %d" % (
+                    d_coarsest * 2**self.level
+                ))
             self.cost = self.d_coarsest * 2**self.level
             dim_shape = (2,)
         else:
             self.multilevel = False
             dim_shape = ()
         self.call_put = str(call_put).upper()
-        assert self.call_put in ["CALL", "PUT"], "invalid call_put = %s" % self.call_put
+        if not (self.call_put in ["CALL", "PUT"]):
+            raise AssertionError("invalid call_put = %s" % self.call_put)
         self.option = str(option).upper()
         self.asian_mean = str(asian_mean).upper()
         self.asian_mean_quadrature_rule = str(asian_mean_quadrature_rule).upper()
         self.barrier_in_out = str(barrier_in_out).upper()
-        assert np.isscalar(barrier_price)
-        self.barrier_price = float(barrier_price)
-        assert np.isscalar(digital_payout) and digital_payout > 0
-        self.digital_payout = float(digital_payout)
+        self.barrier_price = _financial_float(barrier_price, "barrier_price")
+        self.digital_payout = _financial_float(digital_payout, "digital_payout")
+        if self.digital_payout <= 0:
+            raise AssertionError
         if self.option == "EUROPEAN":
             self.payoff = (
                 self.payoff_european_call
@@ -315,13 +450,15 @@ class FinancialOption(AbstractIntegrand):
             )
         elif self.option == "ASIAN":
             self.parameters += ["asian_mean"]
-            assert self.asian_mean in ["ARITHMETIC", "GEOMETRIC"], (
-                "invalid asian_mean = %s" % self.asian_mean
-            )
-            assert self.asian_mean_quadrature_rule in ["TRAPEZOIDAL", "RIGHT"], (
-                "invalid asian_mean_quadrature_rule = %s"
-                % self.asian_mean_quadrature_rule
-            )
+            if not (self.asian_mean in ["ARITHMETIC", "GEOMETRIC"]):
+                raise AssertionError(
+                    "invalid asian_mean = %s" % self.asian_mean
+                )
+            if not (self.asian_mean_quadrature_rule in ["TRAPEZOIDAL", "RIGHT"]):
+                raise AssertionError(
+                    "invalid asian_mean_quadrature_rule = %s"
+                    % self.asian_mean_quadrature_rule
+                )
             if self.asian_mean == "ARITHMETIC":
                 if self.asian_mean_quadrature_rule == "TRAPEZOIDAL":
                     self.payoff = (
@@ -401,7 +538,68 @@ class FinancialOption(AbstractIntegrand):
             dimension_indv=dim_shape, dimension_comb=dim_shape, parallel=False
         )
 
-    def g(self, t, **kwargs):
+    def _validate_proposal(self, target):
+        """Validate a standalone proposal in the target price coordinates."""
+        if type(self.proposal) is not GeometricBrownianMotion:
+            raise ParameterError(
+                "proposal must be a standalone built-in GeometricBrownianMotion"
+            )
+        if self.proposal.transform is not self.proposal:
+            raise ParameterError("proposal must be a standalone GeometricBrownianMotion")
+        if self.proposal.d != target.d:
+            raise DimensionError("proposal and target must have matching dimensions")
+        if not isinstance(self.sampler, AbstractDiscreteDistribution) or (
+            self.proposal.discrete_distrib is not self.sampler
+        ):
+            raise ParameterError("proposal must use the supplied discrete distribution")
+        if self.proposal.t != target.t:
+            raise ParameterError("proposal and target must have the same horizon")
+        if not self.proposal._has_same_monitoring_grid(target):
+            raise ParameterError("proposal and target must have the same ordered monitoring times")
+        # Preserve the stored scalar values when comparing NumPy inputs
+        # against the target's Python floats.
+        initial_value = np.asarray(self.proposal.initial_value).item()
+        if initial_value != target.initial_value:
+            raise ParameterError("proposal initial_value must match start_price")
+        diffusion = np.asarray(self.proposal.diffusion).item()
+        target_diffusion = target.diffusion
+        if not 0 < diffusion < inf or diffusion not in (
+            nextafter(target_diffusion, -inf),
+            target_diffusion,
+            nextafter(target_diffusion, inf),
+        ):
+            raise ParameterError(
+                "proposal diffusion must match volatility ** 2 within one floating-point step"
+            )
+
+    def _multiply_importance_weights(self, values, weights):
+        with np.errstate(over="ignore", under="ignore"):
+            weighted = super()._multiply_importance_weights(values, weights)
+
+        # Detect failures introduced by the product of finite operands.
+        # Any nonfinite payoff already present came from payoff evaluation.
+        finite_operands = np.isfinite(values) & np.isfinite(weights)
+        rounded_to_zero = (weighted == 0) & (values != 0) & (weights != 0)
+        if (finite_operands & (~np.isfinite(weighted) | rounded_to_zero)).any():
+            raise ParameterError(
+                "FinancialOption importance-weighted payoff is outside the representable "
+                "floating-point range. Try a proposal with better overlap with the target."
+            )
+        return weighted
+
+    def g(self, t: np.ndarray, **kwargs: dict) -> np.ndarray:
+        """Evaluate the discounted option payoff along each price path.
+
+        Args:
+            t (np.ndarray): Asset-price paths in the target price coordinates,
+                generated either by the ordinary GBM transform or by an explicit
+                importance-sampling proposal.
+            **kwargs (dict): Unused; accepted for API consistency.
+
+        Returns:
+            np.ndarray: Discounted payoffs; for a multilevel problem, the coarse
+                and fine payoffs stacked together.
+        """
         gbm = t  # GeometricBrownianMotion already provides GBM paths directly
         discounted_payoffs = self.payoff(gbm) * self.discount_factor
         if self.multilevel:
@@ -416,13 +614,37 @@ class FinancialOption(AbstractIntegrand):
             )
         return discounted_payoffs
 
-    def payoff_european_call(self, gbm):
+    def payoff_european_call(self, gbm: np.ndarray) -> np.ndarray:
+        """European call payoff at maturity.
+
+        Args:
+            gbm (np.ndarray): Geometric Brownian motion paths, monitoring times last.
+
+        Returns:
+            np.ndarray: Payoff of each path.
+        """
         return np.maximum(gbm[..., -1] - self.strike_price, 0)
 
-    def payoff_european_put(self, gbm):
+    def payoff_european_put(self, gbm: np.ndarray) -> np.ndarray:
+        """European put payoff at maturity.
+
+        Args:
+            gbm (np.ndarray): Geometric Brownian motion paths, monitoring times last.
+
+        Returns:
+            np.ndarray: Payoff of each path.
+        """
         return np.maximum(self.strike_price - gbm[..., -1], 0)
 
-    def payoff_asian_arithmetic_trap_call(self, gbm):
+    def payoff_asian_arithmetic_trap_call(self, gbm: np.ndarray) -> np.ndarray:
+        """Asian arithmetic-mean call payoff, trapezoidal averaging.
+
+        Args:
+            gbm (np.ndarray): Geometric Brownian motion paths, monitoring times last.
+
+        Returns:
+            np.ndarray: Payoff of each path.
+        """
         return np.maximum(
             (self.start_price / 2 + gbm[..., :-1].sum(-1) + gbm[..., -1] / 2)
             / gbm.shape[-1]
@@ -430,7 +652,15 @@ class FinancialOption(AbstractIntegrand):
             0,
         )
 
-    def payoff_asian_arithmetic_trap_put(self, gbm):
+    def payoff_asian_arithmetic_trap_put(self, gbm: np.ndarray) -> np.ndarray:
+        """Asian arithmetic-mean put payoff, trapezoidal averaging.
+
+        Args:
+            gbm (np.ndarray): Geometric Brownian motion paths, monitoring times last.
+
+        Returns:
+            np.ndarray: Payoff of each path.
+        """
         return np.maximum(
             self.strike_price
             - (self.start_price / 2 + gbm[..., :-1].sum(-1) + gbm[..., -1] / 2)
@@ -438,7 +668,15 @@ class FinancialOption(AbstractIntegrand):
             0,
         )
 
-    def payoff_asian_geometric_trap_call(self, gbm):
+    def payoff_asian_geometric_trap_call(self, gbm: np.ndarray) -> np.ndarray:
+        """Asian geometric-mean call payoff, trapezoidal averaging.
+
+        Args:
+            gbm (np.ndarray): Geometric Brownian motion paths, monitoring times last.
+
+        Returns:
+            np.ndarray: Payoff of each path.
+        """
         return np.maximum(
             np.exp(
                 (
@@ -452,7 +690,15 @@ class FinancialOption(AbstractIntegrand):
             0,
         )
 
-    def payoff_asian_geometric_trap_put(self, gbm):
+    def payoff_asian_geometric_trap_put(self, gbm: np.ndarray) -> np.ndarray:
+        """Asian geometric-mean put payoff, trapezoidal averaging.
+
+        Args:
+            gbm (np.ndarray): Geometric Brownian motion paths, monitoring times last.
+
+        Returns:
+            np.ndarray: Payoff of each path.
+        """
         return np.maximum(
             self.strike_price
             - np.exp(
@@ -466,101 +712,229 @@ class FinancialOption(AbstractIntegrand):
             0,
         )
 
-    def payoff_asian_arithmetic_right_call(self, gbm):
+    def payoff_asian_arithmetic_right_call(self, gbm: np.ndarray) -> np.ndarray:
+        """Asian arithmetic-mean call payoff, right-endpoint averaging.
+
+        Args:
+            gbm (np.ndarray): Geometric Brownian motion paths, monitoring times last.
+
+        Returns:
+            np.ndarray: Payoff of each path.
+        """
         return np.maximum(gbm.sum(-1) / gbm.shape[-1] - self.strike_price, 0)
 
-    def payoff_asian_arithmetic_right_put(self, gbm):
+    def payoff_asian_arithmetic_right_put(self, gbm: np.ndarray) -> np.ndarray:
+        """Asian arithmetic-mean put payoff, right-endpoint averaging.
+
+        Args:
+            gbm (np.ndarray): Geometric Brownian motion paths, monitoring times last.
+
+        Returns:
+            np.ndarray: Payoff of each path.
+        """
         return np.maximum((self.strike_price - gbm.sum(-1)) / gbm.shape[-1], 0)
 
-    def payoff_asian_geometric_right_call(self, gbm):
+    def payoff_asian_geometric_right_call(self, gbm: np.ndarray) -> np.ndarray:
+        """Asian geometric-mean call payoff, right-endpoint averaging.
+
+        Args:
+            gbm (np.ndarray): Geometric Brownian motion paths, monitoring times last.
+
+        Returns:
+            np.ndarray: Payoff of each path.
+        """
         return np.maximum(
             np.exp(np.log(gbm).sum(-1) / gbm.shape[-1]) - self.strike_price, 0
         )
 
-    def payoff_asian_geometric_right_put(self, gbm):
+    def payoff_asian_geometric_right_put(self, gbm: np.ndarray) -> np.ndarray:
+        """Asian geometric-mean put payoff, right-endpoint averaging.
+
+        Args:
+            gbm (np.ndarray): Geometric Brownian motion paths, monitoring times last.
+
+        Returns:
+            np.ndarray: Payoff of each path.
+        """
         return np.maximum(
             self.strike_price - np.exp(np.log(gbm).sum(-1) / gbm.shape[-1]), 0
         )
 
-    def payoff_barrier_in_up_call(self, gbm):
+    def payoff_barrier_in_up_call(self, gbm: np.ndarray) -> np.ndarray:
+        """Up-and-in barrier call payoff; pays only if the barrier is reached from below.
+
+        Args:
+            gbm (np.ndarray): Geometric Brownian motion paths, monitoring times last.
+
+        Returns:
+            np.ndarray: Payoff of each path.
+        """
         v = gbm[..., -1].copy()
         flag = (gbm >= self.barrier_price).any(-1)
         v[~flag] = 0
         v[flag] = np.maximum(v[flag] - self.strike_price, 0)
         return v
 
-    def payoff_barrier_out_up_call(self, gbm):
+    def payoff_barrier_out_up_call(self, gbm: np.ndarray) -> np.ndarray:
+        """Up-and-out barrier call payoff; pays only if the barrier is never reached.
+
+        Args:
+            gbm (np.ndarray): Geometric Brownian motion paths, monitoring times last.
+
+        Returns:
+            np.ndarray: Payoff of each path.
+        """
         v = gbm[..., -1].copy()
         flag = (gbm < self.barrier_price).all(-1)
         v[~flag] = 0
         v[flag] = np.maximum(v[flag] - self.strike_price, 0)
         return v
 
-    def payoff_barrier_in_down_call(self, gbm):
+    def payoff_barrier_in_down_call(self, gbm: np.ndarray) -> np.ndarray:
+        """Down-and-in barrier call payoff; pays only if the barrier is reached from above.
+
+        Args:
+            gbm (np.ndarray): Geometric Brownian motion paths, monitoring times last.
+
+        Returns:
+            np.ndarray: Payoff of each path.
+        """
         v = gbm[..., -1].copy()
         flag = (gbm <= self.barrier_price).any(-1)
         v[~flag] = 0
         v[flag] = np.maximum(v[flag] - self.strike_price, 0)
         return v
 
-    def payoff_barrier_out_down_call(self, gbm):
+    def payoff_barrier_out_down_call(self, gbm: np.ndarray) -> np.ndarray:
+        """Down-and-out barrier call payoff; pays only if the barrier is never reached.
+
+        Args:
+            gbm (np.ndarray): Geometric Brownian motion paths, monitoring times last.
+
+        Returns:
+            np.ndarray: Payoff of each path.
+        """
         v = gbm[..., -1].copy()
         flag = (gbm > self.barrier_price).all(-1)
         v[~flag] = 0
         v[flag] = np.maximum(v[flag] - self.strike_price, 0)
         return v
 
-    def payoff_barrier_in_up_put(self, gbm):
+    def payoff_barrier_in_up_put(self, gbm: np.ndarray) -> np.ndarray:
+        """Up-and-in barrier put payoff; pays only if the barrier is reached from below.
+
+        Args:
+            gbm (np.ndarray): Geometric Brownian motion paths, monitoring times last.
+
+        Returns:
+            np.ndarray: Payoff of each path.
+        """
         v = gbm[..., -1].copy()
         flag = (gbm >= self.barrier_price).any(-1)
         v[~flag] = 0
         v[flag] = np.maximum(self.strike_price - v[flag], 0)
         return v
 
-    def payoff_barrier_out_up_put(self, gbm):
+    def payoff_barrier_out_up_put(self, gbm: np.ndarray) -> np.ndarray:
+        """Up-and-out barrier put payoff; pays only if the barrier is never reached.
+
+        Args:
+            gbm (np.ndarray): Geometric Brownian motion paths, monitoring times last.
+
+        Returns:
+            np.ndarray: Payoff of each path.
+        """
         v = gbm[..., -1].copy()
         flag = (gbm < self.barrier_price).all(-1)
         v[~flag] = 0
         v[flag] = np.maximum(self.strike_price - v[flag], 0)
         return v
 
-    def payoff_barrier_in_down_put(self, gbm):
+    def payoff_barrier_in_down_put(self, gbm: np.ndarray) -> np.ndarray:
+        """Down-and-in barrier put payoff; pays only if the barrier is reached from above.
+
+        Args:
+            gbm (np.ndarray): Geometric Brownian motion paths, monitoring times last.
+
+        Returns:
+            np.ndarray: Payoff of each path.
+        """
         v = gbm[..., -1].copy()
         flag = (gbm <= self.barrier_price).any(-1)
         v[~flag] = 0
         v[flag] = np.maximum(self.strike_price - v[flag], 0)
         return v
 
-    def payoff_barrier_out_down_put(self, gbm):
+    def payoff_barrier_out_down_put(self, gbm: np.ndarray) -> np.ndarray:
+        """Down-and-out barrier put payoff; pays only if the barrier is never reached.
+
+        Args:
+            gbm (np.ndarray): Geometric Brownian motion paths, monitoring times last.
+
+        Returns:
+            np.ndarray: Payoff of each path.
+        """
         v = gbm[..., -1].copy()
         flag = (gbm > self.barrier_price).all(-1)
         v[~flag] = 0
         v[flag] = np.maximum(self.strike_price - v[flag], 0)
         return v
 
-    def payoff_lookback_call(self, gbm):  # include start price in min
+    def payoff_lookback_call(self, gbm: np.ndarray) -> np.ndarray:  # include start price in min
+        """Lookback call payoff: final price less the running minimum, including the start price.
+
+        Args:
+            gbm (np.ndarray): Geometric Brownian motion paths, monitoring times last.
+
+        Returns:
+            np.ndarray: Payoff of each path.
+        """
         min_path = np.minimum(gbm.min(-1), self.start_price)
         return gbm[..., -1] - min_path
 
-    def payoff_lookback_put(self, gbm):  # include start price in max
+    def payoff_lookback_put(self, gbm: np.ndarray) -> np.ndarray:  # include start price in max
+        """Lookback put payoff: the running maximum, including the start price, less the final price.
+
+        Args:
+            gbm (np.ndarray): Geometric Brownian motion paths, monitoring times last.
+
+        Returns:
+            np.ndarray: Payoff of each path.
+        """
         max_path = np.maximum(gbm.max(-1), self.start_price)
         return max_path - gbm[..., -1]
 
-    def payoff_digital_call(self, gbm):
+    def payoff_digital_call(self, gbm: np.ndarray) -> np.ndarray:
+        """Digital call payoff: a fixed payout when the final price is at or above the strike.
+
+        Args:
+            gbm (np.ndarray): Geometric Brownian motion paths, monitoring times last.
+
+        Returns:
+            np.ndarray: Payoff of each path.
+        """
         return np.where(gbm[..., -1] >= self.strike_price, self.digital_payout, 0)
 
-    def payoff_digital_put(self, gbm):
+    def payoff_digital_put(self, gbm: np.ndarray) -> np.ndarray:
+        """Digital put payoff: a fixed payout when the final price is at or below the strike.
+
+        Args:
+            gbm (np.ndarray): Geometric Brownian motion paths, monitoring times last.
+
+        Returns:
+            np.ndarray: Payoff of each path.
+        """
         return np.where(gbm[..., -1] <= self.strike_price, self.digital_payout, 0)
 
-    def get_exact_value(self):
-        """
-        Compute the exact analytic fair price of the option in finite dimensions. Supports
+    def get_exact_value(self) -> float:
+        """Compute the exact analytic fair price of the option in finite
+        dimensions. Supports
 
         - `option='EUROPEAN'`
         - `option='ASIAN'` with `asian_mean='GEOMETRIC'` and `asian_mean_quadrature_rule='RIGHT'`
 
         Returns:
-            mean (float): Exact value of the integral.
+            float: Exact value of the integral.
         """
         if self.option == "EUROPEAN":
             denom = self.volatility * np.sqrt(self.t_final)
@@ -574,7 +948,7 @@ class FinancialOption(AbstractIntegrand):
                     np.log(self.start_price / self.strike_price)
                     + (self.interest_rate - self.volatility**2 / 2) * self.t_final
                 )
-                fp = self.start_price * norm.cdf(term1 / denom) - decay * norm.cdf(
+                fp = self.start_price * ndtr(term1 / denom) - decay * ndtr(
                     term2 / denom
                 )
             elif self.call_put == "PUT":
@@ -586,14 +960,15 @@ class FinancialOption(AbstractIntegrand):
                     np.log(self.strike_price / self.start_price)
                     - (self.interest_rate + self.volatility**2 / 2) * self.t_final
                 )
-                fp = decay * norm.cdf(term1 / denom) - self.start_price * norm.cdf(
+                fp = decay * ndtr(term1 / denom) - self.start_price * ndtr(
                     term2 / denom
                 )
         elif self.option == "ASIAN":
-            assert (
+            if not (
                 self.asian_mean == "GEOMETRIC"
                 and self.asian_mean_quadrature_rule == "RIGHT"
-            ), "exact value for Asian options only implemented for self.asian_mean=='GEOMETRIC' and self.asian_mean_quadrature_rule=='RIGHT'"
+            ):
+                raise AssertionError("exact value for Asian options only implemented for self.asian_mean=='GEOMETRIC' and self.asian_mean_quadrature_rule=='RIGHT'")
             Tbar = (1 + 1 / self.d) * self.t_final / 2
             sigmabar = self.volatility * np.sqrt((2 + 1 / self.d) / 3)
             rbar = self.interest_rate + (sigmabar**2 - self.volatility**2) / 2
@@ -611,19 +986,20 @@ class FinancialOption(AbstractIntegrand):
             )
         return fp
 
-    def get_exact_value_inf_dim(self):
-        r"""
-        Get the exact analytic fair price of the option in infinite dimensions. Supports
+    def get_exact_value_inf_dim(self) -> float:
+        r"""Get the exact analytic fair price of the option in infinite
+        dimensions. Supports
 
         - `option='ASIAN'` with `asian_mean='GEOMETRIC'`
 
         Returns:
-            mean (float): Exact value of the integral.
+            float: Exact value of the integral.
         """
         if self.option == "ASIAN":
-            assert (
+            if not (
                 self.asian_mean == "GEOMETRIC"
-            ), "get_exact_value_inf_dim for the Asian option only available for self.asian_mean=='GEOMETRIC'"
+            ):
+                raise AssertionError("get_exact_value_inf_dim for the Asian option only available for self.asian_mean=='GEOMETRIC'")
             sigma_g = self.volatility / np.sqrt(3)
             b = 1 / 2 * (self.interest_rate - 1 / 2 * sigma_g**2)
             d1 = (
@@ -634,19 +1010,32 @@ class FinancialOption(AbstractIntegrand):
             f1 = self.start_price * np.exp((b - self.interest_rate) * self.t_final)
             f2 = self.strike_price * np.exp(-self.interest_rate * self.t_final)
             if self.call_put == "CALL":
-                val = f1 * norm.cdf(d1) - f2 * norm.cdf(d2)
+                val = f1 * ndtr(d1) - f2 * ndtr(d2)
             elif self.call_put == "PUT":
-                val = f2 * norm.cdf(-d2) - f1 * norm.cdf(-d1)
+                val = f2 * ndtr(-d2) - f1 * ndtr(-d1)
         else:
             raise NotImplementedError(
                 "get_exact_value_inf_dim not implemented for option = %s" % self.option
             )
         return val
 
-    def dimension_at_level(self, level):
+    def dimension_at_level(self, level: int) -> int:
+        """Return the number of monitoring times used at a multilevel level.
+
+        Args:
+            level (int): Multilevel level index.
+
+        Returns:
+            int: Monitoring times at that level, doubling with each level.
+        """
         return self.d_coarsest * 2**level
 
     def _spawn(self, level, sampler):
+        proposal = (
+            None
+            if self.proposal is None
+            else self.proposal._spawn(sampler, sampler.d)
+        )
         return FinancialOption(
             sampler=sampler,
             option=self.option,
@@ -664,6 +1053,7 @@ class FinancialOption(AbstractIntegrand):
             barrier_in_out=self.barrier_in_out,
             barrier_price=self.barrier_price,
             digital_payout=self.digital_payout,
+            proposal=proposal,
         )
 
 
@@ -671,13 +1061,18 @@ def _eurogbmprice(S0, r, T, sigma, K):
     priceratio = K * np.exp(-r * T) / S0
     xbig = np.log(priceratio) / (sigma * np.sqrt(T)) + sigma * np.sqrt(T) / 2
     xsmall = np.log(priceratio) / (sigma * np.sqrt(T)) - sigma * np.sqrt(T) / 2
-    putprice = S0 * (priceratio * norm.cdf(xbig) - norm.cdf(xsmall))
+    putprice = S0 * (priceratio * ndtr(xbig) - ndtr(xsmall))
     callprice = putprice + S0 * (1 - priceratio)
     return callprice, putprice
 
 
 class AsianOption(FinancialOption):
-    def __init__(self, *args, **kwargs):
+    """Asian option.
+
+    Deprecated, please use :class:`FinancialOption` with ``option="ASIAN"``.
+    """
+
+    def __init__(self, *args, **kwargs) -> None:
         """Deprecated, please use FinancialOption"""
         if "option" in kwargs:
             raise ParameterError("please do not pass 'option' to AsianOption")
@@ -685,7 +1080,12 @@ class AsianOption(FinancialOption):
 
 
 class EuropeanOption(FinancialOption):
-    def __init__(self, *args, **kwargs):
+    """European option.
+
+    Deprecated, please use :class:`FinancialOption` with ``option="EUROPEAN"``.
+    """
+
+    def __init__(self, *args, **kwargs) -> None:
         """Deprecated, please use FinancialOption"""
         if "option" in kwargs:
             raise ParameterError("please do not pass 'option' to EuropeanOption")
@@ -693,7 +1093,12 @@ class EuropeanOption(FinancialOption):
 
 
 class BarrierOption(FinancialOption):
-    def __init__(self, *args, **kwargs):
+    """Barrier option.
+
+    Deprecated, please use :class:`FinancialOption` with ``option="BARRIER"``.
+    """
+
+    def __init__(self, *args, **kwargs) -> None:
         """Deprecated, please use FinancialOption"""
         if "option" in kwargs:
             raise ParameterError("please do not pass 'option' to BarrierOption")
@@ -701,7 +1106,12 @@ class BarrierOption(FinancialOption):
 
 
 class LookbackOption(FinancialOption):
-    def __init__(self, *args, **kwargs):
+    """Lookback option.
+
+    Deprecated, please use :class:`FinancialOption` with ``option="LOOKBACK"``.
+    """
+
+    def __init__(self, *args, **kwargs) -> None:
         """Deprecated, please use FinancialOption"""
         if "option" in kwargs:
             raise ParameterError("please do not pass 'option' to LookbackOption")
@@ -709,7 +1119,12 @@ class LookbackOption(FinancialOption):
 
 
 class DigitalOption(FinancialOption):
-    def __init__(self, *args, **kwargs):
+    """Digital option.
+
+    Deprecated, please use :class:`FinancialOption` with ``option="DIGITAL"``.
+    """
+
+    def __init__(self, *args, **kwargs) -> None:
         """Deprecated, please use FinancialOption"""
         if "option" in kwargs:
             raise ParameterError("please do not pass 'option' to DigitalOption")
