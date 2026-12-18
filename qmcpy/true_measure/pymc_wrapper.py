@@ -83,14 +83,13 @@ def _raise_on_unsupported_transform(rv, transform):
 def hide( ## tongue in cheek, opposite of `observe`
     model: Model,
 ) -> Model:
-    """Convert ALL observed RVs to free RVs.
+    """Drop observed likelihoods for prior sampling.
 
     Args:
         model (Model): PyMC Model
 
     Returns:
-        new_model (Model): PyMC model
-            A distinct PyMC model with all variables free.
+        Model: A copy with the same free variables and no observations.
 
     Examples:
 
@@ -105,6 +104,8 @@ def hide( ## tongue in cheek, opposite of `observe`
         ['z']
         >>> [rv.name for rv in m_new.observed_RVs]
         []
+        >>> [rv.name for rv in m_new.free_RVs]
+        ['x', 'y']
 
     """
     model = copy(model)
@@ -334,21 +335,16 @@ def transformed_conditional_icdf(
 def icdf(
         model: Model,
         vars: Union[Variable, Sequence[Variable], None] = None,
-    ) -> Union[Variable, list[Variable]]:
-    """Elemwise log-probability of the model.
-
-    On frozen models the returned graph is memoized (keyed on the arguments), so
-    repeated calls return the same object and ``compile_fn`` can reuse a compiled
-    function. Do not mutate it in place.
+    ) -> Variable:
+    """Map uniform inputs to draws via conditional inverse CDFs.
 
     Args:
         model (Model): pymc Model
-        vars (Union[Variable, Sequence[Variable], None]): list of random variables, optional
-            Compute the gradient with respect to those variables. If None, use all
-            free and observed random variables in model.
+        vars (Union[Variable, Sequence[Variable], None]): Random or value variables.
+            Defaults to all free variables, then all observed variables.
 
     Returns:
-        icdf (Union[Variable, list[Variable]]): icdf graph(s) 
+        Variable: Flattened draw in the requested order.
     """
     varlist: list[TensorVariable]
     if vars is None:
@@ -391,20 +387,16 @@ def compile_icdf(
         point_fn: bool = False,
         **compile_kwargs: Mapping,
     ) -> Union[PointFunc, Function]:
-    """Compiled log probability density function.
-
-    The function expects as input a dictionary with the same structure as self.initial_point()
+    """Compile `icdf` for one uniform array per `model.value_vars` entry, batch axis first.
 
     Args:
         model (Model): pymc Model
-        vars (Union[Variable, Sequence[Variable], None]): list of random variables or potential terms, optional
-            Compute the gradient with respect to those variables. If None, use all
-            free and observed random variables in model.
-        point_fn (bool): controls return type PointFun or Function
-        **compile_kwargs (Mapping): other compilation related options
+        vars (Union[Variable, Sequence[Variable], None]): Outputs as in `icdf`.
+        point_fn (bool): Pass arrays by value variable name in a dict if True, else positionally.
+        **compile_kwargs (Mapping): Options for `model.compile_fn`.
 
     Returns:
-        icdf (Union[PointFunc, Function]): compiled icdf function
+        Union[PointFunc, Function]: Callable returning one flat draw per row.
     """
     compile_kwargs.setdefault("on_unused_input", "ignore")
     icdf_graph = icdf(model, vars=vars)
@@ -621,7 +613,7 @@ class PyMCWrapper(AbstractTrueMeasure):
         self.unconstrained_samples = unconstrained_samples
         # remember original ordering of the model random variables because the transformations used here can reorder them
         self.rv_original_order = {ind: rv.name for ind, rv in zip(range(len(model.basic_RVs)), model.basic_RVs)}
-        self.model = hide(model) # remove observed variables so that all variables are free RVs
+        self.model = hide(model)
         if not self.unconstrained_samples:
             self.model = remove_value_transforms(copy(self.model)) # transforms are used in MCMC to sample in unconstrained (transformed) space. for QMC we get rid of this
         # potentially new ordering of the model random variables

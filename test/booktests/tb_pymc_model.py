@@ -1,9 +1,10 @@
 import unittest
+from importlib.util import find_spec
 from __init__ import BaseNotebookTest
-# from .__init__ import BaseNotebookTest # uncomment when running just this file
 
 class NotebookTests(BaseNotebookTest):
 
+    @unittest.skipUnless(find_spec("pymc") and find_spec("pytensor"), "Requires qmcpy[pymc]")
     def test_pymc_model_notebook(self):
         notebook_path, _ = self.locate_notebook("../../demos/pymc_model.ipynb")
         replacements = {
@@ -14,7 +15,14 @@ class NotebookTests(BaseNotebookTest):
             "n_samples_per_replication=2**13": "n_samples_per_replication=2**6",
             "pm.ADVI().fit(n=20000, obj_n_mc=10)": "pm.ADVI().fit(n=10, obj_n_mc=10)"
         }
-        self.run_notebook(notebook_path, replacements)
+        try:
+            self.run_notebook(notebook_path, replacements)
+        except RuntimeError as exc:
+            err = exc.__context__  # The kernel environment may differ.
+            missing = ("No module named 'pymc'", "No module named 'pytensor'")
+            if getattr(err, "ename", None) == "ModuleNotFoundError" and err.evalue in missing:
+                self.skipTest(err.evalue)
+            raise
 
 if __name__ == '__main__':
     unittest.main()

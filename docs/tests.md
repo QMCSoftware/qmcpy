@@ -124,7 +124,7 @@ Runs all doctests including Docker-dependent UMBridge and markdown validation.
 - **Use when**: Full docstring validation with Docker available
 
 #### `make doctests_minimal` (Building Block)
-Core doctests that run without optional dependencies such as PyMC, PyTorch, GPyTorch, BoTorch, and UMBridge.
+Core doctests need no PyMC or PyTensor. Python 3.14 may need PyTorch for discovery.
 - **Modules tested**: Main qmcpy modules
 - **Time**: ~5–10 seconds
 - **Note**: Usually called via `doctests_no_docker` or `doctests`; rarely used standalone
