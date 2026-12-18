@@ -294,6 +294,7 @@ doctests_minimal: ensure_artifacts
 		--ignore qmcpy/util/shift_invar_ops.py \
 		--ignore qmcpy/util/exact_gpytorch_regression_model.py \
 		--ignore qmcpy/integrand/umbridge_wrapper.py \
+		--ignore qmcpy/true_measure/pymc_wrapper.py \
 		--ignore qmcpy/integrand/hartmann6d.py \
 		--ignore qmcpy/discrete_distribution/mpmc/ \
 
@@ -318,6 +319,12 @@ doctests_botorch: ensure_artifacts
 	$(PYTHON) -m pytest $(PYTEST_XDIST) -x --cov qmcpy/ --cov-report term --cov-report json:$(DOCTEST_COV_DIR)/botorch/coverage.json --no-header --cov-append \
 		--doctest-modules qmcpy/integrand/hartmann6d.py \
 
+doctests_pymc: ensure_artifacts
+	@mkdir -p $(DOCTEST_COV_DIR)/pymc
+	COVERAGE_FILE=$(DOCTEST_COV_DIR)/pymc/.coverage \
+	$(PYTHON) -m pytest $(PYTEST_XDIST) -x --cov qmcpy/ --cov-report term --cov-report json:$(DOCTEST_COV_DIR)/pymc/coverage.json --no-header --cov-append \
+		--doctest-modules qmcpy/true_measure/pymc_wrapper.py \
+
 doctests_mpmc:
 	@mkdir -p $(DOCTEST_COV_DIR)/mpmc
 	COVERAGE_FILE=$(DOCTEST_COV_DIR)/mpmc/.coverage \
@@ -335,13 +342,16 @@ doctests_markdown:
 	@phmutest docs/*.md --replmode --log -c
 
 
-doctests_no_docker_no_mpmc: doctests_minimal doctests_torch doctests_gpytorch doctests_botorch
+# Include the PyMC examples in local aggregates when the optional stack is installed.
+PYMC_DOCTEST_TARGET := $(shell $(PYTHON) -c "from importlib.util import find_spec; print('doctests_pymc' if find_spec('pymc') and find_spec('pytensor') else '')" 2>/dev/null)
 
-doctests_no_docker: doctests_minimal doctests_torch doctests_gpytorch doctests_botorch doctests_mpmc
+doctests_no_docker_no_mpmc: doctests_minimal doctests_torch doctests_gpytorch doctests_botorch $(PYMC_DOCTEST_TARGET)
 
-doctests_no_mpmc: doctests_minimal doctests_torch doctests_gpytorch doctests_botorch doctests_umbridge
+doctests_no_docker: doctests_minimal doctests_torch doctests_gpytorch doctests_botorch $(PYMC_DOCTEST_TARGET) doctests_mpmc
 
-doctests: doctests_markdown doctests_minimal doctests_torch doctests_gpytorch doctests_botorch doctests_umbridge doctests_mpmc
+doctests_no_mpmc: doctests_minimal doctests_torch doctests_gpytorch doctests_botorch $(PYMC_DOCTEST_TARGET) doctests_umbridge
+
+doctests: doctests_markdown doctests_minimal doctests_torch doctests_gpytorch doctests_botorch $(PYMC_DOCTEST_TARGET) doctests_umbridge doctests_mpmc
 
 ##########################################################
 # Unit Tests in `test/` folder (OFFICIAL coverage)
