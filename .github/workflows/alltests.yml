@@ -120,7 +120,7 @@ jobs:
           Remove-Item -Path .coverage* -Force -ErrorAction SilentlyContinue -Confirm:$false
           Remove-Item -Path coverage.json -Force -ErrorAction SilentlyContinue -Confirm:$false
       # -----------------------------------------------------------
-      # Add 12GB swap, i.e., virtual memory (OS-specific)
+      # macOS manages swap automatically.
       # -----------------------------------------------------------
       - name: Add 12GB swap (Linux)
         if: runner.os == 'Linux'
@@ -151,13 +151,6 @@ jobs:
           echo "=== Swap after setup ==="
           swapon --show
           free -h
-
-      - name: Add 12GB swap (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          # Create and mount a temporary swapfile
-          sudo mkfile 12g /private/var/vm/tempswapfile
-          sudo chmod 600 /private/var/vm/tempswapfile
 
       - name: Configure pagefile (Windows) via CIM (12GB)
         if: runner.os == 'Windows'
@@ -594,15 +587,27 @@ jobs:
       # -----------------------------------------------------------
       # Run unittests for Python source files
       # -----------------------------------------------------------
+      # Compare cumulative compression and swap counts across the two suites.
+      - name: macOS memory before unit tests
+        if: runner.os == 'macOS'
+        run: &macos_memory |
+          sysctl hw.physicalcpu hw.memsize vm.swapusage
+          vm_stat
+
+      # --durations=20 reports the 20 slowest pytest phases (setup, call, or teardown).
       - name: Run unittests (parallel, Unix)
         if: runner.os != 'Windows'
         shell: bash -el {0}
-        run: make unittests
+        run: make unittests PYTEST_EXTRA_ARGS=--durations=20
 
       - name: Run unittests (parallel, Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: make unittests
+        run: make unittests PYTEST_EXTRA_ARGS=--durations=20
+
+      - name: macOS memory after unit tests
+        if: always() && runner.os == 'macOS'
+        run: *macos_memory
 
       # -----------------------------------------------------------
       # Upload doctest + unittest coverage BEFORE booktests wipe artifacts/
@@ -648,7 +653,7 @@ jobs:
       # -----------------------------------------------------------
       # Run unittests for Jupyter notebooks (OS-specific)
       # -----------------------------------------------------------
-      - name: Run booktests (parallel) on Linux
+      - name: Run booktests (Parsl, Unix)
         if: runner.os != 'Windows' && env.RUN_BOOKTESTS == 'true'
         shell: bash -l {0}
         run: |
@@ -659,6 +664,10 @@ jobs:
         run: |
           # Serial execution is slower but much more stable on Windows notebooks.
           make booktests_parallel_pytest PYTEST_XDIST="" PYTEST="-m 'not slow'"
+
+      - name: macOS memory after notebook tests
+        if: always() && runner.os == 'macOS' && env.RUN_BOOKTESTS == 'true'
+        run: *macos_memory
 
       # -----------------------------------------------------------
       # Upload coverage to Codecov

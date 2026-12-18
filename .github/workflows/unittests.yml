@@ -128,12 +128,6 @@ jobs:
           swapon --show
           free -h
 
-      - name: Add 12GB swap (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          sudo mkfile 12g /private/var/vm/tempswapfile
-          sudo chmod 600 /private/var/vm/tempswapfile
-
       - name: Configure pagefile (Windows) via CIM (12GB)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -262,15 +256,16 @@ jobs:
       # -----------------------------------------------------------
       # Run unittests for Python source files
       # -----------------------------------------------------------
+      # --durations=20 reports the 20 slowest pytest phases (setup, call, or teardown).
       - name: Run unittests (parallel, Unix)
         if: runner.os != 'Windows'
         shell: bash -el {0}
-        run: make unittests
+        run: make unittests PYTEST_EXTRA_ARGS=--durations=20
 
       - name: Run unittests (parallel, Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: make unittests
+        run: make unittests PYTEST_EXTRA_ARGS=--durations=20
 
   # Exercise the supported 3.9 floor without the `test` extra's Python 3.10+
   # dependencies. First verify the built wheel as a user would install it;

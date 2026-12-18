@@ -346,6 +346,8 @@ doctests: doctests_markdown doctests_minimal doctests_torch doctests_gpytorch do
 ##########################################################
 # Unit Tests in `test/` folder (OFFICIAL coverage)
 ##########################################################
+# To report the 20 slowest pytest phases (setup, call, or teardown), run
+#   make unittests PYTEST_EXTRA_ARGS=--durations=20
 unittests: ensure_artifacts
 	@mkdir -p $(UNIT_COV_DIR)
 	@COVERAGE_FILE=$(UNIT_COV_DIR)/.coverage \
