@@ -43,11 +43,13 @@ Journal of Open Source Software, 11(117), 9705, 2026.
 https://doi.org/10.21105/joss.09705
 ~~~
 
+<!-- software citation: written by make qmcpy_bib -->
 ~~~
 Sou-Cheng T. Choi, Fred J. Hickernell, Aadit Jain, Jagadeeswaran Rathinavel, Pieterjan Robbe, and Aleksei G. Sorokin,
 QMCPy: A Quasi-Monte Carlo Python Library. 2026.
 https://qmcsoftware.github.io/QMCSoftware/
 ~~~
+<!-- end of software citation -->
 
 We maintain a list of [publications on the development and use of QMCPy](https://qmcpy.org/publications/) as well as a [list of select references upon which QMCPy was built](https://qmcsoftware.github.io/QMCSoftware/community/#select-references).
 
