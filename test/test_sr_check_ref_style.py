@@ -70,17 +70,35 @@ class TestCheckRefStyle(unittest.TestCase):
                              [("cell 1, line 1", "undefined-citation")])
 
     def test_fenced_refs(self):
-        sample = "~~~markdown\n## References\n~~~example\n[1] Example, 2024.\n~~~\n"
+        self._check_hidden_refs("~~~markdown\n## References\n~~~example\n[1] Example, 2024.\n~~~\n")
+
+    def test_html_comments(self):
+        self._check_hidden_refs("\n<!--\n## References\n[1] Hidden, 2024.\n-->", "<!-- [9] --> ")
+
+    def _check_hidden_refs(self, sample, prefix=""):
         with tempfile.TemporaryDirectory() as directory:
             for suffix, check in ((".md", check_markdown_file), (".ipynb", check_notebook_file)):
                 path = Path(directory) / ("example" + suffix)
                 for prose, expected in (("", []), ("See [1].\n", ["undefined-citation"])):
                     with self.subTest(suffix=suffix, prose=prose):
-                        text = prose + sample
+                        text = prefix + prose + sample
                         if suffix == ".ipynb":
                             text = json.dumps({"cells": [{"cell_type": "markdown", "source": text}]})
                         path.write_text(text, encoding="utf-8")
-                        self.assertEqual([category for _, category, _ in check(path)], expected)
+                        findings = check(path)
+                        self.assertEqual([cat for _, cat, _ in findings], expected)
+                        if expected:
+                            self.assertIn("[1]", findings[0][2])
+
+    def test_split_refs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "demo.ipynb")
+            sources = ["See [1, 2].", "## References", "[1] A, 2024.", ["[2] B, 2025."],
+                       "## Next\n[3] is undefined."]
+            cells = [{"cell_type": "markdown", "source": s} for s in sources]
+            path.write_text(json.dumps({"cells": cells}), encoding="utf-8")
+            self.assertEqual([(loc, cat) for loc, cat, _ in check_notebook_file(path)],
+                             [("cell 4, line 2", "undefined-citation")])
 
     def test_demo_references(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -163,7 +181,8 @@ class TestCheckRefStyle(unittest.TestCase):
             for as_string in (False, True):
                 with self.subTest(as_string=as_string):
                     sample = "```markdown\n$[2]$ Example, 2024.\n```\n"
-                    prose = "See $[1]$.\n\n## References\n\n$[1]$ A. Author, Example, 2024.\n"
+                    prose = ("Keep `$[2]$`, ``$[3]$`` and <!-- $[4]$ -->. See $[1]$.\n\n"
+                             "## References\n\n$[1]$ A. Author, Example, 2024.\n")
                     text = prose + sample
                     source = text if as_string else list(text)  # Split even the citation markers.
                     notebook = {"cells": [{"cell_type": "markdown", "source": source}]}

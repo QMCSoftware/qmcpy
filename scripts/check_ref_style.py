@@ -13,7 +13,7 @@ Scope, and what is deliberately excluded:
   ``docs/AGENTS.md``, ``docs/CONTRIBUTING.md``, ``docs/community.md``,
   ``docs/demos/``, ``docs/paper/``); checking a generated copy would just
   duplicate (or, once it drifts, contradict) findings from its source.
-* ``demos/**/*.ipynb`` markdown cells.
+* ``demos/**/*.ipynb`` Markdown cells, including multi-cell bibliographies.
 * ``paper/paper.md`` and every ``*.bib`` file are OUT OF SCOPE on purpose:
   that paper is built by Pandoc from BibTeX keys (``[@key]``) resolved
   against ``paper/paper.bib`` under a citation-style-language template, a
@@ -46,8 +46,8 @@ this script cannot reliably parse):
 
 * ``**References**`` / ``References`` (bare header line) -> ``References:``
   in docstrings.
-* ``$[N]$`` -> ``[N]`` in markdown / notebooks (strips a LaTeX math-mode
-  wrapper around an otherwise correct bracket number). Fenced examples are preserved.
+* ``$[N]$`` -> ``[N]`` in Markdown and notebooks, preserving inline code,
+  fenced examples and HTML comments.
 
 Usage:
     python scripts/check_ref_style.py [PATH ...] [--strict] [--fix] [--quiet]
@@ -241,7 +241,8 @@ def _fix_lines(lines, is_docstring):
     """Apply only the unambiguous fixes; return (new_lines, changed)."""
     changed = False
     new_lines = list(lines)
-    for i, line in enumerate(lines if is_docstring else _mask_fences(lines)):
+    visible = lines if is_docstring else _mask_fences(lines)
+    for i, line in enumerate(lines):
         stripped = line.rstrip("\n")
         newline_suffix = line[len(stripped):]
         fixed = stripped
@@ -253,7 +254,8 @@ def _fix_lines(lines, is_docstring):
                 fixed = f"{leading_ws}**{body[2:-2]}:**"
             else:
                 fixed = f"{leading_ws}{body}:"
-        fixed = re.sub(r"\$\[(\d+)\]\$", r"[\1]", fixed)
+        fixed = re.sub(r"\$(\[\d+\])\$",
+                       lambda m: m[1] if visible[i].startswith(m[0], m.start()) else m[0], fixed)
         if fixed != stripped:
             new_lines[i] = fixed + newline_suffix
             changed = True
@@ -300,20 +302,28 @@ _CODE_FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 
 
 def _mask_fences(lines):
-    """Blank fenced examples while preserving source line numbers."""
+    """Mask code and HTML comments without shifting visible text."""
     masked = []
-    fence = None
+    fence = end = None
     for line in lines:
         match = _CODE_FENCE.match(line)
         if fence is not None:
             if match and match.group(1).startswith(fence) and not line[match.end():].strip():
                 fence = None
             masked.append("")
-        elif match:
+        elif match and end is None:
             fence = match.group(1)
             masked.append("")
         else:
-            masked.append(line)
+            visible, start = list(line), 0
+            for token in re.finditer(r"<!--|-->|`+", line):
+                if end is None and token[0] != "-->":
+                    end = "-->" if token[0] == "<!--" else token[0]
+                    start = token.start()
+                elif token[0] == end:
+                    visible[start:token.end()] = " " * (token.end() - start)
+                    end = None
+            masked.append("".join(visible[:start] if end else visible))
     return masked
 
 
@@ -402,7 +412,13 @@ def fix_python_file(path):
 
 
 def check_markdown_file(path):
-    lines = _mask_fences(path.read_text(encoding="utf-8").splitlines(keepends=True))
+    return _check_markdown(path, [path.read_text(encoding="utf-8").splitlines(keepends=True)])
+
+
+def _check_markdown(path, blocks):
+    """Only sections span cells. Code, comments and math end at cell boundaries."""
+    blocks = [_mask_fences(block) for block in blocks]
+    lines = [line for block in blocks for line in block]
     findings = []
     sections = _find_sections_in_lines(lines, is_docstring=False)
     for section in sections:
@@ -410,7 +426,8 @@ def check_markdown_file(path):
 
     definitions = [pair for s in sections for pair in _bracket_entries(s)]
     definition_linenos = {lineno for lineno, _ in definitions}
-    scan_lines = [(i + 1, l) for i, l in _strip_math(lines) if (i + 1) not in definition_linenos]
+    prose = (line for block in blocks for _, line in _strip_math(block))
+    scan_lines = [(i, line) for i, line in enumerate(prose, 1) if i not in definition_linenos]
     findings.extend(_citation_key_findings(scan_lines, definitions))
     return findings
 
@@ -463,22 +480,12 @@ def validate_markdown_notebooks(paths):
 
 def check_notebook_file(path):
     notebook = json.loads(path.read_text(encoding="utf-8"))
-    findings, definitions, scan_lines = [], [], []
+    blocks, locations = [], []
     for idx, cell in _notebook_markdown_cells(notebook):
-        # A Markdown fence ends at the cell boundary.
-        lines = _mask_fences(_notebook_source_lines(cell))
-        defined_lines = set()
-        for section in _find_sections_in_lines(lines, is_docstring=False):
-            for lineno, cat, detail in _check_section(path, section):
-                findings.append((f"cell {idx}, line {lineno}", cat, detail))
-            for lineno, number in _bracket_entries(section):
-                defined_lines.add(lineno)
-                definitions.append((f"cell {idx}, line {lineno}", number))
-        scan_lines.extend(
-            (f"cell {idx}, line {i + 1}", line) for i, line in _strip_math(lines) if i + 1 not in defined_lines
-        )
-    findings.extend(_citation_key_findings(scan_lines, definitions))
-    return findings
+        lines = _notebook_source_lines(cell)
+        blocks.append(lines)
+        locations.extend(f"cell {idx}, line {i}" for i in range(1, len(lines) + 1))
+    return [(locations[n - 1], cat, detail) for n, cat, detail in _check_markdown(path, blocks)]
 
 
 def fix_notebook_file(path):

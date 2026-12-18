@@ -59,6 +59,8 @@ def check_notebook_file(path):
             raise ValueError(f"cell {idx} must be an object")
         if cell.get("cell_type") != "code":
             continue
+        if type(cell.get("execution_count")) not in (int, type(None)):
+            raise ValueError(f"cell {idx} execution_count must be an integer or null")
         source = cell.get("source")
         if "source" in cell and not (
             isinstance(source, str)

@@ -38,6 +38,7 @@ class TestCheckNotebookExecution(unittest.TestCase):
     def test_invalid_code_fields(self):
         valid = {"cell_type": "code", "source": ["1"], "outputs": [], "execution_count": 1}
         invalid_fields = (
+            {"execution_count": True},
             {"outputs": None},
             {"outputs": [None]},
             {"source": None},
