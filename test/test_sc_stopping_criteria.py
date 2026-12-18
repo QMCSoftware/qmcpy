@@ -36,6 +36,7 @@ from qmcpy import (
     CubQMCMLCont,
     CubQMCNetG,
     CubQMCRepStudentT,
+    CustomFun,
     DigitalNetB2,
     FinancialOption,
     Halton,
@@ -46,6 +47,7 @@ from qmcpy import (
     PFGPCI,
     SensitivityIndices,
     SobolIndices,
+    Uniform,
 )
 from qmcpy.util import (
     DistributionCompatibilityError,
@@ -892,6 +894,19 @@ class TestMLStoppingCriteria(unittest.TestCase):
     def _qmc_financial_option(self):
         return FinancialOption(Lattice(replications=32, seed=7), start_price=30, strike_price=30)
 
+    def test_capped_rmse(self):
+        for stages, tol in [(1, 0.42), (3, 0.01)]:
+            with self.subTest(stages=stages):
+                f = FinancialOption(Lattice(replications=8, seed=7), strike_price=30)
+                rule = CubMLQMCCont(f, rmse_tol=tol, n_tols=stages, n_init=16, n_limit=1024)
+                with self.assertWarns(MaxSamplesWarning):
+                    _, data = rule.integrate()
+                self.assertLessEqual(data.n_total, rule.n_limit)
+                expected = rule._rmse(data)
+                self.assertGreater(expected, tol)
+                self.assertAlmostEqual(data.rmse_estimate, expected)
+                self.assertAlmostEqual(data.iteration_history["rmse_estimate"][-1], expected)
+
     def test_raise_dist_compat_error(self):
         cases = [
             ("CubMCML", CubMCML, Lattice(seed=7)),
@@ -1021,7 +1036,9 @@ class TestCubMLMCBiasConvergencePaths(unittest.TestCase):
         fo = FinancialOption(IIDStdUniform(seed=7), start_price=30, strike_price=30)
         sc = CubMLMCCont(fo, rmse_tol=0.001, n_limit=2**10)
         with self.assertWarns(MaxSamplesWarning):
-            sc.integrate()
+            _, data = sc.integrate()
+        self.assertEqual(data.iteration_history["rmse_tol"][-1], sc.target_rmse_tol)
+        self.assertEqual(data.iteration_history["rmse_estimate"][-1], data.rmse_estimate)
 
     def test_cub_mlqmc_bad_mean_level_reps(self):
         """_validate_resume raises ParameterError if mean_level_reps has wrong shape."""
@@ -2242,19 +2259,30 @@ class TestResumeFeature(unittest.TestCase):
             for _SC, _TM in zip([CubMLMCCont, CubMLQMCCont], [IIDStdUniform(2, seed=7), DigitalNetB2(2, replications=8, seed=7)]):
                 with self.subTest(stopping_criterion=_SC.__name__, resume_tol=resume_tol):
                     f = FinancialOption(_TM)
-                    _, old = _SC(f, abs_tol=.1, levels_min=2, levels_max=5).integrate()
+                    initial = _SC(f, abs_tol=.1, levels_min=2, levels_max=5)
+                    _, old = initial.integrate()
                     old_rows = len(old.iteration_history)
+                    first_tol = initial.inflate ** (initial.n_tols - 1) * old.rmse_tol
+                    self.assertAlmostEqual(old.iteration_history["rmse_tol"][0], first_tol)
                     if "rmse_estimate" in old.iteration_history._columns.keys() or hasattr(old, "rmse_estimate"):
                         if "rmse_estimate" in old.iteration_history._columns:
                             del old.iteration_history._columns["rmse_estimate"] # absent in histories saved on develop
                         if hasattr(old, "rmse_estimate"):
                             del old.rmse_estimate # absent in data saved on develop
+                        cols = old.iteration_history.visible_columns
+                        old.iteration_history.visible_columns = tuple(c for c in cols if c != "rmse_estimate")
                         rule = _SC(f, abs_tol=resume_tol, levels_min=2, levels_max=5)
-                        _, new = rule.integrate(resume=old)
+                        rule.trace_iterations = True
+                        with redirect_stdout(io.StringIO()) as live:
+                            _, new = rule.integrate(resume=old)
                         history = new.iteration_history
+                        self.assertEqual(history["rmse_tol"][old_rows], old.rmse_tol)
                         self.assertFalse(hasattr(old, "rmse_estimate"))
                         if resume_tol < .1:
                             self.assertGreater(new.n_total, old.n_total)
+                            self.assertAlmostEqual(history["rmse_estimate"][-1], new.rmse_estimate)
+                            for log in (live.getvalue(), rule.format_iteration_log(printed_only=False)):
+                                self.assertIn("rmse_estimate", log.splitlines()[0])
                         else:
                             self.assertEqual(new.n_total, old.n_total)
                             self.assertAlmostEqual(new.solution, old.solution)
@@ -2377,6 +2405,19 @@ class TestResumeValidationHelpers(unittest.TestCase):
 ########################################################################
 class TestDiagnosticsOptionalColumns(unittest.TestCase):
     """Tests for optional columns and edge-case paths in diagnostics helpers."""
+
+    def test_relative_index(self):
+        for cls, reps, n in [(CubQMCNetG, None, 1024), (CubQMCRepStudentT, 8, 8)]:
+            with self.subTest(rule=cls.__name__):
+                u = Uniform(DigitalNetB2(1, seed=7, replications=reps))
+                f = CustomFun(u, lambda x: np.stack([1000 + x[..., 0], .1*x[..., 0]**4]), (2,))
+                rule = cls(f, abs_tol=0, rel_tol=1e-4, n_init=n, n_limit=n * (reps or 1))
+                with self.assertWarns(MaxSamplesWarning):
+                    _, data = rule.integrate()
+                np.testing.assert_array_equal(data.comb_flags, [True, False])
+                self.assertEqual(data.iteration_history["non_conv_ind"][-1], 1)
+                lines = rule.format_iteration_log().splitlines()
+                self.assertEqual(lines[-1].split()[lines[0].split().index("non_conv_ind")], "1")
 
     def _make_logger(self, verbose=False, print_live=True):
         sc = type(

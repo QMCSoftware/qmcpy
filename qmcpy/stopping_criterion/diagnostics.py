@@ -37,16 +37,21 @@ _ITERATION_HISTORY_COLUMNS = (
 
 _ERROR_FIELDS = ["bound_diff", "comb_bound_diff", "bound_half_width", "rmse_estimate"]
 
-def _get_nonconvergent_index(data: Data) -> int:
-    cond = lambda data, col: hasattr(data, col) and getattr(data, col) is not None
-    some_error = np.stack([getattr(data, err_col) for err_col in ["bound_diff", "comb_bound_diff", "bound_half_width", "rmse_estimate"] if cond(data, err_col)])
-    tols = np.array([getattr(data, tol_col) for tol_col in ["abs_tol", "rmse_tol"] if hasattr(data, tol_col) and getattr(data, tol_col) is not None])
-    if tols.size == 0:
-        tols = np.ones_like(some_error) # no tolrances found, fill with dummy values
-    max_errors = np.max(some_error, 0) # reduce to flat error vector
-    max_tol = np.max(tols)
-    max_tol = np.where(max_tol == 0, 1e-6, max_tol) # avoid divide by zero
-    return int(np.argmax(max_errors/max_tol)) # get the relevant index to display
+
+def _get_nonconvergent_index(data: Data, sc: AbstractStoppingCriterion) -> int:
+    """Rank combined outputs by interval width relative to the solver's allowance."""
+    width = getattr(data, "comb_bound_diff", None)
+    if width is None or np.size(width) == 1:
+        return 0
+    width = width.ravel()
+    invalid = ~np.isfinite(width)
+    if invalid.any():
+        return int(invalid.argmax())
+    tols = sc.abs_tols.ravel(), sc.rel_tols.ravel()
+    allowed = sc.error_fun(data.comb_bound_low.ravel(), *tols) + sc.error_fun(data.comb_bound_high.ravel(), *tols)
+    ratio = np.divide(width, allowed, out=np.where(width == 0, 0.0, np.inf), where=allowed > 0)
+    return int(np.argmax(ratio))
+
 
 class _IterationHistoryTable(object):
     """Column-oriented storage for iteration trace rows."""
@@ -198,14 +203,8 @@ def _fill_data_from_stopping_criterion(data, stopping_criterion):
         setattr(data, "abs_tol",
             getattr(stopping_criterion, "abs_tol")
         )
-    if hasattr(stopping_criterion, "rmse_tol"):
-        setattr(data, "rmse_tol",
-            getattr(
-                stopping_criterion,
-                "target_rmse_tol",
-                getattr(stopping_criterion, "rmse_tol"),
-            )
-        )
+    if getattr(data, "rmse_tol", None) is None and hasattr(stopping_criterion, "rmse_tol"):
+        data.rmse_tol = stopping_criterion.rmse_tol
     for attr in _ERROR_FIELDS:
         if getattr(data, attr, None) is None and hasattr(stopping_criterion, attr):
             setattr(data, attr, getattr(stopping_criterion, attr))
@@ -222,7 +221,7 @@ def _visible_columns_from_row(row, include_n_min=False):
         visible_columns.append("bound_half_width")
     if row["bias_estimate"] is not None:
         visible_columns.append("bias_estimate")
-    if row["rmse_estimate"] is not None:
+    if row["rmse_estimate"] is not None or row["rmse_tol"] is not None:
         visible_columns.append("rmse_estimate")
     if row["rmse_tol"] is not None:
         visible_columns.append("rmse_tol")
@@ -706,6 +705,9 @@ class _IterationTraceLogger(object):
             return
         self.history = _IterationHistoryTable(resume_history)
         self.visible_columns = getattr(resume_history, "visible_columns", None)
+        # Older continuation histories lack the RMSE column needed by later rows.
+        if self.visible_columns and "rmse_tol" in self.visible_columns and "rmse_estimate" not in self.visible_columns:
+            self.visible_columns = None
         self.history.context = _history_context_from_stopping_criterion(
             self.stopping_criterion
         )
@@ -727,7 +729,7 @@ class _IterationTraceLogger(object):
         Returns:
             None
         """
-        data.non_conv_ind = _get_nonconvergent_index(data)
+        data.non_conv_ind = _get_nonconvergent_index(data, self.stopping_criterion)
         current_signature = self._state_signature(data)
         if (
             self.pending_resume_signature is not None

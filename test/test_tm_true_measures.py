@@ -9,6 +9,7 @@ from qmcpy import (
     GeometricBrownianMotion,
     Halton,
     IIDStdUniform,
+    ImportanceSampling,
     JohnsonsSU,
     Kumaraswamy,
     Lattice,
@@ -748,19 +749,26 @@ class TestUniform(unittest.TestCase):
         assert_sample_mean_and_covariance(uniform)
 
     def test_flipped_bounds_raise(self):
-        for lower_bound, upper_bound in [([1], [0]),]:
+        for lower_bound, upper_bound in [(1, 0), ([1], [0])]:
             with self.subTest(
                 lower_bound=lower_bound, upper_bound=upper_bound
             ):
                 with self.assertRaisesRegex(
                     ParameterError,
-                    "upper bound must be strictly greater than lower bound",
+                    "upper bound must be greater than or equal to lower bound",
                 ):
                     Uniform(
                         IIDStdUniform(1, seed=7),
                         lower_bound=lower_bound,
                         upper_bound=upper_bound,
                     )
+
+    def test_fixed_coordinate(self):
+        sampler = DigitalNetB2(2, seed=7)
+        target = Uniform(sampler, [0, .5], [1, .5])
+        np.testing.assert_array_equal(target(8)[:, 1], .5)
+        with self.assertRaisesRegex(ParameterError, "density"):
+            ImportanceSampling(target, Uniform(sampler))(8, return_weights=True)
 
     def test_bounds_must_be_finite(self):
         for lower_bound, upper_bound in [

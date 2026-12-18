@@ -401,8 +401,8 @@ class TestCustomVector(unittest.TestCase):
         def uniform():
             return Uniform(DigitalNetB2(1, seed=7))
         self.uniform = uniform
-        self.seeded_net = partial(DigitalNetB2, seed=7)
-        self.inner = "qmcpy.integrand.custom_fun.DigitalNetB2"
+        # Zero means and unit variances make correlation equal to covariance.
+        self.box = np.array([[0., 0., 1., 1., -.5], [0., 0., 1., 1., .5]])
 
         # compute bounds on combinations
         def bound_fun(ymin,ymax):
@@ -414,8 +414,7 @@ class TestCustomVector(unittest.TestCase):
             # if mean_ub > 0 and mean_lb < 0, then mean = 0 value gives the maximum for variance.
             # if they are both the same sign, then use the one with minimum magnitude (closest to zero) to get the upper bound
             # in any case, the variance cannot be negative, so take maximum with 0
-            var0_ub = np.max(ymax[2] - np.minimum(np.square(mean0_lb), np.square(mean0_ub)) * np.where(mean0_ub * mean0_lb < 0, 0, 1), 0)
-            var1_ub = np.max(ymax[3] - np.minimum(np.square(mean1_lb), np.square(mean1_ub)) * np.where(mean1_ub * mean1_lb < 0, 0, 1), 0)
+            var0_ub, var1_ub = np.maximum(ymax[2:4] - np.clip(0, ymin[:2], ymax[:2])**2, 0)
             # here take the combination with minimum value, giving the upper bound
             cov_ub = ymax[4] - np.min(np.array([mean0_lb * mean1_lb,
                                                 mean0_lb * mean1_ub,
@@ -425,16 +424,16 @@ class TestCustomVector(unittest.TestCase):
             # lower bound explanation
             # use mean in interval with maximum magnitude to get the lower bound
             # in any case, the variance cannot be negative, so take maximum with 0
-            var0_lb = np.max(ymin[2] - np.maximum(np.square(mean0_lb), np.square(mean0_ub)), 0)
-            var1_lb = np.max(ymin[3] - np.maximum(np.square(mean1_lb), np.square(mean1_ub)), 0)
+            var0_lb, var1_lb = np.maximum(ymin[2:4] - np.maximum(ymin[:2]**2, ymax[:2]**2), 0)
             # here take the combination with maximum value, giving the lower bound
-            cov_lb = ymax[4] - np.max(np.array([mean0_lb * mean1_lb,
+            cov_lb = ymin[4] - np.max(np.array([mean0_lb * mean1_lb,
                                                 mean0_lb * mean1_ub,
                                                 mean0_ub * mean1_lb,
                                                 mean0_ub * mean1_ub]))
 
-            corr_ub = cov_ub/np.sqrt(var0_lb*var1_lb)
-            corr_lb = cov_lb/np.sqrt(var0_ub*var1_ub)
+            den_lo, den_hi = np.sqrt(var0_lb*var1_lb), np.sqrt(var0_ub*var1_ub)
+            corr_lb = cov_lb / (den_lo if cov_lb < 0 else den_hi) if den_lo else -1.
+            corr_ub = cov_ub / (den_lo if cov_ub > 0 else den_hi) if den_lo else 1.
             lower_bounds = np.stack([mean0_lb, var1_lb, corr_lb]) # return subset to test case of d_indv != d_comb
             upper_bounds = np.stack([mean0_ub, var1_ub, corr_ub]) # return subset to test case of d_indv != d_comb
             return lower_bounds, upper_bounds
@@ -446,10 +445,14 @@ class TestCustomVector(unittest.TestCase):
             return mean0
         self.comb_func2 = comb_func2
 
+    def _sampled(self, *args, **kwargs):
+        with self.assertWarnsRegex(UserWarning, "sampling `comb_fun`.*approximate"):
+            return CustomFun(*args, **kwargs)
+
     def test_construction(self):
         """ tests for initialization of CustomFunc where comb_func is supplied
         """
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "dimension_comb"):
             CustomFun(self.true_measure, self.integrands,
                     dimension_indv=(5,),
                     comb_fun=self.comb_func,
@@ -457,12 +460,10 @@ class TestCustomVector(unittest.TestCase):
                     bound_fun=self.bound_fun)
 
     def test_spawn(self):
-        integrand = CustomFun(self.true_measure, self.integrands,
-                        dimension_indv=(5,),
-                        comb_fun=self.comb_func,
-                        dimension_comb=(3,),
-                        bound_fun=self.bound_fun)
-        spawned = integrand.spawn(np.arange(5))
+        with self.assertWarnsRegex(UserWarning, "`comb_fun` is ignored"):
+            f = CustomFun(self.true_measure, self.integrands, (5,), dimension_comb=(3,),
+                          comb_fun=self.comb_func, bound_fun=self.bound_fun)
+            spawned = f.spawn(np.arange(5))
         self.assertIsInstance(spawned, list)
         self.assertEqual(len(spawned), 5)
 
@@ -473,37 +474,23 @@ class TestCustomVector(unittest.TestCase):
                                     dimension_indv=(5,),
                                     dimension_comb=(3,),
                                     bound_fun=self.bound_fun)
-        integrand_approx_bounds = CustomFun(self.true_measure, self.integrands,
+        integrand_approx_bounds = self._sampled(self.true_measure, self.integrands,
                                     dimension_indv=(5,),
                                     comb_fun=self.comb_func,
                                     dimension_comb=(3,))
-        integrands = integrand_exact_bounds(2**20)
-        n_replications = integrands.shape[1]
-        means = integrands.mean(-1)
-        mean = means.mean(-1)
-        err = means.std(-1)/np.sqrt(n_replications-1)
-        integrands_lb = mean - err
-        integrands_ub = mean + err
-        exact_bounds_lb, exact_bounds_ub = integrand_exact_bounds.bound_fun(integrands_lb, integrands_ub)
-        approx_bounds_lb, approx_bounds_ub = integrand_approx_bounds.bound_fun(integrands_lb, integrands_ub)
-
-        np.testing.assert_allclose(exact_bounds_lb, approx_bounds_lb, atol=1e-5)
-        np.testing.assert_allclose(exact_bounds_ub, approx_bounds_ub, atol=1e-5)
+        exact = integrand_exact_bounds.bound_fun(*self.box)
+        np.testing.assert_array_equal(exact, self.comb_func(self.box))
+        sampled = integrand_approx_bounds.bound_fun(*self.box)
+        np.testing.assert_array_equal(sampled, integrand_approx_bounds.bound_fun(*self.box))
+        np.testing.assert_allclose(sampled, exact, atol=1 / integrand_approx_bounds.comb_fun_n_samples)
 
     def test_raises_on_bad_comb_fun(self):
-        integrand_approx_bounds = CustomFun(self.true_measure, self.integrands,
+        integrand_approx_bounds = self._sampled(self.true_measure, self.integrands,
                                             dimension_indv=(5,),
                                             comb_fun=self.bad_comb_func,
                                             dimension_comb=(3,))
-        integrands = integrand_approx_bounds(2**20)
-        n_replications = integrands.shape[1]
-        means = integrands.mean(-1)
-        mean = means.mean(-1)
-        err = means.std(-1)/np.sqrt(n_replications-1)
-        integrands_lb = mean - err
-        integrands_ub = mean + err
         with self.assertRaisesRegex(ValueError, ".*output shape.*"):
-            _, _ = integrand_approx_bounds.bound_fun(integrands_lb, integrands_ub)
+            integrand_approx_bounds.bound_fun(*self.box)
 
     def test_dependency_fun_default(self):
         """
@@ -515,7 +502,7 @@ class TestCustomVector(unittest.TestCase):
             f = CustomFun(self.uniform(), g, dimension_indv=(2,), dimension_comb=(2,),
                             bound_fun=lambda lo, hi: (lo[::-1], hi[::-1]), dependency=dep)
 
-            with self.subTest(dep=dep):
+            with self.subTest(default=dep is None):
                 result, data = CubQMCNetG(f, abs_tol=1e-6, n_limit=2**17).integrate()
                 self.assertTrue(data.comb_flags.all())
                 np.testing.assert_allclose(result, np.array([1.0, np.exp(1)-1]))
@@ -532,7 +519,7 @@ class TestCustomVector(unittest.TestCase):
         np.testing.assert_allclose(results, np.array([0,1,0]), 1e-4, 1e-4)
 
         # same with default bound fun
-        integrand = CustomFun(self.true_measure_e2e, self.integrands,
+        integrand = self._sampled(self.true_measure_e2e, self.integrands,
                         dimension_indv=(5,),
                         dimension_comb=(3,),
                         comb_fun=self.comb_func)
@@ -541,8 +528,8 @@ class TestCustomVector(unittest.TestCase):
         self.assertEqual(data.comb_bounds_heuristic, True)
         np.testing.assert_allclose(results, np.array([0,1,0]), 1e-4, 1e-4)
 
-        # test case with dimension_comb=()
-        integrand = CustomFun(self.true_measure_e2e, self.integrands,
+        # test case with dimension_comb=(1,)
+        integrand = self._sampled(self.true_measure_e2e, self.integrands,
                         dimension_indv=(5,),
                         comb_fun=self.comb_func2,
                         dimension_comb=(1,),
@@ -553,7 +540,7 @@ class TestCustomVector(unittest.TestCase):
         np.testing.assert_allclose(results, np.array([0]), 1e-4, 1e-4)
 
         # test case with dimension_indv=(2,2)
-        integrand = CustomFun(self.true_measure_matrix, self.matrix_integrands,
+        integrand = self._sampled(self.true_measure_matrix, self.matrix_integrands,
                         dimension_indv=(2,2),
                         comb_fun=self.trace_comb_func,
                         dimension_comb=(),
@@ -564,7 +551,7 @@ class TestCustomVector(unittest.TestCase):
         np.testing.assert_allclose(results, 0, 1e-4, 1e-4)
 
         # test case with dimension_indv=()
-        integrand = CustomFun(self.true_measure_scalar, self.scalar_integrands,
+        integrand = self._sampled(self.true_measure_scalar, self.scalar_integrands,
                         dimension_indv=(),
                         comb_fun=self.scalar_comb_func,
                         dimension_comb=(),

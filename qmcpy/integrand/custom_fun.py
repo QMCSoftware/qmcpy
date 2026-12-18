@@ -119,12 +119,11 @@ class CustomFun(AbstractIntegrand):
             dependency (Union[None, Callable[[np.ndarray], np.ndarray]]): Function defining how convergence of combined integrands is
                 related to convergence of the underlying integrands. See `AbstractIntegrand.dependency`
             comb_fun (Union[None, Callable[[np.ndarray], np.ndarray]]): A function combining individual solutions from `g`
-                into quantities of interest. StoppingCriteria use this to check convergence if `dimension_indv != dimension_comb` and
-                `bound_fun` is not given.
+                to estimate bounds when `bound_fun` is omitted.
                 Default is identity function.
                 Inputs to this function has shape [num_samples, *dimension_indv]
                 Outputs should have shape [num_samples, *dimension_comb]
-            comb_fun_n_samples (int): Number of samples used when sampling `comb_fun` to derive bounds on itegrands.
+            comb_fun_n_samples (int): Sample count for `comb_fun` bounds.
 
                 - When `parallel = 0` or `parallel = 1` then function evaluation is done in serial fashion.
                 - `parallel > 1` specifies the number of processes used by `multiprocessing.Pool` or `multiprocessing.pool.ThreadPool`.
@@ -134,23 +133,24 @@ class CustomFun(AbstractIntegrand):
 
         Notes:
             For `parallel > 1` do *not* set `g` to be anonymous function (i.e.
-            a `lambda` function).  
-            When using `comb_fun` to compute approximate bounds for combined integrals, a warning is raised alerting that the bound is approximate.
-            In addition, the data object carries a flag `data.comb_bounds_heuristic` indicating whether the bounds are exact or approximate.
+            a `lambda` function).
+            Sampling `comb_fun` with a digital net derived from the sampler seed can miss extrema.
+            A warning and `data.comb_bounds_heuristic=True` signal heuristic convergence.
 
             Example:
+                >>> import warnings
                 >>> import qmcpy as qp
                 >>> def comb_func(ys):
                 ...     # simple case to test shapes of combined integrals
                 ...     mean0 = ys[:,[0]]
                 ...     return mean0
 
-                >>> integrand = qp.CustomFun(qp.Gaussian(qp.DigitalNetB2(1)),
-                ...                g = lambda x: x.T,
-                ...                dimension_indv=(1,),
-                ...                comb_fun=comb_func,
-                ...                dimension_comb=(1,),
-                ...                )
+                >>> with warnings.catch_warnings(record=True) as caught:
+                ...     warnings.simplefilter("always", UserWarning)
+                ...     integrand = qp.CustomFun(qp.Gaussian(qp.DigitalNetB2(1, seed=7)), lambda x: x.T,
+                ...                              dimension_indv=(1,), comb_fun=comb_func, dimension_comb=(1,))
+                >>> print(caught[0].message)
+                CustomFun: bounds derived by sampling `comb_fun` are approximate and may miss extrema.
                 >>> sr = qp.CubQMCDigitalNetB2G(integrand, 1e-5, 1e-5)
                 >>> results, data = sr.integrate()
                 >>> data.comb_bounds_heuristic
@@ -165,17 +165,14 @@ class CustomFun(AbstractIntegrand):
         self._comb_func = comb_fun
         self._bound_fun = bound_fun
         self.comb_bounds_heuristic = False
-        if (comb_fun is not None):
-            if (bound_fun is not None):
-                # `comb_fun` is not used - warn user about actual behavior
-                warn("CustomFun: both `comb_fun` and `bound_fun` were specified. `comb_fun` is ignored when specifying `bound_fun`")
-            else:
-                # `comb_fun` is used - warn about bounds found by sampling
-                warn("CustomFun: bounds derived by sampling `comb_fun` are approximate and generally tighter than those found by propogating bounds using a proper `bound_fun`.")
         if comb_fun is None and bound_fun is None:
             dimension_comb = dimension_indv
         elif dimension_comb is None:
             raise ValueError("output dimension `dimension_comb` must be specified for non identity `bound_fun` or `comb_fun`")
+        elif comb_fun is not None and bound_fun is not None:
+            warn("CustomFun: `comb_fun` is ignored when `bound_fun` is specified.", stacklevel=2)
+        elif comb_fun is not None:
+            warn("CustomFun: bounds derived by sampling `comb_fun` are approximate and may miss extrema.", stacklevel=2)
         self._dependency_fun = dependency
         super(CustomFun, self).__init__(
             dimension_indv=dimension_indv,
@@ -213,7 +210,9 @@ class CustomFun(AbstractIntegrand):
             self.comb_bounds_heuristic = True
             # TODO: allow specifying tolerance, stopping criteria etc?
             # sample in the space [bound_low, bound_high]^N to find approximate bounds
-            uniform_sampler = Uniform(DigitalNetB2(np.prod(self.d_indv)), bound_low.ravel(), bound_high.ravel())
+            # Repeat the net without advancing the sampler or its spawn counter.
+            seed = np.random.SeedSequence(self.discrete_distrib._base_seed.generate_state(4))
+            uniform_sampler = Uniform(DigitalNetB2(bound_low.size, seed=seed), bound_low.ravel(), bound_high.ravel())
             uniform_samples: np.ndarray = uniform_sampler(self.comb_fun_n_samples, return_weights=False)
             # uniform_samples.shape == [num_samples, dimension_indv]
             comb_samples = self._comb_func(uniform_samples.reshape(self.comb_fun_n_samples, *self.d_indv)) # [num_samples, *dimension_comb]

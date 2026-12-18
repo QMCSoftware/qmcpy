@@ -189,7 +189,8 @@ class CubMLQMCCont(AbstractCubMLQMC):
                 additional ladder steps are needed.
 
         Returns:
-            tuple: ``(solution, data)``.
+            tuple: ``(solution, data)``. History uses the stage RMSE tolerance or the saved tolerance on resume.
+                ``data.rmse_estimate`` uses the latest samples even at the sample limit.
         """
         self._active_t_start = t_start = time()
         self._active_trace = trace = self._make_trace_logger()
@@ -198,7 +199,6 @@ class CubMLQMCCont(AbstractCubMLQMC):
             data = self._prepare_resume_data(resume, self._validate_resume, self._restore_resume_state)
             if data is not None:
                 step_tol = max(getattr(data, 'rmse_tol', self.target_rmse_tol), self.target_rmse_tol)
-                data.rmse_tol = step_tol
                 self._set_elapsed_time(data, 0.0, resume_provenance=resume_provenance)
                 trace.resume(data, step_value=int(data.levels))
                 if step_tol <= self.target_rmse_tol:
@@ -281,7 +281,7 @@ class CubMLQMCCont(AbstractCubMLQMC):
         trace = getattr(self, "_active_trace", None) if trace is None else trace
         update_data_fn = self.update_data if update_data_fn is None else update_data_fn
         snapshots = [] if snapshots is None else snapshots
-        # self.theta = self.theta_init
+        data.rmse_tol = step_tol
         if not skip_level_reset:
             data.levels = int(self.levels_min + 1)
 
@@ -289,29 +289,23 @@ class CubMLQMCCont(AbstractCubMLQMC):
         while not converged:
             # Ensure that we have samples on the finest level
             update_data_fn(data)
+            self._update_theta(data, step_tol)
+            data.rmse_estimate = self._rmse(data)
             if t_start is not None:
                 self._set_elapsed_time(
                     data, time() - t_start, resume_provenance=resume_provenance
                 )
             if trace is not None:
-                data.rmse_tol = step_tol
-                data.rmse_estimate = self._rmse(data)
                 trace.iteration(data, step_value=int(data.levels))
             if record_snapshots:
-                data.rmse_tol = step_tol
                 snapshots.append(copy.deepcopy(data))
             if stop_condition is not None and stop_condition(data):
                 return True
-            self._update_theta(data, step_tol)
 
             while self._varest(data) > (1 - self.theta) * step_tol**2:
                 efficient_level = np.argmax(data.var_cost_ratio_level[: data.levels])
-                data.eval_level[efficient_level] = True
-
-                # Check if over sample budget
-                total_next_samples = (
-                    self.replications * data.eval_level * data.n_level * 2
-                ).sum()
+                # Queue the batch only if it fits.
+                total_next_samples = self.replications * data.n_level[efficient_level] * 2
                 if (data.n_total + total_next_samples) > self.n_limit:
                     warning_s = """
                     Already generated %d samples.
@@ -325,24 +319,23 @@ class CubMLQMCCont(AbstractCubMLQMC):
                     warnings.warn(warning_s, MaxSamplesWarning)
                     return
 
+                data.eval_level[efficient_level] = True
                 update_data_fn(data)
+                self._update_theta(data, step_tol)
+                data.rmse_estimate = self._rmse(data)
                 if t_start is not None:
                     self._set_elapsed_time(
                         data, time() - t_start, resume_provenance=resume_provenance
                     )
                 if trace is not None:
-                    data.rmse_tol = step_tol
                     trace.iteration(data, step_value=int(data.levels))
                 if record_snapshots:
-                    data.rmse_tol = step_tol
                     snapshots.append(copy.deepcopy(data))
                 if stop_condition is not None and stop_condition(data):
                     return True
-                self._update_theta(data, step_tol)
 
             # Check for convergence
-            data.rmse_estimate = self._rmse(data)
-            converged = self._rmse(data) < step_tol
+            converged = data.rmse_estimate < step_tol
             if not converged:
                 if data.levels == self.levels_max:
                     warnings.warn(

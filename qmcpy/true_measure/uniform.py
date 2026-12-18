@@ -1,4 +1,3 @@
-from warnings import warn
 from ..discrete_distribution.abstract_discrete_distribution import (
     AbstractDiscreteDistribution,
 )
@@ -13,6 +12,9 @@ import numpy as np
 class Uniform(AbstractTrueMeasure):
     r"""Uniform distribution, see
     [https://en.wikipedia.org/wiki/Continuous_uniform_distribution](https://en.wikipedia.org/wiki/Continuous_uniform_distribution).
+
+    Equal bounds fix a coordinate. Without a full-dimensional density,
+    requesting weights raises `ParameterError`.
 
     Examples:
         >>> true_measure = Uniform(DigitalNetB2(2,seed=7),lower_bound=[0,.5],upper_bound=[2,3])
@@ -86,7 +88,7 @@ class Uniform(AbstractTrueMeasure):
         self.delta = self.b - self.a
         if np.any(self.delta < 0):
             raise ParameterError(
-                "upper bound must be strictly greater than lower bound"
+                "upper bound must be greater than or equal to lower bound"
             )
         mean = (self.a + self.b) / 2
         variance = self.delta**2 / 12
@@ -114,10 +116,8 @@ class Uniform(AbstractTrueMeasure):
         return bounds * self.delta[:, None] + self.a[:, None]
 
     def _weight(self, x):
-        if np.any(self.delta < 0):
-            warn(
-                "Uniform: found equal upper and lower bounds: weight calculation diverges"
-            )
+        if np.any(self.delta == 0):
+            raise ParameterError("Uniform with equal bounds has no full-dimensional density")
         in_support = np.all((self.a <= x) & (x <= self.b), axis=-1)
         return np.where(in_support, self.inv_delta_prod, 0.0)
 
