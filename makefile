@@ -391,6 +391,7 @@ check_colab_notebooks_smoke:  # slower; executes bootstrap + a few cells of ever
 refresh_notebooks refresh_notebooks_changed compare_notebook_outputs:
 	@$(PYTHON) -m scripts.refresh_notebooks \
 		$(if $(filter refresh_notebooks_changed,$@),--changed) \
+		$(if $(JOBS),--jobs "$(JOBS)") \
 		$(if $(filter compare_notebook_outputs,$@),--compare $(if $(filter 1,$(DETAILS)),--details),$(if $(filter 1,$(RUN)),--run)) \
 		$(if $(NOTEBOOK),--notebook "$(NOTEBOOK)") $(if $(NOTEBOOK_BASE),--base "$(NOTEBOOK_BASE)")
 
@@ -773,6 +774,11 @@ update_pep8_badge:
 FORMAT_PATH ?= .
 MARKDOWN_UNWRAP_PATH ?= $(FORMAT_PATH)
 
+# Only an explicit `make format REFRESH=1` may execute notebooks.
+ifneq ($(origin REFRESH),command line)
+override REFRESH := 0
+endif
+
 RULE := ==========================================================================
 RULE2 := $(subst =,-,$(RULE))
 
@@ -812,6 +818,8 @@ format:
 	@echo "> fix_docstring_indent"
 	@$(MAKE) fix_docstring_indent
 	@echo
+	@echo "> refresh_notebooks_changed"
+	@time $(MAKE) refresh_notebooks_changed RUN=$(if $(filter 1,$(REFRESH)),1,0)
 	@echo
 	@echo
 	@echo "make format: done -- a 'clean' line for every step means nothing changed"

@@ -256,18 +256,27 @@ Every enabled notebook, grouped by its Colab bootstrap pattern family (regenerat
 
 ### Refreshing and comparing demo outputs
 
-Start with a preview. The selection includes untracked demos. Review the list before adding `RUN=1`. Only run trusted notebooks. Their cells can install packages, launch Docker containers, remove files or run long benchmarks.
+Preview the selection with `make refresh_notebooks` or `make refresh_notebooks_changed`. The list includes untracked demos. Review it before adding `RUN=1`. Only run trusted notebooks. Their cells can install packages, launch Docker containers, remove files or run long benchmarks.
+
+`make format` ends with a preview of changed notebooks and their execution counts. To run them after formatting, use `make format REFRESH=1` or `make format REFRESH=1 JOBS=4`. Only an explicit `REFRESH=1` on the make command line enables execution during formatting. `make check` never invokes the refresh runner.
 
 ```bash
-make refresh_notebooks
-make refresh_notebooks_changed
+make refresh_notebooks RUN=1
+make refresh_notebooks_changed RUN=1
+make refresh_notebooks RUN=1 JOBS=4
 make refresh_notebooks NOTEBOOK=demos/quickstart.ipynb RUN=1
 make compare_notebook_outputs
 ```
 
+Both refresh targets run up to two kernels by default. Set `JOBS=1` for serial execution or increase it if memory permits. With `n` available logical CPUs, the limit is `max(1, n - 1)`. Each kernel requests one thread from common numerical libraries. Notebook code and Docker can start additional workers.
+
+Cells run in order. Notebooks in the same demo subfolder run in sequence. UM-Bridge and ParslFest demos run separately because they share Docker ports or run the notebook test suite. ParslFest can delete or overwrite files in its `output/` folder. Bulk refreshes exclude generated notebooks there. The runner reports elapsed times and returns a nonzero status if any notebook fails.
+
 Use `make refresh_notebooks_changed RUN=1` to run the changed demos with their original sample sizes. Selection starts at the merge base with the fetched `origin/develop`, falling back to local `develop`. Override the branch with `NOTEBOOK_BASE=...`.
 
-Each demo runs in its own directory in a fresh Python kernel using the test dependencies and any packages the demo requires. The default timeout is 1,800 seconds per cell. To change it, use `python -m scripts.refresh_notebooks --notebook demos/quickstart.ipynb --timeout 600 --run`. Successful runs update saved counts and outputs in place. A failed run leaves that notebook intact and returns a nonzero status. Other notebooks and external side effects are independent.
+Each demo runs in its own directory in a fresh Python kernel using the test dependencies and any packages the demo requires. The default timeout is 1,800 seconds per cell. To change it, use `python -m scripts.refresh_notebooks --notebook demos/quickstart.ipynb --timeout 600 --run`. Successful runs update counts and outputs in place, combining adjacent messages on the same output stream to keep diffs small. A failed run leaves that notebook intact. External side effects can persist.
+
+The refresh checks each new PNG against the Git index (normally `HEAD`) first, then the previous working copy. It reuses the first image with identical dimensions and RGBA pixels to keep compression and metadata changes out of the diff.
 
 The preview reports missing and out-of-order execution counts. A refresh checks that the kernel numbers nonempty code cells consecutively from 1, skipping an unnumbered standard Colab setup cell. It refuses to save an unexpected count or any change to cell source, including seeds, prose and citations.
 

@@ -5,9 +5,12 @@ from contextlib import redirect_stderr, redirect_stdout
 from importlib.util import find_spec
 from io import BytesIO, StringIO
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
+from threading import Barrier
 import unittest
 from unittest.mock import patch
 
@@ -41,6 +44,25 @@ class TestRefreshNotebooks(unittest.TestCase):
         git("add", ".")
         git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "base")
         removed.unlink()
+
+    @unittest.skipUnless(shutil.which("make"), "requires make")
+    def test_format(self):
+        shutil.copy(Path(__file__).resolve().parents[1] / "makefile", self.root)
+
+        def dry_run(*args):
+            return subprocess.check_output(
+                ["make", "-n", "PYTHON=python", *args], cwd=self.root, text=True,
+                env=dict(os.environ, RUN="1", REFRESH="1"),
+            )
+
+        preview = dry_run("format", "RUN=1")
+        self.assertIn("scripts.refresh_notebooks", preview)
+        self.assertIn("--changed", preview)
+        self.assertNotIn("--run", preview)
+        run = dry_run("format", "REFRESH=1", "JOBS=4")
+        self.assertIn("--run", run)
+        self.assertIn('--jobs "4"', run)
+        self.assertNotIn("scripts.refresh_notebooks", dry_run("check", "REFRESH=1"))
 
     def test_changed(self):
         self._commit()
@@ -141,6 +163,54 @@ class TestRefreshNotebooks(unittest.TestCase):
                 self.assertEqual(refresh.main(["--run"]), 1)
         self.assertEqual(self.path.read_bytes(), before)
 
+    @patch.object(refresh, "_cpu_budget", return_value=2)
+    def test_parallel(self, _):
+        other = self.path.with_name("other.ipynb")
+        other.write_bytes(self.path.read_bytes())
+        before = self.path.read_bytes()
+        ready = Barrier(2, timeout=5)
+
+        def execute(path, raw, timeout):
+            ready.wait()
+            if path == self.path:
+                raise TimeoutError("timeout")
+            result = json.loads(raw)
+            result["cells"][0]["execution_count"] = 1
+            return result
+
+        with patch.object(refresh, "_select", return_value=[self.path, other]), \
+                patch.object(refresh, "_execute", execute), redirect_stdout(StringIO()) as output, \
+                redirect_stderr(StringIO()) as errors:
+            self.assertEqual(refresh.main(["--run"]), 1)
+        self.assertIn("2 notebook(s), 1 changed, 1 failed", output.getvalue())
+        self.assertIn(f"{self.path.name}: timeout", errors.getvalue())
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertFalse(refresh._order_issues(json.loads(other.read_bytes())["cells"]))
+
+    @patch.object(refresh, "_cpu_budget", return_value=2)
+    def test_shared_jobs(self, _):
+        demos = self.root / "demos"
+        data = [demos / "portfolio" / name for name in ("data.ipynb", "plot.ipynb")]
+        docker = [demos / "umbridge.ipynb", demos / "talk" / "beam.ipynb"]
+        benchmark = self.root / refresh.PARSLFEST / "01_sequential.ipynb"
+        generated = benchmark.parent / "output" / "01_sequential_output.ipynb"
+        disabled = {p.relative_to(self.root).as_posix(): "Need Umbridge" for p in docker}
+        with patch.object(refresh, "_select", return_value=docker + data + [benchmark, generated]), \
+                patch.object(refresh, "load_json", return_value={"disabled": disabled}), \
+                patch.object(refresh, "_refresh_group", return_value=(0, 0)) as run, \
+                redirect_stdout(StringIO()) as output:
+            self.assertEqual(refresh.main(["--run", "--jobs", "99"]), 0)
+        self.assertIn("up to 2 notebook(s)", output.getvalue())
+        self.assertEqual([call.args[0] for call in run.call_args_list], [data, docker + [benchmark]])
+
+    def test_jobs(self):
+        for count, budget in [(None, 1), (1, 1), (2, 1), (16, 15)]:
+            with patch.object(refresh.os, "process_cpu_count", return_value=count, create=True):
+                self.assertEqual(refresh._cpu_budget(), budget)
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit) as error:
+            refresh.main(["--jobs", "0", "--run"])
+        self.assertEqual(error.exception.code, 2)
+
     def test_concurrent_edit(self):
         def edit(path, raw, timeout):
             path.write_bytes(b"new edit")
@@ -170,12 +240,13 @@ class TestRefreshNotebooks(unittest.TestCase):
             self.assertEqual(cell.outputs, [])
             cell.execution_count = index
             if store_history:
-                cell.outputs.append(nbformat.v4.new_output("stream", name="stdout", text="2\n"))
+                cell.outputs.extend(nbformat.v4.new_output("stream", name="stdout", text=s) for s in ("2", "\n"))
 
         with patch("nbclient.NotebookClient") as client:
             client.return_value.execute_cell.side_effect = run
             self.assertTrue(refresh._refresh(self.path, 10))
             self.assertEqual(client.return_value.execute_cell.call_count, 2)
+            self.assertEqual(client.return_value.setup_kernel.call_args.kwargs["env"]["OMP_NUM_THREADS"], "1")
         saved = json.loads(self.path.read_bytes())
         self.assertEqual([c["execution_count"] for c in saved["cells"] if c["cell_type"] == "code"], [None, 1, None])
         for i, (cell, original) in enumerate(zip(saved["cells"], cells)):
@@ -183,6 +254,13 @@ class TestRefreshNotebooks(unittest.TestCase):
             self.assertEqual(cell["metadata"], original["metadata"])
             self.assertEqual(list(refresh._text(cell)), ["2"] if i == 1 else [])
         self.assertEqual(saved["metadata"], self.original["metadata"])
+
+    def test_streams(self):
+        out = {"output_type": "stream", "name": "stdout", "text": "part"}
+        err = dict(out, name="stderr", text="warning")
+        plot = {"output_type": "display_data", "data": {}}
+        outputs = [out.copy(), out, err, out, plot, out]
+        self.assertEqual(list(refresh._join_streams(outputs)), [dict(out, text="partpart"), err, out, plot, out])
 
     @unittest.skipUnless(find_spec("PIL"), "requires Pillow")
     def test_plots(self):
@@ -200,3 +278,16 @@ class TestRefreshNotebooks(unittest.TestCase):
         self.assertNotEqual(old, new[0])
         refresh._reuse_plots([{}, old, old], new)
         self.assertEqual(new, [old, plot("blue", 9)])
+
+        # Even if a previous refresh already saved the new encoding, prefer Git's.
+        self._commit()
+        cell = self.original["cells"][0]
+        cell["outputs"] = [old, old, old]
+        self.path.write_text(json.dumps(self.original), encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        cell["outputs"] = [plot("red", 9), plot("blue", 0), old]
+        self.path.write_text(json.dumps(self.original), encoding="utf-8")
+        new = [plot("red", 9), plot("blue", 9), plot("green", 9)]
+        refresh._reuse_plots(cell["outputs"], new, refresh._indexed_plots(self.path)[0])
+        self.assertEqual(new, [old, plot("blue", 0), plot("green", 9)])
+        self.assertEqual(refresh._indexed_plots(self.path.with_name("untracked.ipynb")), {})

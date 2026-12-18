@@ -4,27 +4,41 @@ from __future__ import annotations
 import argparse
 from base64 import b64decode
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from difflib import unified_diff
 from io import BytesIO
-from itertools import islice, zip_longest
+from itertools import groupby, islice, zip_longest
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
+from time import perf_counter
 
 from scripts.check_colab_notebooks import (
-    BOOTSTRAP_CELL_MARKER, REPO_ROOT, cell_source_text, is_discoverable_notebook,
+    BOOTSTRAP_CELL_MARKER, DEFAULT_MANIFEST, REPO_ROOT, cell_source_text, is_discoverable_notebook, load_json,
+)
+
+PARSLFEST = Path("demos/talk_paper_demos/Parslfest_2025")
+_KERNEL_WARNING = re.compile(
+    r"(?m)^(?:[A-Za-z]:)?[\\/][^:\r\n]*[\\/]ipykernel_\d+[\\/](\d+\.py):(\d+)(?=: [\w.]*Warning:)"
 )
 
 
-def _git(*args):
-    return subprocess.check_output(["git", *args], cwd=REPO_ROOT)
+def _cpu_budget():
+    """Leave one logical CPU free where possible."""
+    count = getattr(os, "process_cpu_count", os.cpu_count)() or 1
+    return max(1, count - 1)
 
 
-def _select(notebook, base):
-    """Select existing demos, including untracked files but excluding ignored files."""
+def _git(*args, stderr=None):
+    return subprocess.check_output(["git", *args], cwd=REPO_ROOT, stderr=stderr)
+
+
+def _select(notebook, base, *, skipped=None):
+    """Select existing demos and optionally record UM-Bridge demos omitted from bulk runs."""
     def paths(*args):
         names = _git(*args, "-z", "--", "demos").split(b"\0")
         return {REPO_ROOT / os.fsdecode(name) for name in names if name.endswith(b".ipynb")}
@@ -41,6 +55,12 @@ def _select(notebook, base):
         selected = {target}
     if base:
         selected &= paths("diff", "--name-only", base) | untracked
+    if skipped is not None and not notebook:
+        for name, reason in load_json(DEFAULT_MANIFEST)["disabled"].items():
+            path = REPO_ROOT / name
+            if path in selected and "umbridge" in reason.lower().replace("-", ""):
+                skipped.append(name)
+                selected.remove(path)
     return sorted(selected)
 
 
@@ -70,8 +90,18 @@ def _images(outputs, mime):
     return [o["data"] for o in outputs if mime in o.get("data", {})]
 
 
-def _reuse_plots(old, new):
-    """Avoid PNG churn when only compression or embedded metadata changed."""
+def _indexed_plots(path):
+    """Read Git's working-tree baseline once, matching cells by ID or position."""
+    try:
+        name = path.relative_to(REPO_ROOT).as_posix()
+        cells = json.loads(_git("show", f":{name}", stderr=subprocess.DEVNULL))["cells"]
+        return {c.get("id", i): _images(c.get("outputs", ()), "image/png") for i, c in enumerate(cells)}
+    except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}  # Untracked notebook or unreadable baseline.
+
+
+def _reuse_plots(old, new, indexed=()):
+    """Prefer Git's PNG, then the local copy, when dimensions and RGBA pixels match."""
     def pixels(value):
         from PIL import Image
 
@@ -79,12 +109,56 @@ def _reuse_plots(old, new):
             return image.size, image.convert("RGBA").tobytes()
 
     mime = "image/png"
-    for previous, current in zip(_images(old, mime), _images(new, mime)):
-        try:
-            if previous[mime] != current[mime] and pixels(previous[mime]) == pixels(current[mime]):
-                current[mime] = previous[mime]
-        except (ImportError, OSError, ValueError):
-            continue  # Keep the new plot if comparison is unavailable.
+    saved = zip_longest(indexed, _images(old, mime))
+    for current, candidates in zip(_images(new, mime), saved):
+        decoded = None
+        for previous in candidates:
+            if previous is None:
+                continue
+            if previous[mime] == current[mime]:
+                break
+            try:
+                if decoded is None:
+                    decoded = pixels(current[mime])
+                if pixels(previous[mime]) == decoded:
+                    current[mime] = previous[mime]
+                    break
+            except (ImportError, OSError, TypeError, ValueError):
+                continue  # Try the next copy if comparison is unavailable.
+
+
+def _join_streams(outputs):
+    """Join adjacent print fragments without moving text past a plot or warning."""
+    for name, group in groupby(outputs, lambda out: out.get("name")):
+        if name in ("stdout", "stderr"):
+            first = next(group)
+            first["text"] += "".join(out["text"] for out in group)
+            yield first
+        else:
+            yield from group
+
+
+def _clean_streams(cells):
+    """Join stream fragments and point kernel warnings to the cell defining the code."""
+    try:
+        from ipykernel.compiler import get_file_name
+    except ImportError:  # The kernel may run in another environment.
+        get_file_name = None
+
+    sources = {}
+
+    def location(match):
+        return f"Cell In[{sources.get(match[1], '?')}], line {match[2]}"
+
+    for cell in cells:
+        if cell.cell_type != "code":
+            continue
+        if get_file_name and cell.execution_count is not None:
+            sources[Path(get_file_name(cell.source)).name] = cell.execution_count
+        cell.outputs = list(_join_streams(cell.outputs))
+        for output in cell.outputs:
+            if output.get("name") == "stderr":
+                output["text"] = _KERNEL_WARNING.sub(location, output["text"])
 
 
 def _execute(path, raw, timeout):
@@ -95,6 +169,11 @@ def _execute(path, raw, timeout):
     original = json.loads(raw)
     if original.get("nbformat") != 4:
         raise ValueError("expected a version 4 notebook")
+    # Cell IDs are valid only from format 4.5. Save repairs only after a full run.
+    if original["nbformat_minor"] < 5 and any("id" in c for c in original["cells"]):
+        for cell in original["cells"]:
+            cell.pop("id", None)
+        raw = json.dumps(original).encode()
     nb = nbformat.reads(raw.decode("utf-8"), as_version=4)
     nbformat.validate(nb)
     nb.metadata.pop("widgets", None)
@@ -102,8 +181,24 @@ def _execute(path, raw, timeout):
         nb, kernel_name="python3", timeout=timeout, record_timing=False, force_raise_errors=True,
     )
     env = os.environ.copy()
+    # Keep each kernel from starting another full set of numerical workers.
+    for key in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
+                "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS", "BLIS_NUM_THREADS"):
+        env[key] = "1"
+    if path.parent == REPO_ROOT / PARSLFEST:
+        workers = env.get("PARSL_MAX_WORKERS", "2")
+        requested = int(workers) if workers.isdecimal() else 2
+        env["PARSL_MAX_WORKERS"] = str(max(1, min(_cpu_budget(), requested)))
     env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(REPO_ROOT), env.get("PYTHONPATH"))))
+    # Forward the selected demo's checkpoint to the terminal, never auto-confirm it.
+    async def confirm(**_):
+        request = await client.kc.get_stdin_msg(timeout=min(timeout, 10))
+        client.kc.input(input(request["content"]["prompt"] + " "))
+
     expected = _expected_counts(nb.cells)
+    checkpoints = {i for i in expected if nb.cells[i].source.partition("#")[0].strip() == "qp.util.stop_notebook()"}
+    if checkpoints and not sys.stdin.isatty():
+        raise RuntimeError("stop_notebook() needs an interactive terminal. Run this demo individually with NOTEBOOK=...")
     with client.setup_kernel(cwd=str(path.parent), env=env):
         for i, cell in enumerate(nb.cells):
             if cell.cell_type != "code":
@@ -112,17 +207,23 @@ def _execute(path, raw, timeout):
             cell.execution_count, cell.outputs = None, []
             if not cell.source.strip():
                 continue
+            if checkpoints:
+                client.kc.allow_stdin = i in checkpoints
+                client.on_cell_complete = confirm if i in checkpoints else None
             client.execute_cell(cell, i, store_history=i in expected)
             if i not in expected:
                 cell.execution_count = None
             elif cell.execution_count != expected[i]:
                 raise ValueError(f"cell {i} ran as {cell.execution_count}, expected {expected[i]}")
     client.set_widgets_metadata()
+    # Later cells can update a display by its original output index.
+    _clean_streams(nb.cells)
     nbformat.validate(nb)
     executed = json.loads(nbformat.writes(nb))
-    for old, new in zip(original["cells"], executed["cells"]):
+    indexed = _indexed_plots(path)
+    for i, (old, new) in enumerate(zip(original["cells"], executed["cells"])):
         if old["cell_type"] == "code":
-            _reuse_plots(old["outputs"], new["outputs"])
+            _reuse_plots(old["outputs"], new["outputs"], indexed.get(old.get("id", i), ()))
             old["execution_count"] = new["execution_count"]
             old["outputs"] = new["outputs"]
         old["metadata"].pop("execution", None)
@@ -156,6 +257,48 @@ def _refresh(path, timeout):
     finally:
         temp.unlink(missing_ok=True)
     return True
+
+
+def _refresh_group(paths, timeout):
+    """Run related notebooks in order, continuing after individual failures."""
+    changed = failed = 0
+    for path in paths:
+        name = path.relative_to(REPO_ROOT)
+        print(f"Running {name}", flush=True)
+        start = perf_counter()
+        try:
+            changed += _refresh(path, timeout)
+            print(f"Finished {name} in {perf_counter() - start:.1f}s", flush=True)
+        except Exception as exc:
+            failed += 1
+            print(f"{name}: {exc}", file=sys.stderr)
+    return changed, failed
+
+
+def _run(paths, timeout, jobs):
+    """Let independent kernels execute concurrently, keeping shared outputs ordered."""
+    jobs = min(jobs, _cpu_budget(), len(paths))
+    if not paths:
+        return 0, 0
+    print(f"Running up to {jobs} notebook(s) at a time")
+    if jobs == 1:
+        return _refresh_group(paths, timeout)
+    groups, serial = {}, []
+    # UM-Bridge uses shared Docker ports and its own workers. ParslFest
+    # cleans shared artifacts and launches the whole notebook test suite.
+    disabled = load_json(DEFAULT_MANIFEST)["disabled"]
+    for path in paths:
+        if path.parent == REPO_ROOT / PARSLFEST or path.relative_to(REPO_ROOT).as_posix() in disabled:
+            serial.append(path)
+        else:
+            key = path if path.parent == REPO_ROOT / "demos" else path.parent
+            groups.setdefault(key, []).append(path)
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        results = list(pool.map(lambda group: _refresh_group(group, timeout), groups.values()))
+    if serial:
+        results.append(_refresh_group(serial, timeout))
+    changed, failed = zip(*results)
+    return sum(changed), sum(failed)
 
 
 def _text(cell):
@@ -268,10 +411,13 @@ def main(argv=None):
     parser.add_argument("--changed", action="store_true", help="select changes since the branch point")
     parser.add_argument("--base", help="comparison ref (default HEAD, or origin/develop for --changed)")
     parser.add_argument("--timeout", type=int, default=1800, help="seconds per cell (default 1800)")
-    parser.add_argument("--notebook", help="restrict to one path under demos/")
+    parser.add_argument("--jobs", type=int, default=2, help="concurrent kernels (default 2, capped at CPUs minus one)")
+    parser.add_argument("--notebook", help="run or preview one demo, including UM-Bridge demos skipped in bulk")
     args = parser.parse_args(argv)
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
+    if args.jobs <= 0:
+        parser.error("--jobs must be positive")
     if args.base and not (args.changed or args.compare):
         parser.error("--base requires --changed or --compare")
     if args.details and not args.compare:
@@ -286,19 +432,31 @@ def main(argv=None):
             ref = args.base or "HEAD"
             base = _git("rev-parse", "--verify", ref).decode().strip()
         # An explicit comparison can reveal order issues even in a file identical to HEAD.
-        paths = _select(args.notebook, base if args.changed or not args.notebook else None)
+        skipped = []
+        paths = _select(args.notebook, base if args.changed or not args.notebook else None,
+                        skipped=None if args.compare else skipped)
+        if not args.notebook and not args.compare:
+            # The sequential benchmark deletes its generated notebook copies.
+            paths = [p for p in paths if p.parent != REPO_ROOT / PARSLFEST / "output"]
     except (subprocess.CalledProcessError, ValueError) as exc:
         parser.error(str(exc))
-    changed = failed = order_issues = 0
+    if skipped:
+        print("Skipping UM-Bridge demos in bulk (use NOTEBOOK=<path> for an individual run):")
+        for name in skipped:
+            print(f"  {name}")
+    if args.run:
+        start = perf_counter()
+        changed, failed = _run(paths, args.timeout, args.jobs)
+        print(f"{len(paths)} notebook(s), {changed} changed, {failed} failed, "
+              f"{len(skipped)} skipped in {perf_counter() - start:.1f}s")
+        return int(bool(failed))
+    failed = order_issues = 0
     rows = []
     for path in paths:
         name = path.relative_to(REPO_ROOT)
         try:
             if args.compare:
                 rows.append((path, *_compare(path, base, args.details or bool(args.notebook))))
-            elif args.run:
-                print(f"Running {name}", flush=True)
-                changed += _refresh(path, args.timeout)
             else:
                 issues = _order_issues(json.loads(path.read_bytes())["cells"])
                 order_issues += len(issues)
@@ -309,11 +467,9 @@ def main(argv=None):
     if args.compare:
         label = f"the merge base with `{ref}`" if args.changed else f"`{ref}`"
         _report(rows, base, label, failed)
-    elif args.run:
-        print(f"{len(paths)} notebook(s), {changed} changed, {failed} failed")
     else:
-        print(f"{len(paths)} notebook(s) selected. Execution count issues found: {order_issues}. "
-              "Preview only. Add RUN=1 to make or --run to Python to execute.")
+        print(f"{len(paths)} notebook(s) selected, {len(skipped)} skipped. Execution count issues found: {order_issues}. "
+              "Preview only. Use RUN=1 on the refresh target or --run with Python to execute.")
     return int(bool(failed))
 
 

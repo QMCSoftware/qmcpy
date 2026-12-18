@@ -5,17 +5,20 @@ rm -fr demos/.ipynb_checkpoints/*checkpoint.ipynb && \
 		if echo "$nb" | grep -q "Parslfest_2025"; then \
 			continue; \
 		fi; \
+		if echo "$base" | grep -q "tmp" || echo "$base" | grep -q "^sc_"; then \
+			continue; \
+		fi; \
 		if ! ls test/booktests/tb_"$test_base".py > /dev/null 2>&1; then \
 			echo "    Missing test for: $nb -> Expected: test/booktests/tb_$test_base.py"; \
 		fi; \
 	done
-Total notebooks:        44
-Total test files:       41
+Total notebooks:        56
+Total test files:       53
 
 Generating missing booktest files...
-cd test/booktests/ && python generate_test.py --check-missing
+cd test/booktests/ && /Users/terrya/miniconda3/envs/qmcpy/bin/python generate_test.py --check-missing
 No missing test files found.
-rm -fr test/booktests/.ipynb_checkpoints/ .pytest_cache/ .ruff_cache/ __pycache__/ */__pycache__/ */*/__pycache__/ raw.githubusercontent.com/ */raw.githubusercontent.com/ */*/raw.githubusercontent.com/ site/ build/ .pdm-build/ artifacts/logs/ artifacts/booktests/ */*/logs/ */*/runinfo/ 
+rm -fr test/booktests/.ipynb_checkpoints/ .pytest_cache/ .ruff_cache/ __pycache__/ */__pycache__/ */*/__pycache__/ raw.githubusercontent.com/ */raw.githubusercontent.com/ */*/raw.githubusercontent.com/ site/ build/ .pdm-build/ artifacts/logs/ artifacts/booktests/ */*/logs/ */*/runinfo/
 chmod +x scripts/find_local_only_folders.sh > /dev/null 2>&1
 for f in ; do \
 		rm -f "$f"; > /dev/null 2>&1; \
@@ -25,119 +28,159 @@ Notebook tests with Parsl
 cd test/booktests/ && \
 	rm -fr *.eps *.jpg *.pdf *.png *.part *.txt *.log && rm -fr logs && rm -fr runinfo prob_failure_gp_ci_plots && \
 	PYTHONWARNINGS="ignore::UserWarning,ignore::DeprecationWarning,ignore::FutureWarning,ignore::ImportWarning" \
-	python parsl_test_runner.py  -v --failfast && \
-	cd ../.. 
+	/Users/terrya/miniconda3/envs/qmcpy/bin/python parsl_test_runner.py  -v --failfast && \
+	cd ../..
 Parsl configuration loaded successfully.
-Found 41 test modules to execute in parallel...
+Found 53 test modules to execute in parallel...
 All tests submitted to Parsl executor...
-[1/41] tb_elliptic_pde: PASSED
-tb_elliptic_pde ...     Memory used: 0.17 GB.  Test time: 6.92 s
+[1/53] tb_elliptic_pde: PASSED
+tb_elliptic_pde ...     Memory used: 0.16 GB.  Test time: 7.20 s
 ok
-[2/41] tb_vectorized_qmc: PASSED
-tb_vectorized_qmc ...     Memory used: 0.19 GB.  Test time: 6.13 s
+[2/53] tb_vectorized_qmc: PASSED
+tb_vectorized_qmc ...     Memory used: 0.21 GB.  Test time: 5.99 s
 ok
-[3/41] tb_pricing_options: PASSED
-tb_pricing_options ...     Memory used: 0.13 GB.  Test time: 5.99 s
+[3/53] tb_pricing_options: PASSED
+tb_pricing_options ...     Memory used: 0.13 GB.  Test time: 5.59 s
 ok
-[4/41] tb_plot_proj_function: PASSED
-tb_plot_proj_function ...     Memory used: 0.14 GB.  Test time: 15.36 s
+[4/53] tb_plot_proj_function: PASSED
+tb_plot_proj_function ...     Memory used: 0.14 GB.  Test time: 9.69 s
 ok
-[5/41] tb_asian_option_mlqmc: PASSED
-tb_asian_option_mlqmc ...     Memory used: 0.16 GB.  Test time: 5.03 s
+[5/53] tb_performance_optimizations_demo: PASSED
+tb_performance_optimizations_demo ...     Memory used: 0.15 GB.  Test time: 5.44 s
 ok
-[6/41] tb_Purdue_Talk_Figures: PASSED (skipped=1)
-[7/41] tb_sample_scatter_plots: PASSED
-tb_sample_scatter_plots ...     Memory used: 0.14 GB.  Test time: 4.33 s
+[6/53] tb_qmcpy_logo: PASSED
+tb_qmcpy_logo ...     Memory used: 0.12 GB.  Test time: 3.97 s
 ok
-[8/41] tb_gaussian_diagnostics_demo: PASSED
-tb_gaussian_diagnostics_demo ...     Memory used: 0.20 GB.  Test time: 7.22 s
+[7/53] tb_asian_option_mlqmc: PASSED
+tb_asian_option_mlqmc ...     Memory used: 0.16 GB.  Test time: 5.51 s
 ok
-[9/41] tb_qmcpy_intro: PASSED
-tb_qmcpy_intro ...     Memory used: 0.13 GB.  Test time: 3.40 s
+[8/53] tb_Purdue_Talk_Figures: PASSED (skipped=1)
+[9/53] tb_sample_scatter_plots: PASSED
+tb_sample_scatter_plots ...     Memory used: 0.14 GB.  Test time: 5.05 s
 ok
-[10/41] tb_qei_demo_for_blog: PASSED
-tb_qei_demo_for_blog ...     Memory used: 0.16 GB.  Test time: 22.63 s
+[10/53] tb_gaussian_diagnostics_demo: PASSED
+tb_gaussian_diagnostics_demo ...     Memory used: 0.18 GB.  Test time: 7.18 s
 ok
-[11/41] tb_digital_net_b2: PASSED
-tb_digital_net_b2 ...     Memory used: 0.15 GB.  Test time: 4.01 s
+[11/53] tb_qmcpy_intro: PASSED
+tb_qmcpy_intro ...     Memory used: 0.13 GB.  Test time: 3.53 s
 ok
-[12/41] tb_Sorokin_random_LD_seq_QMC_fast_kernel_methods_2026: PASSED (skipped=1)
-[13/41] tb_accuracy_and_resume: PASSED
-tb_accuracy_and_resume ...     Memory used: 0.15 GB.  Test time: 4.89 s
+[12/53] tb_qei_demo_for_blog: PASSED
+tb_qei_demo_for_blog ...     Memory used: 0.16 GB.  Test time: 15.80 s
 ok
-[14/41] tb_lebesgue_integration: PASSED
-tb_lebesgue_integration ...     Memory used: 0.14 GB.  Test time: 3.69 s
+[13/53] tb_digital_net_b2: PASSED
+tb_digital_net_b2 ...     Memory used: 0.16 GB.  Test time: 4.62 s
 ok
-[15/41] tb_sorokin_thesis_2025: PASSED
-tb_sorokin_thesis_2025 ...     Memory used: 0.13 GB.  Test time: 9.00 s
+[14/53] tb_Sorokin_random_LD_seq_QMC_fast_kernel_methods_2026: PASSED (skipped=1)
+[15/53] tb_accuracy_and_resume: PASSED
+tb_accuracy_and_resume ...     Memory used: 0.15 GB.  Test time: 4.98 s
 ok
-[16/41] tb_scipywrapper_demo: PASSED
-tb_scipywrapper_demo ...     Memory used: 0.13 GB.  Test time: 4.30 s
+[16/53] tb_lebesgue_integration: PASSED
+tb_lebesgue_integration ...     Memory used: 0.13 GB.  Test time: 3.57 s
 ok
-[17/41] tb_gbm_demo: PASSED (skipped=1)
-[18/41] tb_pydata_chi_2023: PASSED (skipped=1)
-[19/41] tb_nei_demo: PASSED
-tb_nei_demo ...     Memory used: 0.14 GB.  Test time: 4.63 s
+[17/53] tb_sorokin_thesis_2025: PASSED
+tb_sorokin_thesis_2025 ...     Memory used: 0.13 GB.  Test time: 7.10 s
 ok
-[20/41] tb_iris: PASSED
-tb_iris ...     Memory used: 0.16 GB.  Test time: 11.48 s
+[18/53] tb_scipywrapper_demo: PASSED
+tb_scipywrapper_demo ...     Memory used: 0.12 GB.  Test time: 4.27 s
 ok
-[21/41] tb_quickstart: PASSED
-tb_quickstart ...     Memory used: 0.13 GB.  Test time: 3.49 s
+[19/53] tb_gbm_demo: PASSED
+tb_gbm_demo ...     Memory used: 0.16 GB.  Test time: 7.27 s
 ok
-[22/41] tb_vectorized_qmc_bayes: PASSED
-tb_vectorized_qmc_bayes ...     Memory used: 0.15 GB.  Test time: 7.33 s
+[20/53] tb_product_measure: PASSED
+tb_product_measure ...     Memory used: 0.13 GB.  Test time: 4.00 s
 ok
-[23/41] tb_ray_tracing: PASSED
-tb_ray_tracing ...     Memory used: 0.16 GB.  Test time: 3.85 s
+[21/53] tb_statistics_for_TrueMeasure: PASSED
+tb_statistics_for_TrueMeasure ...     Memory used: 0.13 GB.  Test time: 5.39 s
 ok
-[24/41] tb_some_true_measures: PASSED
-tb_some_true_measures ...     Memory used: 0.14 GB.  Test time: 4.30 s
+[22/53] tb_pydata_chi_2023: PASSED (skipped=1)
+[23/53] tb_mixed_distributions_blog_analysis: PASSED
+tb_mixed_distributions_blog_analysis ...     Memory used: 0.14 GB.  Test time: 5.68 s
 ok
-[25/41] tb_gbm_examples: PASSED
-tb_gbm_examples ...     Memory used: 0.16 GB.  Test time: 4.25 s
+[24/53] tb_nei_demo: PASSED
+tb_nei_demo ...     Memory used: 0.13 GB.  Test time: 4.43 s
 ok
-[26/41] tb_resume_examples: PASSED
-tb_resume_examples ...     Memory used: 0.16 GB.  Test time: 3.85 s
+[25/53] tb_data_portfolio_allocation: PASSED (skipped=1)
+[26/53] tb_iris: PASSED
+tb_iris ...     Memory used: 0.16 GB.  Test time: 11.17 s
 ok
-[27/41] tb_Argonne_2023_Talk_Figures: PASSED (skipped=1)
-[28/41] tb_linear_scrambled_halton: PASSED
-tb_linear_scrambled_halton ...     Memory used: 0.14 GB.  Test time: 7.67 s
+[27/53] tb_quickstart: PASSED
+tb_quickstart ...     Memory used: 0.13 GB.  Test time: 3.37 s
 ok
-[29/41] tb_umbridge: PASSED
-tb_umbridge ...     Memory used: 0.12 GB.  Test time: 1.00 s
+[28/53] tb_simplex_uniform: PASSED
+tb_simplex_uniform ...     Memory used: 0.16 GB.  Test time: 4.51 s
 ok
-[30/41] tb_lattice_random_generator: PASSED
-tb_lattice_random_generator ...     Memory used: 0.14 GB.  Test time: 8.17 s
+[29/53] tb_vectorized_qmc_bayes: PASSED
+tb_vectorized_qmc_bayes ...     Memory used: 0.15 GB.  Test time: 6.39 s
 ok
-[31/41] tb_why_add_q_to_mc_blog: PASSED
-tb_why_add_q_to_mc_blog ...     Memory used: 0.12 GB.  Test time: 3.65 s
+[30/53] tb_ray_tracing: PASSED
+tb_ray_tracing ...     Memory used: 0.16 GB.  Test time: 4.00 s
 ok
-[32/41] tb_portfolio_allocation_demo: PASSED (skipped=1)
-tb_portfolio_allocation_demo ...     Memory used: 0.09 GB.  Test time: 0.02 s
+[31/53] tb_some_true_measures: PASSED
+tb_some_true_measures ...     Memory used: 0.14 GB.  Test time: 4.55 s
 ok
-[33/41] tb_control_variates: PASSED
-tb_control_variates ...     Memory used: 0.13 GB.  Test time: 6.28 s
+[32/53] tb_gbm_examples: PASSED
+tb_gbm_examples ...     Memory used: 0.16 GB.  Test time: 5.92 s
 ok
-[34/41] tb_MCQMC2022_Article_Figures: PASSED (skipped=1)
-[35/41] tb_dakota_genz: PASSED (skipped=1)
-[36/41] tb_prob_failure_gp_ci: PASSED (skipped=1)
-[37/41] tb_MCQMC_2020_QMC_Software_Tutorial: PASSED (skipped=1)
-[38/41] tb_acceptance_rejection: PASSED
-tb_acceptance_rejection ...     Memory used: 0.14 GB.  Test time: 3.81 s
+[33/53] tb_makefile_dev_tools: PASSED
+tb_makefile_dev_tools ...     Memory used: 0.13 GB.  Test time: 1.97 s
 ok
-[39/41] tb_Iteration_Log_Tolerance_Demo: PASSED
-tb_Iteration_Log_Tolerance_Demo ...     Memory used: 0.12 GB.  Test time: 11.42 s
+[34/53] tb_true_measure_domain_inclusion: PASSED
+tb_true_measure_domain_inclusion ...     Memory used: 0.12 GB.  Test time: 3.69 s
 ok
-[40/41] tb_copula_examples: PASSED
-tb_copula_examples ...     Memory used: 0.16 GB.  Test time: 5.11 s
+[35/53] tb_resume_examples: PASSED
+tb_resume_examples ...     Memory used: 0.15 GB.  Test time: 4.00 s
 ok
-[41/41] tb_joss2026: PASSED
-tb_joss2026 ...     Memory used: 0.16 GB.  Test time: 9.40 s
+[36/53] tb_Argonne_2023_Talk_Figures: PASSED
+tb_Argonne_2023_Talk_Figures ...     Memory used: 0.17 GB.  Test time: 17.15 s
 ok
-.....s......s.....s.s.........s.....s..s.s.s.s.....
+[37/53] tb_linear_scrambled_halton: PASSED
+tb_linear_scrambled_halton ...     Memory used: 0.14 GB.  Test time: 6.29 s
+ok
+[38/53] tb_brownian_bridge: PASSED
+tb_brownian_bridge ...     Memory used: 0.13 GB.  Test time: 15.36 s
+ok
+[39/53] tb_umbridge: PASSED
+tb_umbridge ...     Memory used: 0.12 GB.  Test time: 0.99 s
+ok
+[40/53] tb_lattice_random_generator: PASSED
+tb_lattice_random_generator ...     Memory used: 0.13 GB.  Test time: 6.74 s
+ok
+[41/53] tb_why_add_q_to_mc_blog: PASSED
+tb_why_add_q_to_mc_blog ...     Memory used: 0.12 GB.  Test time: 3.64 s
+ok
+[42/53] tb_portfolio_allocation_demo: PASSED
+tb_portfolio_allocation_demo ...     Memory used: 0.16 GB.  Test time: 2.04 s
+ok
+[43/53] tb_control_variates: PASSED
+tb_control_variates ...     Memory used: 0.13 GB.  Test time: 5.76 s
+ok
+[44/53] tb_MCQMC2022_Article_Figures: PASSED (skipped=1)
+[45/53] tb_dakota_genz: PASSED (skipped=1)
+[46/53] tb_prob_failure_gp_ci: PASSED (skipped=1)
+[47/53] tb_mixed_distributions: PASSED
+tb_mixed_distributions ...     Memory used: 0.12 GB.  Test time: 61.77 s
+ok
+[48/53] tb_MCQMC_2020_QMC_Software_Tutorial: PASSED
+tb_MCQMC_2020_QMC_Software_Tutorial ...     Memory used: 0.16 GB.  Test time: 6.84 s
+ok
+[49/53] tb_acceptance_rejection: PASSED
+tb_acceptance_rejection ...     Memory used: 0.13 GB.  Test time: 3.95 s
+ok
+[50/53] tb_korobov_hammersley_latinhypercube_demos: PASSED
+tb_korobov_hammersley_latinhypercube_demos ...     Memory used: 0.12 GB.  Test time: 4.59 s
+ok
+[51/53] tb_Iteration_Log_Tolerance_Demo: PASSED
+tb_Iteration_Log_Tolerance_Demo ...     Memory used: 0.12 GB.  Test time: 10.57 s
+ok
+[52/53] tb_copula_examples: PASSED
+tb_copula_examples ...     Memory used: 0.15 GB.  Test time: 5.30 s
+ok
+[53/53] tb_joss2026: PASSED
+tb_joss2026 ...     Memory used: 0.15 GB.  Test time: 5.28 s
+ok
+.......s......s........s...s...................s.s.s........
 ----------------------------------------------------------------------
-Ran 41 test modules in 135.930s
-Total test time: 202.610s (time saved by parallelization: 66.680s)
+Ran 53 test modules in 219.138s
+Total test time: 332.100s (time saved by parallelization: 112.962s)
 
-OK (skipped=10)
+OK (skipped=7)
