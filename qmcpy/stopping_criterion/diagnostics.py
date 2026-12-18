@@ -347,7 +347,7 @@ def _format_diagnostic_display_values(label, data, row=None):
         "bias_estimate": _format_bound_text(row["bias_estimate"]),
         "rmse_estimate": _format_bound_text(row["rmse_estimate"]),
         "rmse_tol": _format_bound_text(row["rmse_tol"]),
-        "non_conv_ind": "None" if row["non_conv_ind"] is None else str(int(row["non_conv_ind"])),
+        "non_conv_ind": "None" if row.get("non_conv_ind") is None else str(int(row["non_conv_ind"])),
         "n_min": "None" if row["n_min"] is None else str(int(row["n_min"])),
         "n_total": "None" if row["n_total"] is None else str(int(row["n_total"])),
         "elapsed_time": _format_bound_text(row.get("elapsed_time")),
