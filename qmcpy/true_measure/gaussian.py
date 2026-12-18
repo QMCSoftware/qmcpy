@@ -7,7 +7,7 @@ from ..discrete_distribution.abstract_discrete_distribution import (
 import numpy as np
 from numpy.linalg import cholesky
 from scipy.special import ndtri
-from scipy.stats import multivariate_normal
+from scipy import stats
 from scipy.linalg import eigh
 from typing import Union
 
@@ -94,7 +94,9 @@ class Gaussian(AbstractTrueMeasure):
         self.sigma = np.array(covariance)
         if self.sigma.shape == (self.d,):
             self.sigma = np.diag(self.sigma)
-        self.sigma = (self.sigma + self.sigma.T) / 2
+        # Avoid doubling already symmetric entries near the float64 limit.
+        if self.sigma.dtype.kind != "f" or not np.array_equal(self.sigma, self.sigma.T):
+            self.sigma = (self.sigma + self.sigma.T) / 2
         if not (len(self.mu) == self.d and self.sigma.shape == (self.d, self.d)):
             raise DimensionError(
                 """
@@ -118,6 +120,28 @@ class Gaussian(AbstractTrueMeasure):
             self._compute_decomposition()
             self._setup_scipy_mvn()
 
+    def _factorization_parameters(self):
+        """Return a covariance to factor and the scale of its square root."""
+        return self.sigma, 1.0
+
+    def _normal_distribution(self, mean, allow_singular):
+        """Apply the same covariance scaling for densities and sampling."""
+        cov, scale = self._factorization_parameters()
+        with np.errstate(under="ignore"):
+            # Check the relative rank before applying the scale. Inverting
+            # eigenvalues after rescaling can overflow for tiny variances.
+            distribution = stats.multivariate_normal(
+                mean=mean, cov=cov, allow_singular=allow_singular,
+            )
+            if scale == 1.0:
+                return distribution
+            if not hasattr(stats, "Covariance"):
+                raise ParameterError("This covariance scale requires scipy.stats.Covariance")
+            factor = cholesky(cov) * scale
+            return stats.multivariate_normal(
+                mean=mean, cov=stats.Covariance.from_cholesky(factor),
+            )
+
     def _compute_decomposition(self):
         """Compute matrix decomposition (PCA or Cholesky). Raises
         ParameterError for BrownianBridge.
@@ -125,27 +149,28 @@ class Gaussian(AbstractTrueMeasure):
         if self._a_cache is not None:
             return self._a_cache
 
+        cov, scale = self._factorization_parameters()
         if self.decomp_type == "PCA":
-            evals, evecs = eigh(self.sigma)  # get eigenvectors and eigenvalues for
+            evals, evecs = eigh(cov)  # get eigenvectors and eigenvalues for
             evecs = evecs * (
                 1 - 2 * (evecs[0] < 0)
             )  # force first entries of eigenvectors to be positive
             order = np.argsort(-evals)
             self._a_cache = evecs[:, order] * np.sqrt(evals[order])
         elif self.decomp_type == "CHOLESKY":
-            self._a_cache = cholesky(self.sigma)
+            self._a_cache = cholesky(cov)
         elif self.decomp_type == "BROWNIANBRIDGE":
             raise ParameterError("BrownianBridge does not use matrix decomposition")
         else:
             raise ParameterError("decomp_type should be 'PCA' or 'Cholesky'")
+        if scale != 1.0:
+            self._a_cache *= scale
         return self._a_cache
 
     def _setup_scipy_mvn(self):
         """Setup scipy multivariate normal distribution."""
         if self._mvn_scipy_cache is None:
-            self._mvn_scipy_cache = multivariate_normal(
-                mean=self.mu, cov=self.sigma, allow_singular=True
-            )
+            self._mvn_scipy_cache = self._normal_distribution(self.mu, allow_singular=True)
         return self._mvn_scipy_cache
 
     @property
