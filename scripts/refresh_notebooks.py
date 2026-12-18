@@ -37,8 +37,8 @@ def _git(*args, stderr=None):
     return subprocess.check_output(["git", *args], cwd=REPO_ROOT, stderr=stderr)
 
 
-def _select(notebook, base, *, skipped=None):
-    """Select existing demos and optionally record UM-Bridge demos omitted from bulk runs."""
+def _select(notebook, base, *, skipped=None, deleted_from=None):
+    """Include missing demos from the Git diff only when comparing notebooks."""
     def paths(*args):
         names = _git(*args, "-z", "--", "demos").split(b"\0")
         return {REPO_ROOT / os.fsdecode(name) for name in names if name.endswith(b".ipynb")}
@@ -48,6 +48,9 @@ def _select(notebook, base, *, skipped=None):
         p for p in paths("ls-files") | untracked
         if is_discoverable_notebook(p) and p.is_file() and p.resolve() == p
     }
+    if deleted_from:
+        deleted = paths("diff", "--name-only", "--diff-filter=D", deleted_from)
+        selected.update(p for p in deleted if is_discoverable_notebook(p) and not p.exists())
     if notebook:
         target = REPO_ROOT / notebook
         if target not in selected:
@@ -310,6 +313,8 @@ def _text(cell):
 def _compare(path, base, details):
     """Count changed cells and optionally collect their plain-text diffs."""
     name = path.relative_to(REPO_ROOT).as_posix()
+    if not path.exists():
+        return Counter(deleted=1), []
     new = json.loads(path.read_bytes())
     issues = _order_issues(new["cells"])
     counts, edits = Counter(Order=len(issues)), []
@@ -366,8 +371,9 @@ def _report(rows, base, ref, failed):
         return
     changed = sum(any(c[k] for k in ("Counts", "Outputs", "widgets")) for _, c, _ in rows)
     new = sum(c["new"] for _, c, _ in rows)
+    deleted = sum(c["deleted"] for _, c, _ in rows)
     print(f"**{len(rows) + failed} selected.** Saved counts and outputs differ in {changed} "
-          f"and match in {len(rows) - changed - new}. {new} new, {failed} failed.\n")
+          f"and match in {len(rows) - changed - new - deleted}. {new} new, {deleted} deleted, {failed} failed.\n")
     if not rows:
         return
     columns = ("Source", "Counts", "Outputs", "Text", "Images", "Order")
@@ -379,9 +385,11 @@ def _report(rows, base, ref, failed):
         label = "`" + name.replace("|", r"\|") + "`"
         if counts["new"]:
             label += " (new)"
+        elif counts["deleted"]:
+            label += " (deleted)"
         elif counts["widgets"]:
             label += " (widget state changed)"
-        values = ["-" if counts["new"] and c != "Order" else counts[c] for c in columns]
+        values = ["-" if counts["deleted"] or (counts["new"] and c != "Order") else counts[c] for c in columns]
         table.append((label, values))
         totals.update(counts)
     if len(table) > 1:
@@ -434,7 +442,7 @@ def main(argv=None):
         # An explicit comparison can reveal order issues even in a file identical to HEAD.
         skipped = []
         paths = _select(args.notebook, base if args.changed or not args.notebook else None,
-                        skipped=None if args.compare else skipped)
+                        skipped=None if args.compare else skipped, deleted_from=base if args.compare else None)
         if not args.notebook and not args.compare:
             # The sequential benchmark deletes its generated notebook copies.
             paths = [p for p in paths if p.parent != REPO_ROOT / PARSLFEST / "output"]

@@ -87,6 +87,8 @@ class TestRefreshNotebooks(unittest.TestCase):
         self.assertIn("2 notebook(s) selected", output.getvalue())
         self.assertIn("differ in 1 and match in 0", output.getvalue())
         self.assertIn("`extra.ipynb` (new)", output.getvalue())
+        self.assertIn("1 new, 1 deleted, 0 failed", output.getvalue())
+        self.assertIn("`deleted.ipynb` (deleted)", output.getvalue())
         self.assertIn("| Source | Counts | Outputs | Text | Images | Order |", output.getvalue())
         total = next(line for line in output.getvalue().splitlines() if "**Total**" in line)
         self.assertEqual([int(c) for c in total.split("|")[2:-1]], [0, 1, 1, 1, 1, 1])
@@ -97,6 +99,16 @@ class TestRefreshNotebooks(unittest.TestCase):
         self.assertNotIn("iVBORw0KGgo=", details.getvalue())
         self.assertNotIn("<svg/>", details.getvalue())
         self.assertEqual(self.path.read_bytes(), before)
+
+    def test_deleted(self):
+        self._commit()
+        subprocess.run(["git", "add", "-u"], cwd=self.root, check=True)
+        for args in ([], ["--notebook", "demos/deleted.ipynb"]):
+            with self.subTest(args=args), redirect_stdout(StringIO()) as output:
+                self.assertEqual(refresh.main(["--compare", *args]), 0)
+                self.assertIn("0 new, 1 deleted, 0 failed", output.getvalue())
+                self.assertIn("`deleted.ipynb` (deleted)", output.getvalue())
+        self.assertFalse(self.path.with_name("deleted.ipynb").exists())
 
     def test_details(self):
         cell = self.original["cells"][0]

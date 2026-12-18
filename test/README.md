@@ -270,7 +270,17 @@ make compare_notebook_outputs
 
 Both refresh targets run up to two kernels by default. Set `JOBS=1` for serial execution or increase it if memory permits. With `n` available logical CPUs, the limit is `max(1, n - 1)`. Each kernel requests one thread from common numerical libraries. Notebook code and Docker can start additional workers.
 
-Cells run in order. Notebooks in the same demo subfolder run in sequence. UM-Bridge and ParslFest demos run separately because they share Docker ports or run the notebook test suite. ParslFest can delete or overwrite files in its `output/` folder. Bulk refreshes exclude generated notebooks there. The runner reports elapsed times and returns a nonzero status if any notebook fails.
+Cells run in order. Notebooks in the same demo subfolder run in sequence. ParslFest demos run separately because they run the notebook test suite and can delete or overwrite files in their `output/` folder. Bulk refreshes exclude generated notebooks there. The runner reports elapsed times and returns a nonzero status if any notebook fails.
+
+**Bulk refreshes skip five UM-Bridge notebooks** that may require an interactive prompt or a local server. Both `make refresh_notebooks` and `make refresh_notebooks_changed` list any skipped notebooks separately.
+
+- `demos/umbridge.ipynb`
+- `demos/talk_paper_demos/Argonne_Talk_2023_May/Argonne_2023_Talk_Figures.ipynb`
+- `demos/talk_paper_demos/MCQMC2022_Article_Figures/MCQMC2022_Article_Figures.ipynb`
+- `demos/talk_paper_demos/ProbFailureSorokinRao/prob_failure_gp_ci.ipynb`
+- `demos/talk_paper_demos/Purdue_Talk_2023_March/Purdue_Talk_Figures.ipynb`
+
+To refresh one individually, run `make refresh_notebooks NOTEBOOK=demos/umbridge.ipynb RUN=1` in a terminal, substituting the desired path.
 
 Use `make refresh_notebooks_changed RUN=1` to run the changed demos with their original sample sizes. Selection starts at the merge base with the fetched `origin/develop`, falling back to local `develop`. Override the branch with `NOTEBOOK_BASE=...`.
 
@@ -280,7 +290,7 @@ The refresh checks each new PNG against the Git index (normally `HEAD`) first, t
 
 The preview reports missing and out-of-order execution counts. A refresh checks that the kernel numbers nonempty code cells consecutively from 1, skipping an unnumbered standard Colab setup cell. It refuses to save an unexpected count or any change to cell source, including seeds, prose and citations.
 
-`make compare_notebook_outputs` compares the working tree with `HEAD` or `NOTEBOOK_BASE` without executing or editing notebooks. A different base branch can include source changes from either branch. Use `HEAD` to review local edits before committing.
+`make compare_notebook_outputs` compares the working tree with `HEAD` or `NOTEBOOK_BASE` without executing or editing notebooks. It marks notebooks missing from the working tree as `(deleted)` and counts them separately. A different base branch can include source changes from either branch. Use `HEAD` to review local edits before committing.
 
 ```bash
 make compare_notebook_outputs NOTEBOOK_BASE=origin/develop
