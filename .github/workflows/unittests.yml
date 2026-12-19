@@ -32,8 +32,7 @@ jobs:
             # setup-miniconda and asserted by the "Verify interpreter" step.
             # Floor is 3.10 -- the `test` extra needs pytest >= 9.0.3 and
             # parsl >= 2026.01.05, which both require 3.10+. Older interpreters
-            # run in the core-tests job below. Each version appears once; the
-            # full install set resolves on all three OSes for 3.10-3.14.
+            # run in core-tests below. All Tests covers 3.13 on all three OSes.
             include:
               - os: macos-latest
                 python-version: '3.11'
@@ -43,8 +42,6 @@ jobs:
                 python-version: '3.12'
               - os: windows-latest
                 python-version: '3.10'
-              - os: windows-latest
-                python-version: '3.13'
     steps:
       - uses: actions/checkout@v4
 

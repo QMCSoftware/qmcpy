@@ -282,6 +282,9 @@ check_docstring_changed: check_pydoclint_dependency
 ##########################################################
 # Doctests
 ##########################################################
+# Each of these targets collects one test. Avoid starting a pool of idle workers.
+doctests_gpytorch doctests_botorch doctests_mpmc: PYTEST_XDIST =
+
 doctests_minimal: ensure_artifacts
 	@mkdir -p $(DOCTEST_COV_DIR)/minimal
 	COVERAGE_FILE=$(DOCTEST_COV_DIR)/minimal/.coverage \

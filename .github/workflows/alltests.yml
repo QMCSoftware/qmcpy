@@ -78,6 +78,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       RUN_BOOKTESTS: ${{ needs.select-matrix.outputs.run-booktests }}
+      # The test workers already run in parallel. Limit nested numerical threads.
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      VECLIB_MAXIMUM_THREADS: '1'
     strategy:
         fail-fast: false
         matrix:
@@ -85,7 +90,12 @@ jobs:
             python-version: ['3.13']
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        if: runner.os == 'Windows'
+        with:
+          python-version: ${{ matrix.python-version }}
       - uses: conda-incubator/setup-miniconda@v3
+        if: runner.os != 'Windows'
         with:
           miniconda-version: "latest"
           python-version: ${{ matrix.python-version }}
@@ -97,9 +107,7 @@ jobs:
           activate-environment: qmcpy-ci
           conda-remove-defaults: true
 
-      # Without python-version above, matrix.python-version reached only the job
-      # name and every job ran the conda base interpreter. Steps touching Python
-      # must use a profile-loading shell (bash -el / pwsh) to see the env.
+      # Verify the matrix interpreter. Unix shells need the activated conda environment.
       - name: Verify interpreter matches the matrix (Unix)
         if: runner.os != 'Windows'
         shell: bash -el {0}
@@ -115,7 +123,6 @@ jobs:
         shell: pwsh
         run: |
           Get-Command python | Format-List
-          conda info --envs
           python -c "import sys; print('prefix:',sys.prefix); print(sys.version)"
           python -c "import sys; got='.'.join(map(str,sys.version_info[:2])); want='${{ matrix.python-version }}'; assert got==want, 'matrix says %s but interpreter is %s'%(want,got)"
 
@@ -217,7 +224,6 @@ jobs:
       - name: Free space (Windows)
         if: runner.os == 'Windows'
         run: |
-          conda clean --all --yes || true
           pip cache purge || true
           Get-Volume | Select-Object DriveLetter, Size, SizeRemaining | Format-Table
       # -----------------------------------------------------------
@@ -672,7 +678,6 @@ jobs:
       - name: Free space (Windows)
         if: runner.os == 'Windows' && env.RUN_BOOKTESTS == 'true'
         run: |
-          conda clean --all --yes || true
           pip cache purge || true
           Get-Volume | Select-Object DriveLetter, Size, SizeRemaining | Format-Table
       # -----------------------------------------------------------
@@ -683,12 +688,12 @@ jobs:
         shell: bash -l {0}
         run: |
           make booktests_parallel_no_docker    # Parsl not supported on Windows
-      - name: Run booktests (parallel) on Windows
-        if: runner.os == 'Windows'
+      - name: Run booktests (pytest, Windows)
+        if: runner.os == 'Windows' && env.RUN_BOOKTESTS == 'true'
         shell: pwsh
         run: |
-          # Serial execution is slower but much more stable on Windows notebooks.
-          make booktests_parallel_pytest PYTEST_XDIST="" PYTEST="-m 'not slow'"
+          # Bound concurrent kernels and redistribute queued tests when a worker finishes.
+          make booktests_parallel_pytest PYTEST_XDIST="-n 3 --dist=worksteal" PYTEST="-m 'not slow' --durations=20"
 
       - name: macOS memory after notebook tests
         if: always() && runner.os == 'macOS' && env.RUN_BOOKTESTS == 'true'
