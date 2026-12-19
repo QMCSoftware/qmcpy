@@ -28,6 +28,8 @@ jobs:
   select-matrix:
     name: Select CI scope
     runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
     outputs:
       os-matrix: ${{ steps.scope.outputs.os-matrix }}
       run-booktests: ${{ steps.scope.outputs.run-booktests }}
@@ -38,9 +40,18 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}  # push: branch name; pull_request: <pr-number>/merge
-          HEAD_REF: ${{ github.head_ref || github.ref_name }}  # source branch on both push and pull_request
+          GH_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.base_ref }}
         run: |
+          # Keep push coverage unless a mergeable PR covers this exact branch tip.
+          if [[ "$EVENT_NAME" == push && "$GITHUB_REF_TYPE" == branch && "$REF_NAME" != develop && "$REF_NAME" != master ]] &&
+             gh pr list --repo "$GITHUB_REPOSITORY" --head "$REF_NAME" --json headRefOid,baseRefName,isCrossRepository,mergeable \
+               --jq '.[] | select(.isCrossRepository == false and .mergeable == "MERGEABLE" and
+                                  (.baseRefName == "develop" or .baseRefName == "master")) | .headRefOid' |
+             grep -Fxq "$GITHUB_SHA"; then
+            echo "All Tests covered by the pull request for $GITHUB_SHA."
+            exit 0
+          fi
           full_sweep=false
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             full_sweep=true
@@ -62,11 +73,13 @@ jobs:
 
   tests:
     needs: select-matrix
+    if: needs.select-matrix.outputs.os-matrix != ''
     name: All Tests on ${{ matrix.os }} (Python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
     env:
       RUN_BOOKTESTS: ${{ needs.select-matrix.outputs.run-booktests }}
     strategy:
+        fail-fast: false
         matrix:
             os: ${{ fromJSON(needs.select-matrix.outputs.os-matrix) }}
             python-version: ['3.13']
@@ -365,7 +378,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $MiKTeXBin = "C:\Program Files\MiKTeX\miktex\bin\x64"
+          $MiKTeXRoot = "C:\Program Files\MiKTeX"
+          $MiKTeXBin = Join-Path $MiKTeXRoot 'miktex\bin\x64'
           $MiKTeXAdminData = "C:\ProgramData\MiKTeX"
 
           function Invoke-WithRetry {
@@ -395,15 +409,30 @@ jobs:
             }
           }
 
-          $HasMiKTeXTree =
-            (Test-Path (Join-Path $MiKTeXBin 'latex.exe')) -and
-            (Test-Path $MiKTeXAdminData)
+          function Test-MiKTeXTree {
+            foreach ($tool in 'latex.exe','kpsewhich.exe','miktex.exe','initexmf.exe') {
+              if (-not (Test-Path (Join-Path $MiKTeXBin $tool) -PathType Leaf)) { return $false }
+            }
+            return Test-Path $MiKTeXAdminData -PathType Container
+          }
 
+          $HasMiKTeXTree = Test-MiKTeXTree
           if (-not $HasMiKTeXTree) {
+            # The installer needs empty destinations after a partial restore.
+            foreach ($dir in $MiKTeXRoot, $MiKTeXAdminData) {
+              if (Test-Path $dir) { Rename-Item $dir -NewName 'MiKTeX-incomplete' }
+            }
             Invoke-WithRetry -Description "Install MiKTeX via Chocolatey" -Script {
               choco install miktex -y --no-progress --execution-timeout=1800
             }
+            if (-not (Test-MiKTeXTree)) { throw "Incomplete MiKTeX installation in $MiKTeXRoot" }
           } else {
+            # The cache restores files without the registry settings for their roots.
+            $env:MIKTEX_COMMONINSTALL = $MiKTeXRoot
+            $env:MIKTEX_COMMONDATA = $env:MIKTEX_COMMONCONFIG = $MiKTeXAdminData
+            "MIKTEX_COMMONINSTALL=$MiKTeXRoot" >> $env:GITHUB_ENV
+            "MIKTEX_COMMONDATA=$MiKTeXAdminData" >> $env:GITHUB_ENV
+            "MIKTEX_COMMONCONFIG=$MiKTeXAdminData" >> $env:GITHUB_ENV
             Write-Host "Using cached MiKTeX installation."
           }
 
@@ -417,10 +446,6 @@ jobs:
           echo $MiKTeXBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           # Refresh PATH in current session
           $env:PATH = "$MiKTeXBin;$env:PATH"
-
-          if (-not (Test-Path (Join-Path $MiKTeXBin 'latex.exe'))) {
-            throw "MiKTeX install did not produce latex.exe in $MiKTeXBin"
-          }
 
           # Check the files even on a cache hit. Argonne's EPS export needs both dvips and tex.pro.
           $packages = [ordered]@{

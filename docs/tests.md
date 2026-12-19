@@ -502,7 +502,10 @@ A second workflow, `.github/workflows/unittests.yml`, runs a matrix across Pytho
 
 **Windows LaTeX setup or EPS export fails**
 
-Check the `Cache MiKTeX` and `Install minimal LaTeX` logs in All Tests. A complete
+Check the `Cache MiKTeX` and `Install minimal LaTeX` logs in All Tests. A usable
+cache needs the data directory, `latex`, `kpsewhich`, `miktex` and `initexmf`.
+If any is missing, setup reinstalls MiKTeX. Otherwise, setup points MiKTeX at
+the restored directories for package repairs and EPS export. A complete
 cache skips database refreshes. If a file is missing, setup logs its package,
 attempts a repair and checks again. For example, `dvips.exe` needs the separate
 `tex.pro` header from the `dvips` package. The next step tests a small Matplotlib

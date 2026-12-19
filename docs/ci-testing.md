@@ -19,7 +19,8 @@ There is no nightly CI schedule.
 
 ## Policy
 
-- Linux is the default feedback path and runs on every push.
+- On a feature push, All Tests skips the push matrix if a mergeable PR from the same repository into `develop` or `master` covers that commit. If the lookup fails or mergeability is unknown, the push tests still run.
+- Each OS finishes independently in All Tests, so a Windows setup failure leaves the Linux and macOS results available.
 - macOS and Windows in `alltests.yml` are reserved for `develop`/`master` pushes, pull requests into those branches, branches whose name ends in `choi`, and manual runs.
 - `concurrency` cancels superseded runs in both workflows; in `alltests.yml`, `push` and `pull_request` use separate groups so a PR does not inherit cancelled sibling checks from a same-SHA push.
 - Both `unittests.yml` and `alltests.yml` pass `matrix.python-version` to `setup-miniconda` and assert the running interpreter before any test runs, so their version labels are real. Steps that touch Python use a profile-loading shell (`bash -el {0}` on Unix, `pwsh` on Windows); the default non-login shell silently falls back to the conda base interpreter, which is how these matrices previously went green without testing the versions they named.
