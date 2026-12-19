@@ -122,7 +122,7 @@ class _IterationHistoryTable(object):
 
     def _row(self, index):
         """Return one row as a dictionary."""
-        return {column: self._columns[column][index] for column in self._column_names if column in self._columns}
+        return {c: self._columns[c][index] if c in self._columns else None for c in self._column_names}
 
     def _rows(self):
         """Return all rows as dictionaries."""
@@ -225,8 +225,7 @@ def _visible_columns_from_row(row, include_n_min=False):
         visible_columns.append("rmse_estimate")
     if row["rmse_tol"] is not None:
         visible_columns.append("rmse_tol")
-    if row["non_conv_ind"] is not None:
-        visible_columns.append("non_conv_ind")
+    visible_columns.append("non_conv_ind")  # May be missing on legacy RESUME rows.
     if include_n_min or row["n_min"] is not None:
         visible_columns.append("n_min")
     visible_columns.append("n_total")
@@ -568,7 +567,7 @@ class _IterationTraceLogger(object):
             data (object): Integration state object.
 
         Returns:
-            tuple: ``(n_min, n_total, m, xfull.shape)``.
+            tuple: Sample state, RMSE estimate and active tolerance.
         """
         xfull = getattr(data, "xfull", None)
         return (
@@ -576,6 +575,8 @@ class _IterationTraceLogger(object):
             getattr(data, "n_total", None),
             getattr(data, "m", None),
             getattr(xfull, "shape", None),
+            getattr(data, "rmse_estimate", None),
+            getattr(data, "rmse_tol", None),
         )
 
     def _print_header_once(self):
@@ -704,10 +705,6 @@ class _IterationTraceLogger(object):
             self._resume_seeded = True
             return
         self.history = _IterationHistoryTable(resume_history)
-        self.visible_columns = getattr(resume_history, "visible_columns", None)
-        # Older continuation histories lack the RMSE column needed by later rows.
-        if self.visible_columns and "rmse_tol" in self.visible_columns and "rmse_estimate" not in self.visible_columns:
-            self.visible_columns = None
         self.history.context = _history_context_from_stopping_criterion(
             self.stopping_criterion
         )
@@ -717,9 +714,7 @@ class _IterationTraceLogger(object):
     def iteration(self, data: object, step_value: Union[None, int] = None):
         """Emit an ITER row, unless state is unchanged since the last resume.
 
-        If :meth:`resume` was just called and the data state has not changed
-        (same ``n_total``, ``n_min``, ``m``, and ``xfull.shape``), the row is
-        suppressed to avoid a duplicate log entry.
+        A new RMSE estimate or tolerance warrants a row even without new samples.
 
         Args:
             data (object): Current integration state object.

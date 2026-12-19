@@ -183,6 +183,8 @@ class CubMLMCCont(AbstractCubMLMC):
 
         Returns:
             tuple: ``(solution, data)``. History uses the stage RMSE tolerance or the saved tolerance on resume.
+                ``data.rmse_estimate`` is the continuation statistic
+                ``sqrt((1-theta)*V + theta*B**2)`` for estimated sampling variance V and bias B.
         """
         self._active_t_start = t_start = time()
         self._active_trace = trace = self._make_trace_logger()
@@ -266,7 +268,7 @@ class CubMLMCCont(AbstractCubMLMC):
         and RESUMED-first iterations, by simply saving `level_rep_sums` and
         `level_n_increments`.
         """
-        shadow_trace = self._active_trace = None
+        shadow_trace, self._active_trace = self._active_trace, None
         try:
             shadow = self._construct_data()
             shadow.level_integrands = list(checkpoint.level_integrands)
@@ -460,7 +462,6 @@ class CubMLMCCont(AbstractCubMLMC):
         return np.sqrt(self._mse(data))
 
     def _mse(self, data):
-        # Returns an estimate for the mean square error
         return (1 - self.theta) * self._varest(data) + self.theta * self._bias(
             data, data.levels
         ) ** 2

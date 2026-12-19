@@ -894,18 +894,56 @@ class TestMLStoppingCriteria(unittest.TestCase):
     def _qmc_financial_option(self):
         return FinancialOption(Lattice(replications=32, seed=7), start_price=30, strike_price=30)
 
+    def _budget_rule(self, cls, tol, limit, stages=1):
+        f = FinancialOption(Lattice(replications=8, seed=7), strike_price=30)
+        opts = {"n_tols": stages} if cls is CubMLQMCCont else {}
+        return cls(f, rmse_tol=tol, n_init=16, n_limit=limit, **opts)
+
     def test_capped_rmse(self):
         for stages, tol in [(1, 0.42), (3, 0.01)]:
             with self.subTest(stages=stages):
-                f = FinancialOption(Lattice(replications=8, seed=7), strike_price=30)
-                rule = CubMLQMCCont(f, rmse_tol=tol, n_tols=stages, n_init=16, n_limit=1024)
+                rule = self._budget_rule(CubMLQMCCont, tol, 640, stages)
                 with self.assertWarns(MaxSamplesWarning):
                     _, data = rule.integrate()
-                self.assertLessEqual(data.n_total, rule.n_limit)
+                self.assertEqual(data.n_total, rule.n_limit)
                 expected = rule._rmse(data)
                 self.assertGreater(expected, tol)
                 self.assertAlmostEqual(data.rmse_estimate, expected)
                 self.assertAlmostEqual(data.iteration_history["rmse_estimate"][-1], expected)
+
+    def test_mlqmc_budget(self):
+        for cls in (CubMLQMC, CubMLQMCCont):
+            with self.subTest(rule=cls.__name__):
+                rule = self._budget_rule(cls, .01, 512)
+                with self.assertWarns(MaxSamplesWarning):
+                    _, data = rule.integrate()
+                # Three levels cost 384. Doubling one adds 8 * 16.
+                self.assertEqual(data.iteration_history["n_total"], [384, 512])
+                self.assertEqual(data.n_total, rule.replications * data.n_level.sum())
+                self.assertFalse(data.eval_level.any())
+                data.eval_level[0] = True  # legacy checkpoint with a queued batch
+                with self.assertWarns(MaxSamplesWarning):
+                    _, resumed = rule.integrate(resume=data)
+                self.assertEqual(resumed.n_total, data.n_total)
+
+    def test_mlqmc_final_batch(self):
+        rule = self._budget_rule(CubMLQMCCont, .42, 1024)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", MaxSamplesWarning)
+            _, data = rule.integrate()
+        self.assertEqual(data.iteration_history["n_total"][-2:], [640, 896])
+        self.assertLess(data.rmse_estimate, rule.rmse_tol)
+
+    def test_mlqmc_level_budget(self):
+        def high_bias(data):
+            data.bias_estimate = 100 if data.levels == 3 else 0
+
+        for cls in (CubMLQMC, CubMLQMCCont):
+            with self.subTest(rule=cls.__name__):
+                rule = self._budget_rule(cls, 1, 511)  # One point short of a fourth level.
+                with patch.object(rule, "_update_bias_estimate", high_bias), self.assertWarns(MaxSamplesWarning):
+                    _, data = rule.integrate()
+                self.assertEqual((data.levels, data.n_total), (3, 384))
 
     def test_raise_dist_compat_error(self):
         cases = [
@@ -1710,6 +1748,7 @@ class TestResumeFeature(unittest.TestCase):
             with self.subTest(stopping_criterion=label):
                 sc = stopping_criterion(integrand_factory(), abs_tol=0.2, rmse_tol=0.1)
                 data = type("ResumeData", (), {"solution": 0.0, "levels": 5,
+                                               "eval_level": np.zeros(5, dtype=bool),
                                                "abs_tol": 1e-3,
                                                "rmse_estimate": 1e-5,
                                                "non_conv_ind": 0})()
@@ -2240,19 +2279,35 @@ class TestResumeFeature(unittest.TestCase):
         # check printing old format
         log_text = rule.format_iteration_log(old.iteration_history, printed_only=False)
         self.assertIn("non_conv_ind", log_text)
+        cols = old.iteration_history.visible_columns
+        old.iteration_history.visible_columns = tuple(c for c in cols if c != "non_conv_ind")
         # test resume
-        _, new = rule.integrate(resume=old)
+        rule.trace_iterations = True
+        with redirect_stdout(io.StringIO()) as live:
+            _, new = rule.integrate(resume=old)
         history = new.iteration_history
         self.assertTrue(new.comb_flags)
         self.assertGreater(new.n_total, old.n_total)
         self.assertEqual(len(history["non_conv_ind"]), len(history))
         self.assertEqual(history["non_conv_ind"][:old_rows], [None] * old_rows)
-        log_text = rule.format_iteration_log(printed_only=False)
-        self.assertIn("RESUME", log_text)
-        lines = log_text.splitlines()
-        non_conv_ind_col = lines[0].split().index("non_conv_ind")
-        self.assertIn("RESUME", lines[3])
-        self.assertEqual("None", lines[3].split()[non_conv_ind_col])
+        for log in (live.getvalue(), rule.format_iteration_log(printed_only=False)):
+            header, _, *rows = log.splitlines()
+            index = header.split().index("non_conv_ind")
+            self.assertEqual([r.split()[index] for r in rows if r.startswith("RESUME")], ["None"])
+            self.assertEqual(rows[-1].split()[index], "0")
+        self.assertEqual(rule.get_iteration_log(formatted=False)["non_conv_ind"].iloc[-1], 0)
+
+    def test_resume_rmse_without_draws(self):
+        for cls, tol in [(CubMLMC, .2), (CubMLMCCont, .09)]:
+            with self.subTest(rule=cls.__name__):
+                f = FinancialOption(IIDStdUniform(seed=7), strike_price=30)
+                _, old = cls(f, rmse_tol=.1).integrate()
+                _, new = cls(f, rmse_tol=tol).integrate(resume=old)
+                history = new.iteration_history
+                self.assertEqual(new.n_total, old.n_total)
+                self.assertEqual(history["stage"][-2:], ["RESUME", "ITER"])
+                self.assertEqual(history["rmse_tol"][-2:], [.1, tol])
+                self.assertEqual(history["rmse_estimate"][-1], new.rmse_estimate)
 
     def test_resume_missing_rmse_estimate_MLMC(self):
         for resume_tol in [0.01, 0.1, 0.2]:
@@ -2278,11 +2333,13 @@ class TestResumeFeature(unittest.TestCase):
                         history = new.iteration_history
                         self.assertEqual(history["rmse_tol"][old_rows], old.rmse_tol)
                         self.assertFalse(hasattr(old, "rmse_estimate"))
+                        self.assertEqual(history["stage"][-1], "ITER")
+                        self.assertEqual(history["rmse_tol"][-1], rule.target_rmse_tol)
+                        self.assertAlmostEqual(history["rmse_estimate"][-1], new.rmse_estimate)
+                        for log in (live.getvalue(), rule.format_iteration_log(printed_only=False)):
+                            self.assertIn("rmse_estimate", log.splitlines()[0])
                         if resume_tol < .1:
                             self.assertGreater(new.n_total, old.n_total)
-                            self.assertAlmostEqual(history["rmse_estimate"][-1], new.rmse_estimate)
-                            for log in (live.getvalue(), rule.format_iteration_log(printed_only=False)):
-                                self.assertIn("rmse_estimate", log.splitlines()[0])
                         else:
                             self.assertEqual(new.n_total, old.n_total)
                             self.assertAlmostEqual(new.solution, old.solution)

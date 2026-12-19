@@ -8,7 +8,7 @@ from ..discrete_distribution.abstract_discrete_distribution import (
     AbstractLDDiscreteDistribution,
 )
 from ..integrand import FinancialOption
-from ..util import MaxSamplesWarning, MaxLevelsWarning, ParameterError
+from ..util import MaxLevelsWarning, ParameterError
 import numpy as np
 from scipy.special import ndtri
 from time import time
@@ -103,8 +103,8 @@ class CubMLQMCCont(AbstractCubMLQMC):
             rmse_tol (Union[None, np.ndarray]): Root mean squared error tolerance. If
                 supplied, then absolute tolerance and alpha are ignored in
                 favor of the rmse tolerance.
-            n_init (int): Initial number of samples.
-            n_limit (int): Maximum number of samples.
+            n_init (int): Points always drawn initially per level and replication.
+            n_limit (int): Total budget across levels and replications. Doubling counts only new points.
             inflate (float): Coarser tolerance multiplication factor $\geq 1$.
             alpha (Union[float, np.ndarray]): Uncertainty level in $(0,1)$.
             levels_min (int): Minimum level of refinement $\geq 2$.
@@ -165,10 +165,6 @@ class CubMLQMCCont(AbstractCubMLQMC):
         except ValueError as exc:
             raise ParameterError(str(exc)) from exc
 
-    def _restore_resume_state(self, data):
-        # No data.levels adjustment needed for MLQMC (no final += 1 in this variant).
-        pass
-
     def _can_replay_resume_exactly(self, data):
         checkpoint_tol = self._checkpoint_rmse_tol(data)
         if checkpoint_tol is None or not (self.target_rmse_tol < checkpoint_tol):
@@ -190,7 +186,9 @@ class CubMLQMCCont(AbstractCubMLQMC):
 
         Returns:
             tuple: ``(solution, data)``. History uses the stage RMSE tolerance or the saved tolerance on resume.
-                ``data.rmse_estimate`` uses the latest samples even at the sample limit.
+                ``data.rmse_estimate`` uses the latest samples even at the limit.
+                The continuation statistic is ``sqrt((1-theta)*V + theta*B**2)``.
+                V sums active levels' variances of replicate means (``ddof=0``) and B estimates bias.
         """
         self._active_t_start = t_start = time()
         self._active_trace = trace = self._make_trace_logger()
@@ -304,19 +302,7 @@ class CubMLQMCCont(AbstractCubMLQMC):
 
             while self._varest(data) > (1 - self.theta) * step_tol**2:
                 efficient_level = np.argmax(data.var_cost_ratio_level[: data.levels])
-                # Queue the batch only if it fits.
-                total_next_samples = self.replications * data.n_level[efficient_level] * 2
-                if (data.n_total + total_next_samples) > self.n_limit:
-                    warning_s = """
-                    Already generated %d samples.
-                    Trying to generate %d new samples, which would exceed n_limit = %d.
-                    Stopping integration process.
-                    Note that error tolerances may no longer be satisfied""" % (
-                        int(data.n_total),
-                        int(total_next_samples),
-                        int(self.n_limit),
-                    )
-                    warnings.warn(warning_s, MaxSamplesWarning)
+                if not self._can_sample(data, data.n_level[efficient_level]):
                     return
 
                 data.eval_level[efficient_level] = True
@@ -343,8 +329,8 @@ class CubMLQMCCont(AbstractCubMLQMC):
                         MaxLevelsWarning,
                     )
                     converged = True
-                else:
-                    self._add_level(data)
+                elif not self._add_level(data):
+                    return
         return False
 
     def _update_theta(self, data, step_tol):
@@ -365,11 +351,9 @@ class CubMLQMCCont(AbstractCubMLQMC):
         return np.sqrt(self._mse(data))
 
     def _mse(self, data):
-        # Returns an estimate for the mean square error
         return (1 - self.theta) * self._varest(
             data
         ) + self.theta * data.bias_estimate**2
 
     def _varest(self, data):
-        # Returns the variance of the estimator
         return data.var_level[: data.levels].sum()
