@@ -37,6 +37,7 @@ jobs:
       # Restore pip's cache under --find-links without archiving a second copy of every wheel.
       PIP_CACHE_DIR: ${{ github.workspace }}/.wheels/pip
     strategy:
+        fail-fast: false
         matrix:
             # Floor is 3.10 -- the `test` extra needs pytest >= 9.0.3 and
             # parsl >= 2026.01.05, which both require 3.10+. Older interpreters
@@ -253,6 +254,10 @@ jobs:
 
       - name: Install qmcpy and minimal test dependencies
         run: python -m pip install -e ".[test_core]"
+
+      - name: Check workflow selection and Linux setup
+        if: runner.os == 'Linux'
+        run: make simulate_ci_scope simulate_ci_linux
 
       - name: Run core unit tests
         run: make unittests_core PYTEST_EXTRA_ARGS=--durations=20

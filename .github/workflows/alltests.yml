@@ -209,7 +209,8 @@ jobs:
       # -----------------------------------------------------------
       - name: Free space (Linux)
         if: runner.os == 'Linux'
-        run: |
+        run: &linux_cleanup |
+          if (( $(df -Pk . | awk 'NR == 2 {print $4}') >= 20 * 1024 * 1024 )); then exit 0; fi
           sudo apt-get clean
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
           conda clean --all --yes
@@ -238,27 +239,13 @@ jobs:
       - name: Show runner resources
         if: runner.os == 'Windows'
         run: |
-          # Check current pagefile settings
-          Get-WmiObject Win32_PageFileUsage | Select-Object Name, AllocatedBaseSize
-          # Display system memory info
-          Get-ComputerInfo -Property CsTotalPhysicalMemory
+          Get-CimInstance Win32_PageFileUsage | Select-Object Name, AllocatedBaseSize
+          Get-CimInstance Win32_ComputerSystem | Select-Object TotalPhysicalMemory
       # -----------------------------------------------------------
       # Install Python dependencies
       # -----------------------------------------------------------
-      - name: Cache pip packages
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/pip
-            ~/.cache/pip/wheels
-            ~/Library/Caches/pip
-            ~/Library/Caches/pip/wheels
-            ~\AppData\Local\pip\Cache
-            ~\AppData\Local\pip\Cache\wheels
-          key: ${{ runner.os }}-pip-${{ hashFiles('pyproject.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-pip-
       - name: Cache wheel files
+        id: wheels
         uses: actions/cache@v4
         with:
           path: ./.wheels
@@ -267,7 +254,7 @@ jobs:
             ${{ runner.os }}-wheels-
 
       - name: Build and cache wheels (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && steps.wheels.outputs.cache-hit != 'true'
         shell: bash -el {0}
         run: |
           python -m pip wheel -w ./.wheels ".[test,test_torch,test_gpytorch,test_botorch,test_umbridge]" || true
@@ -277,7 +264,7 @@ jobs:
         run: |
           pip install --find-links ./.wheels -e ".[test,test_torch,test_gpytorch,test_botorch,test_umbridge]"
       - name: Build and cache wheels (macOS)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && steps.wheels.outputs.cache-hit != 'true'
         shell: bash -el {0}
         run: |
           python -m pip wheel -w ./.wheels ".[test,test_torch,test_gpytorch,test_botorch]" || true
@@ -287,7 +274,7 @@ jobs:
         run: |
           pip install --find-links ./.wheels -e ".[test,test_torch,test_gpytorch,test_botorch]"
       - name: Build and cache wheels (Windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.wheels.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           python -m pip wheel -w ./.wheels .[test,test_torch,test_gpytorch,test_botorch] || Write-Host 'wheel build step completed'
@@ -670,12 +657,7 @@ jobs:
       # -----------------------------------------------------------
       - name: Free space (Linux)
         if: runner.os == 'Linux' && env.RUN_BOOKTESTS == 'true'
-        run: |
-          sudo apt-get clean
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
-          conda clean --all --yes
-          pip cache purge || true
-          df -h
+        run: *linux_cleanup
       - name: Free space (macOS)
         if: runner.os == 'macOS' && env.RUN_BOOKTESTS == 'true'
         run: |

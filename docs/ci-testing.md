@@ -20,13 +20,16 @@ There is no nightly CI schedule.
 ## Policy
 
 - On a feature push, All Tests skips the push matrix if a mergeable PR from the same repository into `develop` or `master` covers that commit. If the lookup fails or mergeability is unknown, the push tests still run.
-- Each OS finishes independently in All Tests, so a Windows setup failure leaves the Linux and macOS results available.
+- The All Tests and Unit Tests matrices let the other jobs finish if one fails.
 - macOS and Windows in `alltests.yml` are reserved for `develop`/`master` pushes, pull requests into those branches, branches whose name ends in `choi`, and manual runs.
 - `concurrency` cancels superseded runs in both workflows; in `alltests.yml`, `push` and `pull_request` use separate groups so a PR does not inherit cancelled sibling checks from a same-SHA push.
 - All Tests runs the Python `3.13` unit suite with MPMC on all three platforms. Unit Tests covers the other Python versions. For a manual `3.13` run, select All Tests.
 - The full, core and pre-release Unit Tests jobs can run in parallel as runners become available. They use `actions/setup-python`. All Tests uses it on Windows and Conda on Unix.
-- Full unit tests cache pip downloads and built wheels by OS, architecture, Python version and `pyproject.toml`. An exact cache hit skips the separate wheel build. Installation and testing still run. The Python 3.9 core jobs always build and verify a fresh QMCPy wheel.
-- Full sweeps run notebook tests with Parsl on Unix and three pytest workers on Windows. To repeat the Windows selection, run `make booktests_parallel_pytest PYTEST_XDIST="-n 3 --dist=worksteal" PYTEST="-m 'not slow' --durations=20"`. The Brownian bridge and qEI tests shorten only the in-memory benchmarks.
+- All Tests caches dependency wheels once. Full Unit Tests uses the pip cache from `actions/setup-python`. An exact cache hit skips the separate wheel build in either workflow. Installation and testing still run. The Python 3.9 core jobs always build and verify a fresh QMCPy wheel.
+- Both workflows clean up Linux runner tools only when less than 20 GiB is free.
+- Full sweeps run notebook tests with Parsl on Unix and three pytest workers on Windows. To repeat the Windows selection, run `make booktests_parallel_pytest PYTEST_XDIST="-n 3 --dist=worksteal" PYTEST="-m 'not slow' --durations=20"`.
+- Notebook tests shorten the Brownian bridge, mixed distribution and qEI benchmarks in memory. The projection test uses the bundled lattice vector and smaller figures while keeping all projections.
+- The 64-dimensional arithmetic Asian call test uses the geometric call as a control variate. It checks that the sample variance falls and retains the original price tolerance.
 - `unittests.yml` is tiered: `tests` installs the full `test` extra (needing Python `3.10`+ via `pytest >= 9.0.3` and `parsl >= 2026.01.05`), `core-tests` verifies the built no-extra wheel before installing the slim `test_core` extra, and `prerelease-tests` looks ahead to the next interpreter. Test modules self-skip through `pytest.importorskip` when an optional stack is missing.
 - The pre-release tier is informational and never gates a merge. Promote a version out of it into the `tests` matrix once the job passes; `Programming Language :: Python :: 3.15` is deliberately **not** in `pyproject.toml` classifiers until then.
 - UMBridge doctests run only on Linux full sweeps with Docker available.
@@ -51,7 +54,8 @@ responses and package managers. No GitHub token, Docker or TeX installation is n
 The simulations use PyYAML (included in `test_core`). The scope check also
 needs `jq` and the Windows check needs PowerShell 7 (`pwsh`). Use
 `make simulate_ci_windows PWSH=/path/to/pwsh` for a custom installation.
-The checks are opt-in and leave the regular test suites unchanged.
+The Python 3.9 core job on Ubuntu 24.04 runs `make simulate_ci_scope simulate_ci_linux`
+to catch changes to the matrices and cache conditions. The other simulations are opt-in.
 Use `make unittests` for real tests on your machine. GitHub-hosted runs
 remain necessary to verify native installations, test results and timing on each OS.
 

@@ -49,6 +49,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(jq, "Install jq to simulate GitHub PR lookup.")
         (self.work / "jq").symlink_to(jq)
         self.assertFalse(ALL["tests"]["strategy"]["fail-fast"])
+        self.assertFalse(UNIT["tests"]["strategy"]["fail-fast"])
         self.assertEqual(ALL["tests"]["if"], "needs.select-matrix.outputs.os-matrix != ''")
         self.assertEqual(ALL["tests"]["strategy"]["matrix"]["python-version"], ["3.13"])
         self.assertEqual(UNIT["core-tests"]["strategy"]["matrix"]["python-version"], ["3.9"])
@@ -109,15 +110,21 @@ gh() {
         runner = RUNNERS[os_name]
         matrix = UNIT["tests"]["strategy"]["matrix"]["include"]
         self.assertCountEqual([m["python-version"] for m in matrix if m["os"] == runner], versions)
-        self.assertEqual(UNIT["core-tests"]["strategy"]["matrix"]["os"].count(runner), 1)
+        core_runner = "ubuntu-24.04" if os_name == "Linux" else runner
+        self.assertEqual(UNIT["core-tests"]["strategy"]["matrix"]["os"].count(core_runner), 1)
         guard = f"runner.os == '{os_name}'"
         setup = next(s for s in UNIT["tests"]["steps"] if s.get("id") == "python")
         self.assertEqual(setup["with"]["cache"], "pip")
-        build = step(UNIT["tests"], f"Build wheels on cache miss ({os_name})")
-        self.assertEqual(build["if"], guard + " && steps.python.outputs.cache-hit != 'true'")
-        install = step(UNIT["tests"], f"Install Python dependencies ({os_name})")
-        self.assertEqual(install["if"], guard)
-        self.assertIn("pip install", install["run"])
+        self.assertEqual(step(ALL["tests"], "Cache wheel files")["id"], "wheels")
+        for workflow, name, cache in (
+            (UNIT, "Build wheels on cache miss", "python"),
+            (ALL, "Build and cache wheels", "wheels"),
+        ):
+            build = step(workflow["tests"], f"{name} ({os_name})")
+            self.assertEqual(build["if"], guard + f" && steps.{cache}.outputs.cache-hit != 'true'")
+            install = step(workflow["tests"], f"Install Python dependencies ({os_name})")
+            self.assertEqual(install["if"], guard)
+            self.assertIn("pip install --find-links ./.wheels", install["run"])
         windows = os_name == "Windows"
         book = step(ALL["tests"], "Run booktests (pytest, Windows)" if windows else "Run booktests (Parsl, Unix)")
         condition = "runner.os == 'Windows'" if windows else "runner.os != 'Windows'"
@@ -136,12 +143,16 @@ gh() {
         tex = self._runner("Linux", ["3.12"])
         mock = 'sudo() { echo "$*"; }\n'
         self.assertIn("cm-super", self._bash(mock + tex))
-        cleanup = step(UNIT["tests"], "Free space for Linux dependencies if less than 20 GiB is available")
-        for gib in (19, 20, 21):
-            with self.subTest(gib=gib):
-                df = 'df() { echo header; echo "disk 0 0 $((GIB * 1024 * 1024))"; }\n'
-                log = self._bash(mock + df + cleanup["run"], GIB=str(gib))
-                self.assertEqual("apt-get clean" in log, gib < 20)
+        mock += 'conda() { :; }\npip() { :; }\n'
+        mock += 'df() { echo header; echo "disk 0 0 $((GIB * 1024 * 1024))"; }\n'
+        for cleanup in (
+            step(UNIT["tests"], "Free space for Linux dependencies if less than 20 GiB is available"),
+            step(ALL["tests"], "Free space (Linux)"),
+        ):
+            for gib in (19, 20, 21):
+                with self.subTest(step=cleanup["name"], gib=gib):
+                    log = self._bash(mock + cleanup["run"], GIB=str(gib))
+                    self.assertEqual("apt-get clean" in log, gib < 20)
 
     def test_macos(self):
         """macOS succeeds, recovers on retry, or stops after three attempts."""
