@@ -76,6 +76,15 @@ For a list of contributors to [QMCPY.org](https://qmcpy.org), please refer to [h
 
   <img src="https://raw.githubusercontent.com/QMCSoftware/QMCSoftware/refs/heads/gh-pages/assets/logos/SigOpt_Logo_Files/Horz/Blue/SigoOpt-Horz-Blue.jpg?raw=true" width="300" height="100"/>
 
+## Reading Guide
+
+**REMARK.** For additional references, see Owen on Monte Carlo methods [30] and Fang and Wang on number-theoretic methods [7], also listed as [10].
+
+- **Error control.** See [2] and [8] for Monte Carlo guarantees, [9] for adaptive lattice rules, [11] for digital sequences, and [28] for control variates.
+- **Point generation.** Compare randomized generators [12, 17], Sobol' constructions [13, 21, 22, 24, 25], and multiple recursive generators [20]. For tools to construct point sets, see [19] and [26].
+- **Examples and applications.** See [18] and [29] for test integrals, [27] for bounded distributions, [1] for elliptic PDEs, and [14, 15, 16] for multilevel path simulation.
+- **Scientific software.** See [3] for GAIL, [23] for PyTorch, and [4, 5, 6] for software reliability, reproducibility, and sustainability.
+
 ## Select References
 
 [1] F. Y. Kuo and D. Nuyens, "Application of quasi-Monte Carlo methods to elliptic PDEs with random diffusion coefficients: a survey of analysis and implementation," *Foundations of Computational Mathematics*, vol. 16, no. 6, pp. 1631-1696, 2016. [Online]. Available: [https://link.springer.com/article/10.1007/s10208-016-9329-5](https://link.springer.com/article/10.1007/s10208-016-9329-5), [https://arxiv.org/abs/1606.06613](https://arxiv.org/abs/1606.06613)
