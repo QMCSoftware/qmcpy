@@ -129,6 +129,43 @@ class TestQualityGates(unittest.TestCase):
         self.assertEqual(result.returncode, 17)
 
     @unittest.skipIf(
+        os.name == "nt" or not shutil.which("sh") or not shutil.which("make"),
+        "POSIX hook",
+    )
+    def test_first_push_uses_merge_base_with_local_develop(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+
+            def git(*args):
+                return subprocess.run(
+                    ["git", *args], cwd=repo, check=True, capture_output=True, text=True,
+                ).stdout.strip()
+
+            git("init", "-q", "-b", "develop")
+            git("config", "user.name", "Test")
+            git("config", "user.email", "test@example.invalid")
+            (repo / "makefile").write_text(
+                "prepush:\n\t@printf 'checked %s %s\\n' \"$(NOTEBOOK_EXECUTION_DIFF_BASE)\" "
+                "\"$(REFERENCES_STYLE_DIFF_BASE)\"\n",
+                encoding="utf-8",
+            )
+            git("add", "makefile")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+            git("commit", "-qm", "develop change", "--allow-empty")
+            git("checkout", "-qb", "feature", base)
+            git("commit", "-qm", "feature change", "--allow-empty")
+            head = git("rev-parse", "HEAD")
+            result = subprocess.run(
+                ["sh", str(REPO_ROOT / ".githooks/pre-push"), "origin"],
+                cwd=repo, capture_output=True, text=True,
+                input=f"refs/heads/feature {head} refs/heads/feature {'0' * 40}\n",
+            )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"checked {base} {base}", result.stdout)
+
+    @unittest.skipIf(
         os.name == "nt" or not shutil.which("bash") or not shutil.which("make"),
         "POSIX quality gates",
     )

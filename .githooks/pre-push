@@ -7,6 +7,7 @@
 set -e
 
 zero=0000000000000000000000000000000000000000
+remote=${1:-origin}
 has_updates=false
 # Git supplies: local ref, local object, remote ref, remote object.
 while read -r local_ref local_oid remote_ref remote_oid; do
@@ -17,9 +18,18 @@ while read -r local_ref local_oid remote_ref remote_oid; do
         exit 1
     fi
     base=$remote_oid
-    # New branches use their merge base with remote develop.
-    [ "$base" != "$zero" ] ||
-        base=$(git merge-base "$local_oid" "refs/remotes/${1:-origin}/develop")
+    # New branches use their merge base with remote or local develop.
+    if [ "$base" = "$zero" ]; then
+        develop_ref="refs/remotes/$remote/develop"
+        if ! git show-ref --verify --quiet "$develop_ref"; then
+            develop_ref=refs/heads/develop
+        fi
+        if ! base=$(git merge-base "$local_oid" "$develop_ref" 2>/dev/null); then
+            printf 'pre-push: no merge base with %s. Fetch remote develop or update local develop before retrying.\n' \
+                "$develop_ref" >&2
+            exit 1
+        fi
+    fi
     (
         # Check the outgoing commit even when Git hides working-tree edits.
         workdir=$(mktemp -d)
