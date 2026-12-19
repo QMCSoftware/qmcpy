@@ -375,7 +375,8 @@ jobs:
           path: |
             C:\Program Files\MiKTeX
             C:\ProgramData\MiKTeX
-          key: ${{ runner.os }}-miktex-v2-${{ hashFiles('.github/workflows/alltests.yml') }}
+          # Bump v2 in both keys when the MiKTeX layout or package list changes.
+          key: ${{ runner.os }}-miktex-v2-${{ runner.arch }}
           restore-keys: |
             ${{ runner.os }}-miktex-v2-
 
@@ -405,12 +406,15 @@ jobs:
                 throw "Exit code $LASTEXITCODE"
               } catch {
                 if ($attempt -eq $MaxAttempts) {
-                  throw "Command failed after $MaxAttempts attempts: $Description`n$($_.Exception.Message)"
+                  $reason = $_.Exception.Message -replace '\s+', ' ' -replace '%', '%25'
+                  Write-Host "::error title=Windows LaTeX setup::$Description failed after $attempt attempts. $reason"
+                  exit 1
                 }
                 Write-Host "Attempt $attempt/$MaxAttempts failed for: $Description"
                 Write-Host $_.Exception.Message
                 Write-Host "Retrying in $DelaySeconds seconds..."
                 Start-Sleep -Seconds $DelaySeconds
+                $DelaySeconds *= 2
               }
             }
           }
@@ -429,7 +433,10 @@ jobs:
               if (Test-Path $dir) { Rename-Item $dir -NewName 'MiKTeX-incomplete' }
             }
             Invoke-WithRetry -Description "Install MiKTeX via Chocolatey" -Script {
-              choco install miktex -y --no-progress --execution-timeout=1800
+              choco install miktex -y --no-progress --execution-timeout=1800 2>&1 | Tee-Object -Variable installLog
+              if ($LASTEXITCODE -ne 0 -and $installLog -match 'miktexsetup_standalone: Timeout was reached') {
+                throw "MiKTeX download timed out. Re-run the failed job."
+              }
             }
             if (-not (Test-MiKTeXTree)) { throw "Incomplete MiKTeX installation in $MiKTeXRoot" }
           } else {

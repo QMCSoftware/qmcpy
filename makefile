@@ -346,6 +346,17 @@ doctests_no_mpmc: doctests_minimal doctests_torch doctests_gpytorch doctests_bot
 
 doctests: doctests_markdown doctests_minimal doctests_torch doctests_gpytorch doctests_botorch doctests_umbridge doctests_mpmc
 
+# Opt-in workflow checks on macOS or Linux. See docs/ci-testing.md.
+.PHONY: lint_ci simulate_ci
+lint_ci:
+	@PATH="$(dir $(PYTHON)):$$PATH" actionlint .github/workflows/alltests.yml .github/workflows/unittests.yml
+
+simulate_ci:
+	@$(PYTHON) test/ci/simulate.py -v
+
+simulate_ci_%:
+	@$(PYTHON) test/ci/simulate.py -v WorkflowTests.test_$*
+
 ##########################################################
 # Unit Tests in `test/` folder (OFFICIAL coverage)
 ##########################################################
