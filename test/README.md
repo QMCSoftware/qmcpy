@@ -21,6 +21,9 @@ This document describes the available test targets in the Makefile for QMCSoftwa
 | `make open_colab_notebook NOTEBOOK=...` | Open a notebook in Colab from the current branch | Fast | Preview branch-only notebook changes in Colab before merge |
 | `make open_colab_notebook_gist NOTEBOOK=...` | Upload the working-tree notebook to a secret gist and open it in Colab | Fast | Preview uncommitted notebook edits in Colab (needs `gh`) |
 | `make open_notebook NOTEBOOK=...` | Open the working-tree notebook in local JupyterLab | Instant | Edit/run a demo notebook locally with full repo context |
+| `make refresh_notebooks` | Preview all demos or specify `NOTEBOOK=...` | Fast preview | Add `RUN=1` to execute and save outputs |
+| `make refresh_notebooks_changed` | Preview demos changed on this branch or locally | Fast preview | Add `RUN=1` to refresh just those demos |
+| `make compare_notebook_outputs` | Compare saved outputs with Git in a Markdown table | Fast | Add `DETAILS=1` for per-cell differences |
 | `make coverage` | Display coverage report | Instant | View test coverage summary |
 | `make delcoverage` | Reset coverage tracking | Instant | Start fresh coverage analysis |
 
@@ -250,6 +253,54 @@ Every enabled notebook, grouped by its Colab bootstrap pattern family (regenerat
 - **LaTeX bootstrap** (4): [dakota_genz.ipynb](https://colab.research.google.com/github/QMCSoftware/QMCSoftware/blob/develop/demos/DAKOTA_Genz/dakota_genz.ipynb), [elliptic-pde.ipynb](https://colab.research.google.com/github/QMCSoftware/QMCSoftware/blob/develop/demos/elliptic-pde.ipynb), [vectorized_qmc.ipynb](https://colab.research.google.com/github/QMCSoftware/QMCSoftware/blob/develop/demos/vectorized_qmc.ipynb), [vectorized_qmc_bayes.ipynb](https://colab.research.google.com/github/QMCSoftware/QMCSoftware/blob/develop/demos/vectorized_qmc_bayes.ipynb)
 - **Repo-local bootstrap** (7): [gbm_examples.ipynb](https://colab.research.google.com/github/QMCSoftware/QMCSoftware/blob/develop/demos/GBM/gbm_examples.ipynb), [accuracy_and_resume.ipynb](https://colab.research.google.com/github/QMCSoftware/QMCSoftware/blob/develop/demos/demo_resume_data/accuracy_and_resume.ipynb), [resume_examples.ipynb](https://colab.research.google.com/github/QMCSoftware/QMCSoftware/blob/develop/demos/demo_resume_data/resume_examples.ipynb), [01_sequential.ipynb](https://colab.research.google.com/github/QMCSoftware/QMCSoftware/blob/develop/demos/talk_paper_demos/Parslfest_2025/01_sequential.ipynb), [02_parallel.ipynb](https://colab.research.google.com/github/QMCSoftware/QMCSoftware/blob/develop/demos/talk_paper_demos/Parslfest_2025/02_parallel.ipynb), [03_visualize_speedup.ipynb](https://colab.research.google.com/github/QMCSoftware/QMCSoftware/blob/develop/demos/talk_paper_demos/Parslfest_2025/03_visualize_speedup.ipynb), [01_sequential_output.ipynb](https://colab.research.google.com/github/QMCSoftware/QMCSoftware/blob/develop/demos/talk_paper_demos/Parslfest_2025/output/01_sequential_output.ipynb)
 - **Repo-local bootstrap + extra pip installs** (1): [gbm_demo.ipynb](https://colab.research.google.com/github/QMCSoftware/QMCSoftware/blob/develop/demos/GBM/gbm_demo.ipynb)
+
+### Refreshing and comparing demo outputs
+
+Preview the selection with `make refresh_notebooks` or `make refresh_notebooks_changed`. The list includes untracked demos. Review it before adding `RUN=1`. Only run trusted notebooks. Their cells can install packages, launch Docker containers, remove files or run long benchmarks.
+
+`make format` ends with a preview of changed notebooks and their execution counts. To run them after formatting, use `make format REFRESH=1` or `make format REFRESH=1 JOBS=4`. Only an explicit `REFRESH=1` on the make command line enables execution during formatting. `make check` never invokes the refresh runner.
+
+```bash
+make refresh_notebooks RUN=1
+make refresh_notebooks_changed RUN=1
+make refresh_notebooks RUN=1 JOBS=4
+make refresh_notebooks NOTEBOOK=demos/quickstart.ipynb RUN=1
+make compare_notebook_outputs
+```
+
+Both refresh targets run up to two kernels by default. Set `JOBS=1` for serial execution or increase it if memory permits. With `n` available logical CPUs, the limit is `max(1, n - 1)`. Each kernel requests one thread from common numerical libraries. Notebook code and Docker can start additional workers.
+
+Cells run in order. Notebooks in the same demo subfolder run in sequence. ParslFest demos run separately because they run the notebook test suite and can delete or overwrite files in their `output/` folder. Bulk refreshes exclude generated notebooks there. The runner reports elapsed times and returns a nonzero status if any notebook fails.
+
+**Bulk refreshes skip five UM-Bridge notebooks** that may require an interactive prompt or a local server. Both `make refresh_notebooks` and `make refresh_notebooks_changed` list any skipped notebooks separately.
+
+- `demos/umbridge.ipynb`
+- `demos/talk_paper_demos/Argonne_Talk_2023_May/Argonne_2023_Talk_Figures.ipynb`
+- `demos/talk_paper_demos/MCQMC2022_Article_Figures/MCQMC2022_Article_Figures.ipynb`
+- `demos/talk_paper_demos/ProbFailureSorokinRao/prob_failure_gp_ci.ipynb`
+- `demos/talk_paper_demos/Purdue_Talk_2023_March/Purdue_Talk_Figures.ipynb`
+
+To refresh one individually, run `make refresh_notebooks NOTEBOOK=demos/umbridge.ipynb RUN=1` in a terminal, substituting the desired path.
+
+Use `make refresh_notebooks_changed RUN=1` to run the changed demos with their original sample sizes. Selection starts at the merge base with the fetched `origin/develop`, falling back to local `develop`. Override the branch with `NOTEBOOK_BASE=...`.
+
+Each demo runs in its own directory in a fresh kernel using the invoking interpreter. Registered `python3` kernels are ignored. Set `PYTHON=/path/to/python` in Make to select an environment with the test and demo dependencies. To override the 1,800-second cell timeout, use `python -m scripts.refresh_notebooks --notebook demos/quickstart.ipynb --timeout 600 --run`.
+
+Successful runs update counts and outputs in place and join adjacent messages on the same stream to reduce diffs. Failures, including nested ParslFest `make` errors, leave the notebook intact. External side effects can persist.
+
+To avoid compression and metadata diffs, the refresh reuses matching static PNGs. It checks dimensions and RGBA pixels against the Git index (normally `HEAD`) first, then the working copy. Animated PNGs keep their new frames and timing.
+
+The preview reports missing and out-of-order execution counts. A refresh checks that the kernel numbers nonempty code cells consecutively from 1, skipping an unnumbered standard Colab setup cell. It refuses to save an unexpected count or any change to cell source, including seeds, prose and citations.
+
+`make compare_notebook_outputs` compares the working tree with `HEAD` or `NOTEBOOK_BASE` without executing or editing notebooks. It marks notebooks missing from the working tree as `(deleted)` and counts them separately. A different base branch can include source changes from either branch. Use `HEAD` to review local edits before committing.
+
+```bash
+make compare_notebook_outputs NOTEBOOK_BASE=origin/develop
+make compare_notebook_outputs NOTEBOOK=demos/quickstart.ipynb
+make compare_notebook_outputs DETAILS=1 > notebook-diff.md
+```
+
+The table counts cells with source, execution count and output differences by position. Text and image changes can overlap. The Order column checks the current sequence independently of the comparison base. `DETAILS=1` or `NOTEBOOK=...` shows zero-based cell positions, expected counts, plain-text differences and changed image formats. Timings and randomized estimates can vary between runs.
 
 ### Opening a demo notebook
 
