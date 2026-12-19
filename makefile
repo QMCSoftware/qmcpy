@@ -282,6 +282,9 @@ check_docstring_changed: check_pydoclint_dependency
 ##########################################################
 # Doctests
 ##########################################################
+# Each of these targets collects one test. Avoid starting a pool of idle workers.
+doctests_gpytorch doctests_botorch doctests_mpmc: PYTEST_XDIST =
+
 doctests_minimal: ensure_artifacts
 	@mkdir -p $(DOCTEST_COV_DIR)/minimal
 	COVERAGE_FILE=$(DOCTEST_COV_DIR)/minimal/.coverage \
@@ -353,9 +356,22 @@ doctests_no_mpmc: doctests_minimal doctests_torch doctests_gpytorch doctests_bot
 
 doctests: doctests_markdown doctests_minimal doctests_torch doctests_gpytorch doctests_botorch $(PYMC_DOCTEST_TARGET) doctests_umbridge doctests_mpmc
 
+# Opt-in workflow checks on macOS or Linux. See docs/ci-testing.md.
+.PHONY: lint_ci simulate_ci
+lint_ci:
+	@PATH="$(dir $(PYTHON)):$$PATH" actionlint .github/workflows/alltests.yml .github/workflows/unittests.yml
+
+simulate_ci:
+	@$(PYTHON) test/ci/simulate.py -v
+
+simulate_ci_%:
+	@$(PYTHON) test/ci/simulate.py -v WorkflowTests.test_$*
+
 ##########################################################
 # Unit Tests in `test/` folder (OFFICIAL coverage)
 ##########################################################
+# To report the 20 slowest pytest phases (setup, call, or teardown), run
+#   make unittests PYTEST_EXTRA_ARGS=--durations=20
 unittests: ensure_artifacts
 	@mkdir -p $(UNIT_COV_DIR)
 	@COVERAGE_FILE=$(UNIT_COV_DIR)/.coverage \
