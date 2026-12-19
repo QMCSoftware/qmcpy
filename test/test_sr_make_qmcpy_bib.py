@@ -14,7 +14,7 @@ import unittest.mock as mock
 from scripts.make_qmcpy_bib import (
     CITE_NOTE, GITHUB, JOSS, LATEST, README_END, RELEASES, README_START, SITE, ZENODO, Fetcher, People, approval_problems,
     authors_field, bib_entry, bib_name, bib_spans, blog_authors, cite_entries, by_commits, decision_problems, dedupe,
-    docs_authors, initials, main, match_deposits, parse_log, primary_zip, readme_citation, software_authors,
+    docs_authors, initials, main, match_deposits, parse_log, primary_zip, software_authors,
     split_byline, stale_index, tex, update_bib, update_readme, website_authors, zenodo_json, zip_commit,
 )
 
@@ -277,14 +277,13 @@ class TestMakeQmcpyBib(unittest.TestCase):
         self.assertIn("(versions 1.0 to 2.4)", entries["QMCPy"])
 
     def test_updates_readme(self):
-        cite = readme_citation(["Aleksei G. Sorokin", "Sou-Cheng T. Choi", "Fred J. Hickernell"], {"version": "2.4"}, "1.0", "2026")
-        text = update_readme("# QMCPy\n%s\nold\n%s\nrest\n" % (README_START, README_END), cite)
-        self.assertEqual(update_readme(text, cite), text)
+        text = update_readme(f"# QMCPy\n{README_START}\nold\n{README_END}\nrest\n")
+        self.assertEqual(update_readme(text), text)
         self.assertNotIn("old", text)
-        self.assertIn("Sorokin, Sou-Cheng T. Choi, and Fred J. Hickernell,\n", text)
-        self.assertIn("(versions 1.0 to 2.4). Zenodo, 2026.\nhttps://doi.org/10.5281/zenodo.3964489\n", text)
+        self.assertIn(f"```bibtex\n{JOSS}```", text)
+        self.assertNotIn("A Quasi-Monte Carlo Python Library", text)
         with self.assertRaises(ValueError):
-            update_readme("# QMCPy\n", cite)
+            update_readme("# QMCPy\n")
 
     @unittest.skipUnless(shutil.which("bibtex"), "needs bibtex")
     def test_bibtex_prints_links(self):
@@ -522,7 +521,7 @@ class TestRuns(unittest.TestCase):
         self.assertIn(OTHER, text)
         self.assertIn(JOSS, text)
         self.assertIn(r"(versions 1.0 to 1.1)}," + "\n  howpublished = {Python software, Zenodo, \\url{https://doi.org/10.5281/zenodo.3964489}}", text)
-        self.assertIn("\nSou-Cheng T. Choi and Aleksei G. Sorokin,\n", readme.read_text(encoding="utf-8"))
+        self.assertEqual(readme.read_text(encoding="utf-8").count(JOSS), 1)
         self.assertNotIn("qmcpy_v1.1.bib", report)
         approved_readme = readme.read_bytes()
         self.assertEqual(self.run_main(*args, "--all-contributors", "--out", str(preview), people=people)[0], 0)

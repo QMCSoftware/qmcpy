@@ -104,7 +104,7 @@ To preview the latest tag before approval, run `python scripts/make_qmcpy_bib.py
 
 In the release issue, link the agreed thresholds and name the approvers for non-commit credit. Include approved acknowledgments in the release notes. In the software decision below, use `add` for additional citation authors and `contributors` for contributor-only credit. [Community credit guidelines](https://qmcsoftware.org/qmcpy/community/#credit-for-non-commit-contributions)
 
-Do this on `develop` once the TestPyPI release passes and the code will not change again. PyPI shows `README.md` as the package description, so the PyPI release then carries the new software citation. Zenodo reads `.zenodo.json` from the tagged commit when the GitHub release is published, so the file must be committed before the tag. [Citing QMCPy](citing.md) explains who is listed and how.
+Do this on `develop` once the TestPyPI release passes and the code will not change again. PyPI displays the JOSS citation from `README.md`. Zenodo reads `.zenodo.json` from the tagged commit when the GitHub release is published, so the file must be committed before the tag. [Citing QMCPy](citing.md) explains who is listed and how.
 
 1. Target the v2.5 release candidate for the first citation update. Run the command from the repository root with full history and tags (`git fetch --unshallow --tags` in a shallow clone).
 
@@ -114,8 +114,8 @@ Do this on `develop` once the TestPyPI release passes and the code will not chan
 
     The first run writes nothing. It prints a record to approve: the decisions, the candidate commit, and the creators computed from its history.
 2. In a pull request to `develop`, add this record under `decisions.software` in `scripts/qmcpy_people.json` and complete the credit rules for the documentation, blog, and website. For each product, the maintainers listed under `approvers` sign off in `approved_by`.
-3. After that pull request is merged, run the same command again. It writes `.zenodo.json`, updates `cite_qmcpy.bib` (the JOSS paper and the software, docs, blog, and website entries), and rewrites the software citation in `README.md`. Check the changes with `git diff`.
-4. Commit these three files in a pull request into `develop`, with no other changes. Any other change after the approved commit voids the approval, and the next run prints a new record to approve.
+3. After that pull request is merged, run the same command again. It writes `.zenodo.json`, updates `cite_qmcpy.bib`, and keeps the JOSS entry in `README.md` in sync. Check the changes with `git diff`.
+4. Commit any changes to these three files in a pull request into `develop`. Changes since the approved commit outside these files and `scripts/qmcpy_people.json` require fresh approval, even if later reverted.
 5. Continue with the PyPI release below. Merge `develop` into `master` with a merge commit, not a squash, so that the approved commit stays in the history of the tag.
 6. After Zenodo archives the release, verify the published creators and contributors. Run `make qmcpy_bib BIB_ARGS=--refresh` to pick up the deposit. Review and commit any citation changes to `develop`.
 

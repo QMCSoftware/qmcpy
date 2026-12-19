@@ -705,18 +705,14 @@ def update_bib(text, entries):
     return body + "\n" + "".join("\n" + e for e in left.values())
 
 
-def readme_citation(names, rel, first, year):
-    who = " and ".join(names) if len(names) < 3 else "%s, and %s" % (", ".join(names[:-1]), names[-1])
-    return ("~~~\n%s,\nQMCPy: A Quasi-Monte Carlo Python Library (versions %s to %s). Zenodo, %s.\n"
-            "https://doi.org/10.5281/zenodo.%s\n~~~\n" % (who, first, rel["version"], year, CONCEPT))
-
-
-def update_readme(text, citation):
-    """Replace the lines between README_START and README_END."""
+def update_readme(text):
+    """Keep the published JOSS citation independent of the release creators."""
     start, end = text.find(README_START), text.find(README_END)
     if start < 0 or end < start:
         raise ValueError("it lacks the lines %s and %s" % (README_START, README_END))
-    return text[:start + len(README_START)] + "\n" + citation + text[end:]
+    citation = (f"\n```bibtex\n{JOSS}```\n\nFor reproducibility, report the version you used. "
+                f"[Zenodo](https://doi.org/10.5281/zenodo.{CONCEPT}) lists the archived releases.\n")
+    return text[:start + len(README_START)] + citation + text[end:]
 
 
 def report_release(rel, software, docs, people):
@@ -818,7 +814,7 @@ def main(argv=None):
                     help="also write the approved Zenodo creators of the newest requested release (.zenodo.json)")
     ap.add_argument("--cite-file", metavar="PATH",
                     help="update the approved entries for the newest release in cite_qmcpy.bib or another .bib file")
-    ap.add_argument("--readme", metavar="PATH", help="update the software citation between the markers of this file (README.md)")
+    ap.add_argument("--readme", metavar="PATH", help="update the JOSS citation between the markers of this file (README.md)")
     args = ap.parse_args(argv)
 
     repo = Path(args.repo)
@@ -903,10 +899,9 @@ def main(argv=None):
             except (OSError, ValueError) as e:
                 blocked.append("%s: %s" % (path, e))
         if tag == newest and args.readme:
-            path, group = Path(args.readme), people.decision("software", tag).get("group")
+            path = Path(args.readme)
             try:
-                text = readme_citation([group] if group else software, rel, first, fields["software"][3])
-                outputs.append((path, update_readme(path.read_text(encoding="utf-8"), text)))
+                outputs.append((path, update_readme(path.read_text(encoding="utf-8"))))
             except (OSError, ValueError) as e:
                 blocked.append("%s: %s" % (path, e))
         if tag == wanted[-1] and (args.zenodo_json or args.cite_file or args.readme):
