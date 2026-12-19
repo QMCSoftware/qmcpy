@@ -284,9 +284,11 @@ To refresh one individually, run `make refresh_notebooks NOTEBOOK=demos/umbridge
 
 Use `make refresh_notebooks_changed RUN=1` to run the changed demos with their original sample sizes. Selection starts at the merge base with the fetched `origin/develop`, falling back to local `develop`. Override the branch with `NOTEBOOK_BASE=...`.
 
-Each demo runs in its own directory in a fresh Python kernel using the test dependencies and any packages the demo requires. The default timeout is 1,800 seconds per cell. To change it, use `python -m scripts.refresh_notebooks --notebook demos/quickstart.ipynb --timeout 600 --run`. Successful runs update counts and outputs in place, combining adjacent messages on the same output stream to keep diffs small. A failed run leaves that notebook intact. External side effects can persist.
+Each demo runs in its own directory in a fresh kernel using the invoking interpreter. Registered `python3` kernels are ignored. Set `PYTHON=/path/to/python` in Make to select an environment with the test and demo dependencies. To override the 1,800-second cell timeout, use `python -m scripts.refresh_notebooks --notebook demos/quickstart.ipynb --timeout 600 --run`.
 
-The refresh checks each new PNG against the Git index (normally `HEAD`) first, then the previous working copy. It reuses the first image with identical dimensions and RGBA pixels to keep compression and metadata changes out of the diff.
+Successful runs update counts and outputs in place and join adjacent messages on the same stream to reduce diffs. Failures, including nested ParslFest `make` errors, leave the notebook intact. External side effects can persist.
+
+To avoid compression and metadata diffs, the refresh reuses matching static PNGs. It checks dimensions and RGBA pixels against the Git index (normally `HEAD`) first, then the working copy. Animated PNGs keep their new frames and timing.
 
 The preview reports missing and out-of-order execution counts. A refresh checks that the kernel numbers nonempty code cells consecutively from 1, skipping an unnumbered standard Colab setup cell. It refuses to save an unexpected count or any change to cell source, including seeds, prose and citations.
 

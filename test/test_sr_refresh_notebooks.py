@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 from threading import Barrier
 import unittest
@@ -159,12 +160,28 @@ class TestRefreshNotebooks(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), before)
 
     @unittest.skipUnless(find_spec("nbclient"), "requires notebook stack")
-    def test_bad_count(self):
+    def test_bad_run(self):
+        from demos.talk_paper_demos.Parslfest_2025 import util
+
         before = self.path.read_bytes()
         with patch("nbclient.NotebookClient") as client:
             client.return_value.execute_cell.side_effect = lambda cell, *a, **kw: cell.update(execution_count=3)
             with self.assertRaisesRegex(ValueError, "cell 0 ran as 3, expected 1"):
                 refresh._refresh(self.path, 10)
+        self.assertEqual(self.path.read_bytes(), before)
+
+        command = "booktests_no_docker", self.root / "log"
+        with patch.object(refresh, "PARSLFEST", Path("demos")), patch("nbclient.NotebookClient") as client, \
+                patch.dict(os.environ, PYTHON="other-python", QMCPY_REFRESH_NOTEBOOKS=""), \
+                patch.object(util, "find_repo_root", return_value=self.root), \
+                patch("subprocess.run", side_effect=subprocess.CalledProcessError(2, "make")):
+            kernel = client.return_value
+            kernel.setup_kernel.side_effect = lambda cwd, env: patch.dict(os.environ, env)
+            kernel.execute_cell.side_effect = lambda *a, **kw: util.run_make_command(*command)
+            with self.assertRaises(subprocess.CalledProcessError):
+                refresh._refresh(self.path, 10)
+            self.assertEqual(kernel.setup_kernel.call_args.kwargs["env"]["PYTHON"], sys.executable)
+            self.assertFalse(util.run_make_command(*command))
         self.assertEqual(self.path.read_bytes(), before)
 
     def test_failure(self):
@@ -233,9 +250,10 @@ class TestRefreshNotebooks(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), b"new edit")
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
 
-    @unittest.skipUnless(find_spec("nbclient"), "requires notebook stack")
+    @unittest.skipUnless(find_spec("nbclient") and find_spec("ipykernel"), "requires notebook stack")
     def test_refresh(self):
         import nbformat
+        from jupyter_client import AsyncKernelManager
 
         bootstrap = (BOOTSTRAP_CELL_MARKER + "\ntry:\n import google.colab\nexcept ImportError:\n"
                      " IN_COLAB = False\nif IN_COLAB:\n !pip install -q qmcpy\n")
@@ -254,9 +272,16 @@ class TestRefreshNotebooks(unittest.TestCase):
             if store_history:
                 cell.outputs.extend(nbformat.v4.new_output("stream", name="stdout", text=s) for s in ("2", "\n"))
 
+        spec = self.root / "python3"
+        spec.mkdir()
+        (spec / "kernel.json").write_text('{"argv":["other-python"],"display_name":"Other"}', encoding="utf-8")
         with patch("nbclient.NotebookClient") as client:
+            manager = AsyncKernelManager()
+            manager.kernel_spec_manager.kernel_dirs = [str(self.root)]
+            client.return_value.create_kernel_manager.return_value = manager
             client.return_value.execute_cell.side_effect = run
             self.assertTrue(refresh._refresh(self.path, 10))
+            self.assertEqual(manager.kernel_spec.argv[0], sys.executable)
             self.assertEqual(client.return_value.execute_cell.call_count, 2)
             self.assertEqual(client.return_value.setup_kernel.call_args.kwargs["env"]["OMP_NUM_THREADS"], "1")
         saved = json.loads(self.path.read_bytes())
@@ -279,11 +304,14 @@ class TestRefreshNotebooks(unittest.TestCase):
         from PIL import Image
         from PIL.PngImagePlugin import PngInfo
 
-        def plot(color, level):
+        def plot(color, level, second=None, duration=100):
             stream = BytesIO()
             meta = PngInfo()
             meta.add_text("Software", f"version {level}")
-            Image.new("RGB", (4, 4), color).save(stream, "PNG", compress_level=level, pnginfo=meta)
+            options = dict(compress_level=level, pnginfo=meta)
+            if second:
+                options.update(save_all=True, append_images=[Image.new("RGB", (4, 4), second)], duration=duration)
+            Image.new("RGB", (4, 4), color).save(stream, "PNG", **options)
             return {"data": {"image/png": b64encode(stream.getvalue()).decode()}}
 
         old, new = plot("red", 0), [plot("red", 9), plot("blue", 9)]
@@ -303,3 +331,10 @@ class TestRefreshNotebooks(unittest.TestCase):
         refresh._reuse_plots(cell["outputs"], new, refresh._indexed_plots(self.path)[0])
         self.assertEqual(new, [old, plot("blue", 0), plot("green", 9)])
         self.assertEqual(refresh._indexed_plots(self.path.with_name("untracked.ipynb")), {})
+
+        animated = plot("red", 9, "blue")
+        for previous, current in [(old, animated), (animated, old), (animated, plot("red", 9, "green")),
+                                  (animated, plot("red", 9, "blue", 200))]:
+            expected = current["data"]["image/png"]
+            refresh._reuse_plots([previous], [current], [previous["data"]])
+            self.assertEqual(current["data"]["image/png"], expected)

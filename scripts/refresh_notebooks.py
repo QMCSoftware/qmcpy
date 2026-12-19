@@ -104,11 +104,13 @@ def _indexed_plots(path):
 
 
 def _reuse_plots(old, new, indexed=()):
-    """Prefer Git's PNG, then the local copy, when dimensions and RGBA pixels match."""
+    """Prefer Git's static PNG, then the local copy, when dimensions and RGBA pixels match."""
     def pixels(value):
         from PIL import Image
 
         with Image.open(BytesIO(b64decode(value))) as image:
+            if getattr(image, "is_animated", False):
+                return None
             return image.size, image.convert("RGBA").tobytes()
 
     mime = "image/png"
@@ -121,8 +123,9 @@ def _reuse_plots(old, new, indexed=()):
             if previous[mime] == current[mime]:
                 break
             try:
+                decoded = decoded or pixels(current[mime])
                 if decoded is None:
-                    decoded = pixels(current[mime])
+                    break
                 if pixels(previous[mime]) == decoded:
                     current[mime] = previous[mime]
                     break
@@ -183,12 +186,15 @@ def _execute(path, raw, timeout):
     client = NotebookClient(
         nb, kernel_name="python3", timeout=timeout, record_timing=False, force_raise_errors=True,
     )
+    # Skip registered kernels so ipykernel uses sys.executable.
+    client.create_kernel_manager().kernel_spec_manager.kernel_dirs = []
     env = os.environ.copy()
     # Keep each kernel from starting another full set of numerical workers.
     for key in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
                 "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS", "BLIS_NUM_THREADS"):
         env[key] = "1"
     if path.parent == REPO_ROOT / PARSLFEST:
+        env.update(PYTHON=sys.executable, QMCPY_REFRESH_NOTEBOOKS="1")
         workers = env.get("PARSL_MAX_WORKERS", "2")
         requested = int(workers) if workers.isdecimal() else 2
         env["PARSL_MAX_WORKERS"] = str(max(1, min(_cpu_budget(), requested)))
