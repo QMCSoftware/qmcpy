@@ -164,16 +164,39 @@ class TestArgonneDocker(unittest.TestCase):
         self.assertEqual(self.sleep.call_count, 59)
 
     def test_stop_failure(self):
-        self.server.container_id = "owned"
-        self.docker_run.side_effect = subprocess.CalledProcessError(1, "docker stop")
-        output = StringIO()
-        with redirect_stdout(output), self.assertRaises(subprocess.CalledProcessError):
-            self.server.stop()
-        self.assertEqual(output.getvalue(), "")
+        stop_failure = subprocess.CalledProcessError(1, "docker stop")
+        list_failure = subprocess.CalledProcessError(1, "docker container ls")
+        self.docker_run.side_effect = stop_failure
+        for listing in ("owned\n", list_failure):
+            with self.subTest(listing=listing):
+                self.server.container_id = "owned"
+                self.docker_output.reset_mock()
+                self.docker_output.side_effect = [listing]
+                output = StringIO()
+                with redirect_stdout(output), self.assertRaises(subprocess.CalledProcessError) as error:
+                    self.server.stop()
+                self.assertIs(error.exception, stop_failure)
+                self.docker_output.assert_called_once_with(
+                    ["docker", "container", "ls", "--all", "--quiet", "--no-trunc", "--filter", "id=owned"],
+                    text=True,
+                )
+                self.assertEqual(output.getvalue(), "")
+                self.assertEqual(self.server.container_id, "owned")
+
+    def test_startup_error_survives_failed_cleanup(self):
+        startup_failure = subprocess.CalledProcessError(1, "docker port")
+        cleanup_failure = subprocess.CalledProcessError(1, "docker stop")
+        self.docker_output.side_effect = ["owned", startup_failure, "owned\n"]
+        self.docker_run.side_effect = cleanup_failure
+        with self.assertRaises(subprocess.CalledProcessError) as error:
+            self.server.start("image", 4243)
+        self.assertIs(error.exception, startup_failure)
+        self.assertIs(error.exception.__cause__, cleanup_failure)
         self.assertEqual(self.server.container_id, "owned")
 
-    def test_shared_server_cells(self):
+    def test_setup_cells_relaunch_after_auto_removal(self):
         failure = subprocess.CalledProcessError(1, "docker port")
+        already_removed = subprocess.CalledProcessError(1, "docker stop", stderr="No such container")
         stops = [
             call(["docker", "stop", cid], check=True, stdout=subprocess.DEVNULL)
             for cid in ("bad", "a", "b")
@@ -192,12 +215,18 @@ class TestArgonneDocker(unittest.TestCase):
                 [cleanup] = [s for s in code if s.strip().endswith("_server.stop()")]
                 ns = {}
                 self.docker_run.reset_mock()
+                self.docker_run.side_effect = [already_removed, None, None]
                 self.docker_output.side_effect = [
-                    "bad", failure, "a", "127.0.0.1:5001", "b", "127.0.0.1:5002"
+                    "bad", failure, "", "a", "127.0.0.1:5001", "b", "127.0.0.1:5002"
                 ]
-                with self.assertRaises(subprocess.CalledProcessError):
+                with self.assertRaises(subprocess.CalledProcessError) as error:
                     exec(setup, ns)
+                self.assertIs(error.exception, failure)
                 self.assertEqual(self.docker_run.call_args_list, stops[:1])
+                self.docker_output.assert_called_with(
+                    ["docker", "container", "ls", "--all", "--quiet", "--no-trunc", "--filter", "id=bad"],
+                    text=True,
+                )
                 exec(setup, ns)
                 exec(setup, ns)
                 self.docker_output.assert_called_with(

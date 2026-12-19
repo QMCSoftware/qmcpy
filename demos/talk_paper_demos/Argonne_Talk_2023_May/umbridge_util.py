@@ -22,13 +22,36 @@ class DockerServer:
         self.container_id = None
 
     def stop(self):
-        """Stop the container once."""
-        if self.container_id:
+        """Stop the tracked container unless Docker already removed it."""
+        if not self.container_id:
+            return
+        try:
             subprocess.run(
                 [self.docker, "stop", self.container_id], check=True, stdout=subprocess.DEVNULL
             )
+        except subprocess.CalledProcessError as stop_error:
+            # A container started with --rm can disappear before cleanup.
+            try:
+                containers = subprocess.check_output(
+                    [self.docker, "container", "ls", "--all", "--quiet", "--no-trunc",
+                     "--filter", f"id={self.container_id}"],
+                    text=True,
+                )
+            except (OSError, subprocess.SubprocessError) as list_error:
+                raise stop_error from list_error
+            if containers.strip():
+                raise
             self.container_id = None
-            print("UM-Bridge container stopped.")
+            return
+        self.container_id = None
+        print("UM-Bridge container stopped.")
+
+    def _stop_after_failure(self, failure: BaseException) -> None:
+        """Preserve the startup failure if stopping the container also fails."""
+        try:
+            self.stop()
+        except Exception as stop_error:
+            raise failure from stop_error
 
     def start(self, image: str, port: int) -> "PooledHTTPModel":
         """Replace the container and connect to its forward model on a free local port."""
@@ -50,8 +73,8 @@ class DockerServer:
                     if not remaining:
                         raise
                     time.sleep(1)
-        except BaseException:  # Includes kernel interrupts.
-            self.stop()
+        except BaseException as failure:  # Includes kernel interrupts.
+            self._stop_after_failure(failure)
             raise
 
     def start_beam(self, index: int):
@@ -61,8 +84,8 @@ class DockerServer:
             single = deepcopy(model)
             single.output_index = index
             return model, single
-        except BaseException:
-            self.stop()
+        except BaseException as failure:
+            self._stop_after_failure(failure)
             raise
 
 
