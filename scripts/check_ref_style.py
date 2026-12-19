@@ -141,13 +141,13 @@ class Section:
             self.entries[-1][3] = f"{self.entries[-1][3]} {text}".strip()
 
 
-def _find_sections_in_lines(lines, is_docstring):
+def _find_sections_in_lines(lines, is_docstring, *, section_breaks=()):
     """Split `lines` (1-indexed access via enumerate below) into Sections.
 
     A section runs from a References-type header to the next header of the
     same kind (docstring: any canonical section; markdown: any heading line
     at or above the References heading's own level, approximated here by any
-    line starting with '#') or end of text.
+    line starting with '#'), a notebook section break, or end of text.
     """
     sections = []
     i = 0
@@ -165,7 +165,7 @@ def _find_sections_in_lines(lines, is_docstring):
         section = Section(i + 1, line.strip(), is_docstring)
         j = i + 1
         entry_open = False  # True right after a marker line, until a blank line
-        while j < n:
+        while j < n and j not in section_breaks:
             body_line = lines[j].rstrip("\n")
             stripped = body_line.strip()
             if is_docstring and _NEXT_DOCSTRING_SECTION.match(stripped):
@@ -299,32 +299,84 @@ _CITATION = re.compile(
     r"|(?P<group>[1-9]\d*(?:\s*,\s*[1-9]\d*)+))\]"
 )
 _CODE_FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
+_MARKDOWN_TOKEN = re.compile(r"<!--|--!?>|`+")
+_BLOCK_HEADING = re.compile(r"^[ \t]*(?:#{1,6}(?:\s|$)|[=-]+\s*$)")
+_PARAGRAPH_START = re.compile(r"^[ \t]*(?:[-+*]|\d{1,9}[.)])\s")
+
+
+def _is_escaped(line, offset):
+    start = offset
+    while start and line[start - 1] == "\\":
+        start -= 1
+    return (offset - start) % 2 != 0
+
+
+def _inline_code_ends(lines, tokens):
+    """Find a matching backtick run within the same Markdown paragraph."""
+    ends = {}
+    next_run = {}
+    for index in range(len(lines) - 1, -1, -1):
+        line = lines[index]
+        if not line.strip() or _CODE_FENCE.match(line):
+            next_run.clear()
+            continue
+        heading = _BLOCK_HEADING.match(line)
+        if heading:
+            next_run.clear()
+        for token in reversed(tokens[index]):
+            if token[0].startswith("`"):
+                width = len(token[0])
+                start = token.start()
+                # An escape consumes the first backtick of an opener only.
+                opener_width = width - _is_escaped(line, start)
+                if opener_width in next_run:
+                    ends[index, start] = next_run[opener_width]
+                next_run[width] = (index, token.end())
+        if heading or _PARAGRAPH_START.match(line):
+            next_run.clear()
+    return ends
 
 
 def _mask_fences(lines):
     """Mask code and HTML comments without shifting visible text."""
     masked = []
-    fence = end = None
-    for line in lines:
+    tokens = [list(_MARKDOWN_TOKEN.finditer(line)) for line in lines]
+    code_ends = _inline_code_ends(lines, tokens)
+    fence = code_end = None
+    in_comment = False
+    for index, line in enumerate(lines):
         match = _CODE_FENCE.match(line)
         if fence is not None:
             if match and match.group(1).startswith(fence) and not line[match.end():].strip():
                 fence = None
             masked.append("")
-        elif match and end is None:
+        elif match and not in_comment:
             fence = match.group(1)
             masked.append("")
         else:
             visible, start = list(line), 0
-            for token in re.finditer(r"<!--|--!?>|`+", line):
-                marker = token[0].replace("--!>", "-->")
-                if end is None and marker != "-->":
-                    end = "-->" if marker == "<!--" else marker
+            for token in tokens[index]:
+                marker = token[0]
+                if in_comment:
+                    if marker in {"-->", "--!>"}:
+                        visible[start:token.end()] = " " * (token.end() - start)
+                        in_comment = False
+                elif code_end is not None:
+                    if code_end == (index, token.end()):
+                        visible[start:token.end()] = " " * (token.end() - start)
+                        code_end = None
+                elif marker == "<!--" and not _is_escaped(line, token.start()):
+                    in_comment = True
                     start = token.start()
-                elif marker == end:
+                elif marker.startswith("`"):
+                    start = token.start()
+                    code_end = code_ends.get((index, start))
+                    # Neutralize literal backticks for the downstream math scanner.
                     visible[start:token.end()] = " " * (token.end() - start)
-                    end = None
-            masked.append("".join(visible[:start] if end else visible))
+            if in_comment or code_end is not None:
+                end = len(line.rstrip("\r\n"))
+                visible[start:end] = " " * (end - start)
+            masked.append("".join(visible))
     return masked
 
 
@@ -416,12 +468,58 @@ def check_markdown_file(path):
     return _check_markdown(path, [path.read_text(encoding="utf-8").splitlines(keepends=True)])
 
 
-def _check_markdown(path, blocks):
-    """Only sections span cells. Code, comments and math end at cell boundaries."""
+_REFERENCE_DETAILS = re.compile(
+    r"[,.(]\s*(?:19|20)\d{2}\b|\b(?:doi:\s*10\.\d+|https?://(?:dx\.)?doi\.org/10\.\d+)",
+    re.IGNORECASE,
+)
+_COMPACT_REFERENCE = re.compile(r"(?:[A-Z][\w'’-]*\.?\s+)+(?:19|20)\d{2}\.?")
+
+
+def _reference_continuation_end(lines):
+    """Return the end of leading bibliography entries in a new Markdown cell."""
+    i = 0
+    while i < len(lines):
+        line = lines[i].strip()
+        if not line:
+            i += 1
+            continue
+        marker = _classify_marker(line)
+        entry = i
+        if marker and marker[0] == "anchor" and not marker[2] and i + 1 < len(lines):
+            entry += 1
+            marker = _classify_marker(lines[entry].strip())
+        if not marker or marker[0] not in {"bracket", "dollar-bracket"}:
+            break
+
+        end = entry + 1
+        while end < len(lines):
+            line = lines[end].strip()
+            if not line or line.startswith("#") or _classify_marker(line):
+                break
+            end += 1
+        # A bare [N] can start a prose sentence. Look for a citation-style
+        # date, a DOI, or a compact author-and-year entry in a later cell.
+        details = " ".join([marker[2]] + [line.strip() for line in lines[entry + 1:end]])
+        if not (_REFERENCE_DETAILS.search(details) or _COMPACT_REFERENCE.fullmatch(details)):
+            break
+        i = end
+    return i
+
+
+def _check_markdown(path, blocks, *, interrupted_blocks=()):
+    """Scan text per cell and let bibliographies continue into adjacent cells."""
     blocks = [_mask_fences(block) for block in blocks]
-    lines = [line for block in blocks for line in block]
+    lines, section_breaks = [], set()
+    for index, block in enumerate(blocks):
+        if index in interrupted_blocks:
+            section_breaks.add(len(lines))
+        elif index:
+            continuation = _reference_continuation_end(block)
+            if continuation < len(block):
+                section_breaks.add(len(lines) + continuation)
+        lines.extend(block)
     findings = []
-    sections = _find_sections_in_lines(lines, is_docstring=False)
+    sections = _find_sections_in_lines(lines, is_docstring=False, section_breaks=section_breaks)
     for section in sections:
         findings.extend(_check_section(path, section))
 
@@ -482,11 +580,17 @@ def validate_markdown_notebooks(paths):
 def check_notebook_file(path):
     notebook = json.loads(path.read_text(encoding="utf-8"))
     blocks, locations = [], []
+    interrupted_blocks = set()
+    previous = -1
     for idx, cell in _notebook_markdown_cells(notebook):
+        if idx != previous + 1:
+            interrupted_blocks.add(len(blocks))
         lines = _notebook_source_lines(cell)
         blocks.append(lines)
         locations.extend(f"cell {idx}, line {i}" for i in range(1, len(lines) + 1))
-    return [(locations[n - 1], cat, detail) for n, cat, detail in _check_markdown(path, blocks)]
+        previous = idx
+    findings = _check_markdown(path, blocks, interrupted_blocks=interrupted_blocks)
+    return [(locations[n - 1], cat, detail) for n, cat, detail in findings]
 
 
 def fix_notebook_file(path):

@@ -76,6 +76,25 @@ class TestCheckRefStyle(unittest.TestCase):
         self._check_hidden_refs("\n<!--\n## References\n[1] Hidden, 2024.\n-->", "<!-- [9] --> ")
         self._check_hidden_refs("", "<!--\n[9] --!> ")
 
+    def test_visible_citations_after_literal_delimiters(self):
+        samples = (
+            r"Use \<!-- and \` literally. See [9].",
+            "A literal `.\n\nSee [9]. Another literal `.",
+            "Keep ``[2]` and\n[3]`` as code. See [9].",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            for suffix, check in ((".md", check_markdown_file), (".ipynb", check_notebook_file)):
+                path = Path(directory) / ("example" + suffix)
+                for sample in samples:
+                    with self.subTest(suffix=suffix, sample=sample):
+                        text = sample if suffix == ".md" else json.dumps({
+                            "cells": [{"cell_type": "markdown", "source": sample}],
+                        })
+                        path.write_text(text, encoding="utf-8")
+                        findings = check(path)
+                        self.assertEqual([cat for _, cat, _ in findings], ["undefined-citation"])
+                        self.assertIn("[9]", findings[0][2])
+
     def _check_hidden_refs(self, sample, prefix=""):
         with tempfile.TemporaryDirectory() as directory:
             for suffix, check in ((".md", check_markdown_file), (".ipynb", check_notebook_file)):
@@ -94,12 +113,51 @@ class TestCheckRefStyle(unittest.TestCase):
     def test_split_refs(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, "demo.ipynb")
-            sources = ["See [1, 2].", "## References", "[1] A, 2024.", ["[2] B, 2025."],
+            sources = ["See [1, 2].", "## References", "[1] A, 2024.", ["[2] B 2025."],
                        "## Next\n[3] is undefined."]
             cells = [{"cell_type": "markdown", "source": s} for s in sources]
             path.write_text(json.dumps({"cells": cells}), encoding="utf-8")
             self.assertEqual([(loc, cat) for loc, cat, _ in check_notebook_file(path)],
                              [("cell 4, line 2", "undefined-citation")])
+
+    def test_reference_section_ends_before_later_notebook_prose(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "demo.ipynb")
+            cases = (
+                ("**Example**\n\n1. Double the sample size.", []),
+                ("[1] describes the method.", []),
+                ("[2] describes a method published in 2024.", [("cell 1, line 1", "undefined-citation")]),
+            )
+            for later, expected in cases:
+                with self.subTest(later=later):
+                    sources = ["See [1].\n\n## References\n[1] A. Author, 2024.", later]
+                    cells = [{"cell_type": "markdown", "source": s} for s in sources]
+                    path.write_text(json.dumps({"cells": cells}), encoding="utf-8")
+                    self.assertEqual([(loc, cat) for loc, cat, _ in check_notebook_file(path)], expected)
+
+    def test_split_refs_keep_multiline_entry_and_stop_at_list(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "demo.ipynb")
+            sources = [
+                "See [1].\n\n## References",
+                ["[1] The example uses the data from:\n", "A. Author, Reference dataset, 2024.\n",
+                 "\n", "1. Double the sample size."],
+            ]
+            cells = [{"cell_type": "markdown", "source": s} for s in sources]
+            path.write_text(json.dumps({"cells": cells}), encoding="utf-8")
+            self.assertEqual(check_notebook_file(path), [])
+
+    def test_code_cells_end_reference_sections(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "demo.ipynb")
+            cells = [
+                {"cell_type": "markdown", "source": "See [1].\n\n## References\n[1] A, 2024."},
+                {"cell_type": "code", "source": "print('Hello')"},
+                {"cell_type": "markdown", "source": "[2] B, 2025."},
+            ]
+            path.write_text(json.dumps({"cells": cells}), encoding="utf-8")
+            self.assertEqual([(loc, cat) for loc, cat, _ in check_notebook_file(path)],
+                             [("cell 2, line 1", "undefined-citation")])
 
     def test_demo_references(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -182,7 +240,9 @@ class TestCheckRefStyle(unittest.TestCase):
             for as_string in (False, True):
                 with self.subTest(as_string=as_string):
                     sample = "```markdown\n$[2]$ Example, 2024.\n```\n"
-                    prose = ("Keep `$[2]$`, ``$[3]$`` and <!-- $[4]$ --><!-- $[5]$ --!>. See $[1]$.\n\n"
+                    prose = ("Keep `$[2]$`, ``$[3]$`` and <!-- $[4]$ --><!-- $[5]$ --!>. See $[1]$.\n"
+                             r"Use \<!-- and \` literally. See $[1]$."
+                             "\n\n"
                              "## References\n\n$[1]$ A. Author, Example, 2024.\n")
                     text = prose + sample
                     source = text if as_string else list(text)  # Split even the citation markers.
