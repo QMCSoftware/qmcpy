@@ -3,7 +3,7 @@ from ..discrete_distribution.abstract_discrete_distribution import (
 )
 from ..true_measure.abstract_true_measure import AbstractTrueMeasure
 from typing import Union
-from .abstract_integrand import AbstractIntegrand
+from .abstract_integrand import AbstractIntegrand, _comb_flags_depracate
 from ..discrete_distribution import DigitalNetB2  #pylint: disable=unused-import
 from ..true_measure import Gaussian
 from ..util import ParameterError
@@ -150,13 +150,15 @@ class BayesianLRCoeffs(AbstractIntegrand):
         comb_bounds_low[violated], comb_bounds_high[violated] = -np.inf, np.inf
         return comb_bounds_low, comb_bounds_high
 
-    def dependency(self, comb_flags: np.ndarray) -> np.ndarray:
+    def dependency(self, is_converged: Union[np.ndarray, None] =None, **kwargs: np.ndarray) -> np.ndarray:
         """Map combined-output flags onto the individual outputs they require.
 
         Args:
-            comb_flags (np.ndarray): Flags for the combined outputs.
+            is_converged (Union[np.ndarray, None]): Flags whether the combined outputs are converged.
+            **kwargs (np.ndarray):
 
         Returns:
-            np.ndarray: Flags for the numerator and denominator outputs.
+            np.ndarray: Flags convergence for the numerator and denominator outputs.
         """
-        return np.vstack((comb_flags, comb_flags))
+        is_converged = _comb_flags_depracate(is_converged, **kwargs)
+        return np.vstack((is_converged, is_converged))

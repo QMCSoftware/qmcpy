@@ -36,6 +36,7 @@ from qmcpy import (
     CubQMCMLCont,
     CubQMCNetG,
     CubQMCRepStudentT,
+    CustomFun,
     DigitalNetB2,
     FinancialOption,
     Halton,
@@ -46,6 +47,7 @@ from qmcpy import (
     PFGPCI,
     SensitivityIndices,
     SobolIndices,
+    Uniform,
 )
 from qmcpy.util import (
     DistributionCompatibilityError,
@@ -145,11 +147,17 @@ class TestAbstractStoppingCriterion(unittest.TestCase):
                 "n_total": 16,
                 "n_min": None,
                 "xfull": np.zeros((2, 3)),
+                "abs_tol": 1e-3,
+                "bound_diff": np.array([1e-5]),
+                "non_conv_ind": 0,
             },
         )()
         stream = io.StringIO()
         with redirect_stdout(stream):
-            _print_diagnostic("resume", data, table_header=True)
+            _print_diagnostic("resume", data, table_header=True,
+                              visible_columns = ("stage", "iter", "solution",
+                                                 "n_min", "n_total", "m",
+                                                 "xfull.shape"))
         output = stream.getvalue()
         self.assertIn("stage", output)
         self.assertIn("iter", output)
@@ -159,7 +167,11 @@ class TestAbstractStoppingCriterion(unittest.TestCase):
         self.assertRegex(output, r"resume\s+2\s+1\.2500000\s+None\s+16\s+4")
 
     def test_print_diagnostic_missing_values(self):
-        data = type("Data", (), {"solution": float("nan"), "xfull": None})()
+        data = type("Data", (), {"solution": float("nan"), "xfull": None,
+                                "abs_tol": 1e-3,
+                                "bound_diff": np.array([1e-5]),
+                                "non_conv_ind": 0,
+                                 })()
         stream = io.StringIO()
         with redirect_stdout(stream):
             _print_diagnostic("start", data)
@@ -179,16 +191,25 @@ class TestAbstractStoppingCriterion(unittest.TestCase):
                 "n_total": 16,
                 "n_min": None,
                 "xfull": np.zeros((2, 3)),
+                "abs_tol": 1e-3,
+                "bound_diff": np.array([1e-5]),
+                "non_conv_ind": 0,
             },
         )()
         throttled = io.StringIO()
         with redirect_stdout(throttled):
-            _print_diagnostic("ITER", data, verbose=False)
+            _print_diagnostic("ITER", data, verbose=False,
+                              visible_columns = ("stage", "iter", "solution",
+                                                 "n_min", "n_total", "m")
+                              )
         self.assertEqual(throttled.getvalue(), "")
 
         unthrottled = io.StringIO()
         with redirect_stdout(unthrottled):
-            _print_diagnostic("ITER", data, verbose=True)
+            _print_diagnostic("ITER", data, verbose=True,
+                              visible_columns = ("stage", "iter", "solution",
+                                                 "n_min", "n_total", "m")
+                              )
         output = unthrottled.getvalue()
         self.assertIn("ITER", output)
         self.assertIn("1.2500000", output)
@@ -202,6 +223,9 @@ class TestAbstractStoppingCriterion(unittest.TestCase):
                 "_iter_count": 1,
                 "solution": [1.25],
                 "n_total": 16,
+                "abs_tol": 1e-3,
+                "bound_diff": np.array([1e-5]),
+                "non_conv_ind": 0,
             },
         )()
         stream = io.StringIO()
@@ -218,42 +242,6 @@ class TestAbstractStoppingCriterion(unittest.TestCase):
         self.assertIn("n_total", output)
         self.assertNotIn("n_min", output)
         self.assertNotIn("xfull.shape", output)
-
-    def test_resume_trace_iter_count(self):
-        logger = _IterationTraceLogger(
-            type(
-                "SC",
-                (),
-                {
-                    "trace_iterations": True,
-                    "trace_label": "resume-test",
-                    "verbose": True,
-                },
-            )()
-        )
-        data = type(
-            "Data",
-            (),
-            {
-                "_iter_count": 6,
-                "solution": [1.25],
-                "n_total": 16,
-                "n_min": 8,
-                "m": 13,
-                "xfull": np.zeros((16, 2)),
-            },
-        )()
-        stream = io.StringIO()
-        with redirect_stdout(stream):
-            logger.resume(data, step_value=13)
-            # Simulate new samples being drawn: update n_total so state differs
-            data.n_total = 20
-            data.xfull = np.zeros((20, 2))
-            logger.iteration(data, step_value=14)
-        output = stream.getvalue()
-        self.assertRegex(output, r"RESUME\s+6\s+1\.2500000\s+8\s+16\s+13")
-        self.assertNotIn("RESUME       None", output)
-        self.assertRegex(output, r"ITER\s+7\s+1\.2500000\s+8\s+20\s+14")
 
     def test_trace_history_marks_flushed_rows(self):
         logger = _IterationTraceLogger(
@@ -276,6 +264,9 @@ class TestAbstractStoppingCriterion(unittest.TestCase):
                 "n_total": 64,
                 "m": 7,
                 "xfull": np.zeros((64, 2)),
+                "abs_tol": 1e-3,
+                "bound_diff": np.array([1e-5]),
+                "non_conv_ind": 0,
             },
         )()
         with redirect_stdout(io.StringIO()):
@@ -289,7 +280,7 @@ class TestAbstractStoppingCriterion(unittest.TestCase):
         self.assertTrue(logger.history["printed"][0])
         self.assertEqual(
             logger.history.visible_columns,
-            ("stage", "iter", "solution", "n_total", "m", "xfull.shape"),
+            ("stage", "iter", "solution", "bound_diff", "non_conv_ind", "n_total", "m", "xfull.shape"),
         )
 
     def test_prepare_resume_data_keeps_history(self):
@@ -667,6 +658,13 @@ class TestCubMCCLT(unittest.TestCase):
         replay_stream = io.StringIO()
         sc.print_iteration_log(file=replay_stream)
         self.assertEqual(replay_stream.getvalue().strip(), log_text)
+        # test consistency of `format_iteration_log` with iteration history
+        h = data.iteration_history
+        lines = log_text.splitlines()
+        for col in h.visible_columns:
+            col_i = lines[1].split().index(col)
+            for i in range(2,len(h)):
+                self.assertEqual(h[col][i], lines[i].split()[col_i])
 
     def test_iter_log_without_live_trace(self):
         sc = CubMCCLT(
@@ -896,6 +894,57 @@ class TestMLStoppingCriteria(unittest.TestCase):
     def _qmc_financial_option(self):
         return FinancialOption(Lattice(replications=32, seed=7), start_price=30, strike_price=30)
 
+    def _budget_rule(self, cls, tol, limit, stages=1):
+        f = FinancialOption(Lattice(replications=8, seed=7), strike_price=30)
+        opts = {"n_tols": stages} if cls is CubMLQMCCont else {}
+        return cls(f, rmse_tol=tol, n_init=16, n_limit=limit, **opts)
+
+    def test_capped_rmse(self):
+        for stages, tol in [(1, 0.42), (3, 0.01)]:
+            with self.subTest(stages=stages):
+                rule = self._budget_rule(CubMLQMCCont, tol, 640, stages)
+                with self.assertWarns(MaxSamplesWarning):
+                    _, data = rule.integrate()
+                self.assertEqual(data.n_total, rule.n_limit)
+                expected = rule._rmse(data)
+                self.assertGreater(expected, tol)
+                self.assertAlmostEqual(data.rmse_estimate, expected)
+                self.assertAlmostEqual(data.iteration_history["rmse_estimate"][-1], expected)
+
+    def test_mlqmc_budget(self):
+        for cls in (CubMLQMC, CubMLQMCCont):
+            with self.subTest(rule=cls.__name__):
+                rule = self._budget_rule(cls, .01, 512)
+                with self.assertWarns(MaxSamplesWarning):
+                    _, data = rule.integrate()
+                # Three levels cost 384. Doubling one adds 8 * 16.
+                self.assertEqual(data.iteration_history["n_total"], [384, 512])
+                self.assertEqual(data.n_total, rule.replications * data.n_level.sum())
+                self.assertFalse(data.eval_level.any())
+                data.eval_level[0] = True  # legacy checkpoint with a queued batch
+                with self.assertWarns(MaxSamplesWarning):
+                    _, resumed = rule.integrate(resume=data)
+                self.assertEqual(resumed.n_total, data.n_total)
+
+    def test_mlqmc_final_batch(self):
+        rule = self._budget_rule(CubMLQMCCont, .42, 1024)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", MaxSamplesWarning)
+            _, data = rule.integrate()
+        self.assertEqual(data.iteration_history["n_total"][-2:], [640, 896])
+        self.assertLess(data.rmse_estimate, rule.rmse_tol)
+
+    def test_mlqmc_level_budget(self):
+        def high_bias(data):
+            data.bias_estimate = 100 if data.levels == 3 else 0
+
+        for cls in (CubMLQMC, CubMLQMCCont):
+            with self.subTest(rule=cls.__name__):
+                rule = self._budget_rule(cls, 1, 511)  # One point short of a fourth level.
+                with patch.object(rule, "_update_bias_estimate", high_bias), self.assertWarns(MaxSamplesWarning):
+                    _, data = rule.integrate()
+                self.assertEqual((data.levels, data.n_total), (3, 384))
+
     def test_raise_dist_compat_error(self):
         cases = [
             ("CubMCML", CubMCML, Lattice(seed=7)),
@@ -1025,7 +1074,9 @@ class TestCubMLMCBiasConvergencePaths(unittest.TestCase):
         fo = FinancialOption(IIDStdUniform(seed=7), start_price=30, strike_price=30)
         sc = CubMLMCCont(fo, rmse_tol=0.001, n_limit=2**10)
         with self.assertWarns(MaxSamplesWarning):
-            sc.integrate()
+            _, data = sc.integrate()
+        self.assertEqual(data.iteration_history["rmse_tol"][-1], sc.target_rmse_tol)
+        self.assertEqual(data.iteration_history["rmse_estimate"][-1], data.rmse_estimate)
 
     def test_cub_mlqmc_bad_mean_level_reps(self):
         """_validate_resume raises ParameterError if mean_level_reps has wrong shape."""
@@ -1108,8 +1159,9 @@ class TestCubMLMCBiasConvergencePaths(unittest.TestCase):
 
         def patched_rmse(data):
             call_count[0] += 1
-            # First call: force non-convergence -> _add_level fires (line 302)
-            if call_count[0] <= 1:
+            # first call is for printing, second call on integration start
+            # First/second call: force non-convergence -> _add_level fires (line 302)
+            if call_count[0] <= 2:
                 return sc.target_rmse_tol * 3.0
             # Subsequent calls: converge
             return sc.target_rmse_tol * 0.3
@@ -1695,7 +1747,11 @@ class TestResumeFeature(unittest.TestCase):
         for label, stopping_criterion, integrand_factory, expected_levels in cases:
             with self.subTest(stopping_criterion=label):
                 sc = stopping_criterion(integrand_factory(), abs_tol=0.2, rmse_tol=0.1)
-                data = type("ResumeData", (), {"solution": 0.0, "levels": 5})()
+                data = type("ResumeData", (), {"solution": 0.0, "levels": 5,
+                                               "eval_level": np.zeros(5, dtype=bool),
+                                               "abs_tol": 1e-3,
+                                               "rmse_estimate": 1e-5,
+                                               "non_conv_ind": 0})()
                 captured = {}
 
                 def fake_integrate(resume_data, skip_level_reset=False, step_tol=None):
@@ -2174,6 +2230,125 @@ class TestResumeFeature(unittest.TestCase):
             )
             self.assertFalse(repeated_previous_sample)
 
+    def test_resume_trace_iter_count(self):
+        logger = _IterationTraceLogger(
+            type(
+                "SC",
+                (),
+                {
+                    "trace_iterations": True,
+                    "trace_label": "resume-test",
+                    "verbose": True,
+                },
+            )()
+        )
+        data = type(
+            "Data",
+            (),
+            {
+                "_iter_count": 6,
+                "solution": [1.25],
+                "n_total": 16,
+                "n_min": 8,
+                "m": 13,
+                "xfull": np.zeros((16, 2)),
+                "abs_tol": 1e-3,
+                "bound_diff": np.array([1e-5]),
+                "non_conv_ind": 0,
+            },
+        )()
+        stream = io.StringIO()
+        with redirect_stdout(stream):
+            logger.resume(data, step_value=13)
+            # Simulate new samples being drawn: update n_total so state differs
+            data.n_total = 20
+            data.xfull = np.zeros((20, 2))
+            logger.iteration(data, step_value=14)
+        output = stream.getvalue()
+        self.assertRegex(output, r"RESUME\s+6\s+1\.2500000\s+1\.000e-05\s+0\s+8\s+16\s+13")
+        self.assertNotIn("RESUME       None", output)
+        self.assertRegex(output, r"ITER\s+7\s+1\.2500000\s+1\.000e-05\s+0\s+8\s+20\s+14")
+
+    def test_resume_missing_data_fields(self):
+        f = Keister(DigitalNetB2(2, seed=7))
+        _, old = CubQMCNetG(f, abs_tol=.01).integrate()
+        old_rows = len(old.iteration_history)
+        del old.iteration_history._columns["non_conv_ind"]  # absent in histories saved on develop
+        del old.non_conv_ind
+        rule = CubQMCNetG(f, abs_tol=.001)
+        # check printing old format
+        log_text = rule.format_iteration_log(old.iteration_history, printed_only=False)
+        self.assertIn("non_conv_ind", log_text)
+        cols = old.iteration_history.visible_columns
+        old.iteration_history.visible_columns = tuple(c for c in cols if c != "non_conv_ind")
+        # test resume
+        rule.trace_iterations = True
+        with redirect_stdout(io.StringIO()) as live:
+            _, new = rule.integrate(resume=old)
+        history = new.iteration_history
+        self.assertTrue(new.comb_flags)
+        self.assertGreater(new.n_total, old.n_total)
+        self.assertEqual(len(history["non_conv_ind"]), len(history))
+        self.assertEqual(history["non_conv_ind"][:old_rows], [None] * old_rows)
+        for log in (live.getvalue(), rule.format_iteration_log(printed_only=False)):
+            header, _, *rows = log.splitlines()
+            index = header.split().index("non_conv_ind")
+            self.assertEqual([r.split()[index] for r in rows if r.startswith("RESUME")], ["None"])
+            self.assertEqual(rows[-1].split()[index], "0")
+        self.assertEqual(rule.get_iteration_log(formatted=False)["non_conv_ind"].iloc[-1], 0)
+
+    def test_resume_rmse_without_draws(self):
+        for cls, tol in [(CubMLMC, .2), (CubMLMCCont, .09)]:
+            with self.subTest(rule=cls.__name__):
+                f = FinancialOption(IIDStdUniform(seed=7), strike_price=30)
+                _, old = cls(f, rmse_tol=.1).integrate()
+                _, new = cls(f, rmse_tol=tol).integrate(resume=old)
+                history = new.iteration_history
+                self.assertEqual(new.n_total, old.n_total)
+                self.assertEqual(history["stage"][-2:], ["RESUME", "ITER"])
+                self.assertEqual(history["rmse_tol"][-2:], [.1, tol])
+                self.assertEqual(history["rmse_estimate"][-1], new.rmse_estimate)
+
+    def test_resume_missing_rmse_estimate_MLMC(self):
+        for resume_tol in [0.01, 0.1, 0.2]:
+            for _SC, _TM in zip([CubMLMCCont, CubMLQMCCont], [IIDStdUniform(2, seed=7), DigitalNetB2(2, replications=8, seed=7)]):
+                with self.subTest(stopping_criterion=_SC.__name__, resume_tol=resume_tol):
+                    f = FinancialOption(_TM)
+                    initial = _SC(f, abs_tol=.1, levels_min=2, levels_max=5)
+                    _, old = initial.integrate()
+                    old_rows = len(old.iteration_history)
+                    first_tol = initial.inflate ** (initial.n_tols - 1) * old.rmse_tol
+                    self.assertAlmostEqual(old.iteration_history["rmse_tol"][0], first_tol)
+                    if "rmse_estimate" in old.iteration_history._columns.keys() or hasattr(old, "rmse_estimate"):
+                        if "rmse_estimate" in old.iteration_history._columns:
+                            del old.iteration_history._columns["rmse_estimate"] # absent in histories saved on develop
+                        if hasattr(old, "rmse_estimate"):
+                            del old.rmse_estimate # absent in data saved on develop
+                        cols = old.iteration_history.visible_columns
+                        old.iteration_history.visible_columns = tuple(c for c in cols if c != "rmse_estimate")
+                        rule = _SC(f, abs_tol=resume_tol, levels_min=2, levels_max=5)
+                        rule.trace_iterations = True
+                        with redirect_stdout(io.StringIO()) as live:
+                            _, new = rule.integrate(resume=old)
+                        history = new.iteration_history
+                        self.assertEqual(history["rmse_tol"][old_rows], old.rmse_tol)
+                        self.assertFalse(hasattr(old, "rmse_estimate"))
+                        self.assertEqual(history["stage"][-1], "ITER")
+                        self.assertEqual(history["rmse_tol"][-1], rule.target_rmse_tol)
+                        self.assertAlmostEqual(history["rmse_estimate"][-1], new.rmse_estimate)
+                        for log in (live.getvalue(), rule.format_iteration_log(printed_only=False)):
+                            self.assertIn("rmse_estimate", log.splitlines()[0])
+                        if resume_tol < .1:
+                            self.assertGreater(new.n_total, old.n_total)
+                        else:
+                            self.assertEqual(new.n_total, old.n_total)
+                            self.assertAlmostEqual(new.solution, old.solution)
+                        self.assertLessEqual(new.rmse_estimate, rule.target_rmse_tol)
+                        self.assertEqual(len(history["rmse_estimate"]), len(history))
+                        self.assertEqual(history["rmse_estimate"][:old_rows + 1], [None] * (old_rows + 1))
+                        self.assertIn("RESUME", rule.format_iteration_log(printed_only=False))
+                    else:
+                        self.skipTest(f"rmse_estimate not present in {_SC} history on current version")
 
 ########################################################################
 # Resume Validation Helper Tests
@@ -2288,6 +2463,19 @@ class TestResumeValidationHelpers(unittest.TestCase):
 class TestDiagnosticsOptionalColumns(unittest.TestCase):
     """Tests for optional columns and edge-case paths in diagnostics helpers."""
 
+    def test_relative_index(self):
+        for cls, reps, n in [(CubQMCNetG, None, 1024), (CubQMCRepStudentT, 8, 8)]:
+            with self.subTest(rule=cls.__name__):
+                u = Uniform(DigitalNetB2(1, seed=7, replications=reps))
+                f = CustomFun(u, lambda x: np.stack([1000 + x[..., 0], .1*x[..., 0]**4]), (2,))
+                rule = cls(f, abs_tol=0, rel_tol=1e-4, n_init=n, n_limit=n * (reps or 1))
+                with self.assertWarns(MaxSamplesWarning):
+                    _, data = rule.integrate()
+                np.testing.assert_array_equal(data.comb_flags, [True, False])
+                self.assertEqual(data.iteration_history["non_conv_ind"][-1], 1)
+                lines = rule.format_iteration_log().splitlines()
+                self.assertEqual(lines[-1].split()[lines[0].split().index("non_conv_ind")], "1")
+
     def _make_logger(self, verbose=False, print_live=True):
         sc = type(
             "SC",
@@ -2334,6 +2522,7 @@ class TestDiagnosticsOptionalColumns(unittest.TestCase):
                 "n_total": 128,
                 "m": 8,
                 "xfull": np.zeros((128, 2)),
+                "non_conv_ind": 0,
             },
         )()
 
@@ -2485,6 +2674,8 @@ class TestDiagnosticsOptionalColumns(unittest.TestCase):
                 "solution": 1.23456789,
                 "n_total": 64,
                 "abs_tol": 0.001,
+                "comb_bound_diff": np.array(1e-2),
+                "non_conv_ind": 0,
             },
         )()
         stream = io.StringIO()
@@ -2504,10 +2695,11 @@ class TestDiagnosticsOptionalColumns(unittest.TestCase):
                 "n_total": 64,
                 "bound_diff": 0.05,
                 "bias_estimate": float("nan"),
-                "comb_bound_diff": None,
-                "bound_half_width": None,
-                "rmse_estimate": None,
-                "rmse_tol": None,
+                "comb_bound_diff": 1e-3,
+                "bound_half_width": 1e-4,
+                "rmse_estimate": 1e-3,
+                "rmse_tol": 1e-2,
+                "non_conv_ind": 0,
             },
         )()
         stream = io.StringIO()
@@ -2526,7 +2718,10 @@ class TestDiagnosticsOptionalColumns(unittest.TestCase):
                 "_iter_count": 1,
                 "solution": 1.0,
                 "n_total": 64,
-                "bound_diff": "non-numeric",
+                "bound_diff": 1e-2,
+                "abs_tol": 1e-3,
+                "bias_estimate": "non-numeric",
+                "non_conv_ind": 0,
             },
         )()
         stream = io.StringIO()
@@ -2538,7 +2733,8 @@ class TestDiagnosticsOptionalColumns(unittest.TestCase):
     def test_emit_without_iter_sets_none(self):
         """emit() with increment=False, iter_value=None sets data._iter_count=None."""
         logger = self._make_logger()
-        data = type("Data", (), {"solution": 1.0, "n_total": 10})()
+        data = type("Data", (), {"solution": 1.0, "n_total": 10,
+                                 "bound_diff": 1e-3, "abs_tol": 1e-2, "non_conv_ind": 0})()
         stream = io.StringIO()
         with redirect_stdout(stream):
             logger.emit("START", data, increment=False, iter_value=None)
@@ -2546,7 +2742,8 @@ class TestDiagnosticsOptionalColumns(unittest.TestCase):
 
     def test_trace_print_false_suppresses_stdout(self):
         logger = self._make_logger(print_live=False)
-        data = type("Data", (), {"solution": 1.0, "n_total": 10})()
+        data = type("Data", (), {"solution": 1.0, "n_total": 10,
+                                 "comb_bound_diff": np.array(1e-2), "abs_tol": 1e-2})()
         stream = io.StringIO()
         with redirect_stdout(stream):
             logger.iteration(data)
@@ -2566,7 +2763,8 @@ class TestDiagnosticsOptionalColumns(unittest.TestCase):
             },
         )()
         logger = _IterationTraceLogger(sc)
-        data = type("Data", (), {"solution": 1.0, "n_total": 10})()
+        data = type("Data", (), {"solution": 1.0, "n_total": 10,
+                                 "comb_bound_diff": np.array(1e-2), "abs_tol": 1e-3})()
         with redirect_stdout(io.StringIO()):
             logger.iteration(data)
         self.assertEqual(logger.history["abs_tol"][0], 1e-3)
@@ -2580,6 +2778,9 @@ class TestDiagnosticsOptionalColumns(unittest.TestCase):
             {"_iter_count": object(),  # cannot be converted to int
                 "solution": 1.0,
                 "n_total": 10,
+                "comb_bound_diff": np.array(1e-2),
+                "abs_tol": 1e-2,
+                "non_conv_ind": 0,
             },
         )()
         stream = io.StringIO()
@@ -2590,7 +2791,7 @@ class TestDiagnosticsOptionalColumns(unittest.TestCase):
         # drop_empty_columns=True removes columns that are all NaN
         history = _IterationHistoryTable()
         history._append("ITER",
-                        {"iter": 1, "solution": 1.0, "n_total": 16, "bias_estimate": None},
+                        {"iter": 1, "solution": 1.0, "n_total": 16, "bias_estimate": None, "non_conv_ind": 0},
                         visible_columns=("stage", "iter", "solution", "n_total", "bias_estimate"),
                         printed=True,
                         )
