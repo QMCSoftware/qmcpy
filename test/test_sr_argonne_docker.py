@@ -50,11 +50,19 @@ class TestArgonneDocker(unittest.TestCase):
                     "requests": SimpleNamespace(
                         ConnectionError=ConnectionError, Timeout=TimeoutError
                     ),
-                    "umbridge_util": SimpleNamespace(PooledHTTPModel=self.model),
+                    "umbridge": SimpleNamespace(Model=object),
                 },
             )
         )
         stack.enter_context(patch("shutil.which", return_value="docker"))
+        # Load the real Docker helper with a stub client, even in test_core.
+        stack.enter_context(patch.object(sys, "path", [str(NOTEBOOK.parent), *sys.path]))
+        sys.modules.pop("umbridge_util", None)
+        import umbridge_util
+
+        umbridge_util.PooledHTTPModel = self.model
+        sys.modules["talk_paper_demos.Argonne_Talk_2023_May.umbridge_util"] = umbridge_util
+        self.server = umbridge_util.DockerServer()
         self.sleep = stack.enter_context(patch("time.sleep"))
         self.docker_output = stack.enter_context(patch("subprocess.check_output"))
         self.docker_run = stack.enter_context(patch("subprocess.run"))
@@ -139,6 +147,69 @@ class TestArgonneDocker(unittest.TestCase):
         self.docker_run.assert_called_once_with(
             ["docker", "stop", "owned-container"], check=True
         )
+
+    def test_server_startup_failure(self):
+        for error in (TimeoutError(), RuntimeError(), KeyboardInterrupt()):
+            with self.subTest(error=type(error).__name__):
+                self.docker_output.side_effect = ["owned", "127.0.0.1:5001"]
+                self.docker_run.reset_mock()
+                self.model.side_effect = error
+                with self.assertRaises(type(error)):
+                    self.server.start("image", 4243)
+                self.assertIsNone(self.server.container_id)
+                self.server.stop()
+                self.docker_run.assert_called_once_with(
+                    ["docker", "stop", "owned"], check=True, stdout=subprocess.DEVNULL
+                )
+        self.assertEqual(self.sleep.call_count, 59)
+
+    def test_stop_failure(self):
+        self.server.container_id = "owned"
+        self.docker_run.side_effect = subprocess.CalledProcessError(1, "docker stop")
+        output = StringIO()
+        with redirect_stdout(output), self.assertRaises(subprocess.CalledProcessError):
+            self.server.stop()
+        self.assertEqual(output.getvalue(), "")
+        self.assertEqual(self.server.container_id, "owned")
+
+    def test_shared_server_cells(self):
+        failure = subprocess.CalledProcessError(1, "docker port")
+        stops = [
+            call(["docker", "stop", cid], check=True, stdout=subprocess.DEVNULL)
+            for cid in ("bad", "a", "b")
+        ]
+        for name, port in (
+            ("umbridge", 4243),
+            ("MCQMC2022_Article_Figures", 4243),
+            ("Purdue_Talk_Figures", 4243),
+            ("prob_failure_gp_ci", 4242),
+        ):
+            with self.subTest(name=name):
+                path = next(NOTEBOOK.parents[2].rglob(name + ".ipynb"))
+                cells = json.loads(path.read_text(encoding="utf-8"))["cells"]
+                code = ["".join(c["source"]) for c in cells if c["cell_type"] == "code"]
+                [setup] = [s for s in code if "import DockerServer" in s]
+                [cleanup] = [s for s in code if s.strip().endswith("_server.stop()")]
+                ns = {}
+                self.docker_run.reset_mock()
+                self.docker_output.side_effect = [
+                    "bad", failure, "a", "127.0.0.1:5001", "b", "127.0.0.1:5002"
+                ]
+                with self.assertRaises(subprocess.CalledProcessError):
+                    exec(setup, ns)
+                self.assertEqual(self.docker_run.call_args_list, stops[:1])
+                exec(setup, ns)
+                exec(setup, ns)
+                self.docker_output.assert_called_with(
+                    ["docker", "port", "b", f"{port}/tcp"], text=True
+                )
+                self.model.assert_called_with("http://127.0.0.1:5002", "forward")
+                self.assertEqual(self.docker_run.call_args_list, stops[:2])
+                with redirect_stdout(StringIO()) as output:
+                    exec(cleanup, ns)
+                    exec(cleanup, ns)
+                self.assertEqual(output.getvalue(), "UM-Bridge container stopped.\n")
+                self.assertEqual(self.docker_run.call_args_list, stops)
 
     def test_parallel_archive_cell_reports_its_own_tip(self):
         with np.load(NOTEBOOK.parent / "ld_parallel.npz", allow_pickle=False) as archive:

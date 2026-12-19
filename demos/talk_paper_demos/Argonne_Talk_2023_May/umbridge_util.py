@@ -1,6 +1,10 @@
-"""HTTP connection reuse for the beam benchmark."""
+"""Docker and HTTP helpers for UM-Bridge demos."""
 
 import os
+import shutil
+import subprocess
+import time
+from copy import deepcopy
 from threading import local
 
 import requests
@@ -8,6 +12,56 @@ import umbridge
 
 
 _METADATA_TIMEOUT = 2
+
+
+class DockerServer:
+    """Manage one notebook's container across cell reruns."""
+
+    def __init__(self):
+        self.docker = shutil.which("docker") or os.path.expanduser("~/.docker/bin/docker")
+        self.container_id = None
+
+    def stop(self):
+        """Stop the container once."""
+        if self.container_id:
+            subprocess.run(
+                [self.docker, "stop", self.container_id], check=True, stdout=subprocess.DEVNULL
+            )
+            self.container_id = None
+            print("UM-Bridge container stopped.")
+
+    def start(self, image: str, port: int) -> "PooledHTTPModel":
+        """Replace the container and connect to its forward model on a free local port."""
+        self.stop()
+        self.container_id = subprocess.check_output(
+            [self.docker, "run", "--rm", "-d", "-p", f"127.0.0.1::{port}", image],
+            text=True,
+        ).strip()
+        try:
+            address = subprocess.check_output(
+                [self.docker, "port", self.container_id, f"{port}/tcp"], text=True
+            ).strip()
+            for remaining in reversed(range(60)):
+                try:
+                    return PooledHTTPModel(f"http://{address}", "forward")
+                except (requests.ConnectionError, requests.Timeout):
+                    if not remaining:
+                        raise
+                    time.sleep(1)
+        except BaseException:  # Includes kernel interrupts.
+            self.stop()
+            raise
+
+    def start_beam(self, index: int):
+        """Return the full beam model and the deflection model at the given index."""
+        model = self.start("linusseelinger/benchmark-muq-beam-propagation:latest", 4243)
+        try:
+            single = deepcopy(model)
+            single.output_index = index
+            return model, single
+        except BaseException:
+            self.stop()
+            raise
 
 
 def _read_result(response):
@@ -23,11 +77,12 @@ def _read_result(response):
     return result
 
 
-# The beam client only evaluates. The base model supplies the unsupported derivative methods.
+# The demos only evaluate. The base model supplies the unsupported derivative methods.
 class PooledHTTPModel(umbridge.Model):  # pylint: disable=abstract-method
-    """Evaluate a beam model with bounded metadata requests and pooled sessions."""
+    """Evaluate a model with bounded metadata requests and pooled sessions."""
 
     _sessions = local()
+    output_index = None  # Beam demos can select one deflection from the first block.
 
     def __init__(self, url, name):
         """Discover the model and its evaluation capability.
@@ -80,6 +135,8 @@ class PooledHTTPModel(umbridge.Model):  # pylint: disable=abstract-method
         Returns:
             list[int]: Length of each output block.
         """
+        if self.output_index is not None:
+            return [1]
         return self._request_metadata(
             "OutputSizes", config={} if config is None else config
         )["outputSizes"]
@@ -120,4 +177,5 @@ class PooledHTTPModel(umbridge.Model):  # pylint: disable=abstract-method
             },
             timeout=60,
         )
-        return _read_result(response)["output"]
+        output = _read_result(response)["output"]
+        return output if self.output_index is None else [[output[0][self.output_index]]]
