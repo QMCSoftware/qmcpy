@@ -3,7 +3,7 @@ from .cub_qmc_net_g import CubQMCNetG
 from .cub_qmc_lattice_g import CubQMCLatticeG
 from .cub_mc_clt import CubMCCLT
 from .cub_qmc_rep_student_t import CubQMCRepStudentT
-from ..discrete_distribution import DigitalNetB2, Kronecker, Lattice
+from ..discrete_distribution import DigitalNetAnyBases, DigitalNetB2, Kronecker, Lattice
 from ..discrete_distribution.abstract_discrete_distribution import (
     AbstractDiscreteDistribution,
     AbstractIIDDiscreteDistribution,
@@ -31,8 +31,9 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
         The default randomized QMC rule uses a nominal Student-t interval across
         replications. Adaptive stopping does not guarantee its nominal coverage.
         The interval excludes policy training and time discretization errors.
+        Default digital-net pricing must randomize the origin (e.g., Sobol `LMS DS`).
         For an unrestricted put with no early exercise decisions, an upper
-        bound below the European price rules out convergence. For a policy
+        bound below the European price sets `data.comb_flags` to False. For a policy
         that can exercise early, this flags possible suboptimal exercise only.
 
     Examples:
@@ -97,6 +98,9 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
             raise ParameterError(
                 "CubQMCAmericanG requires a FinancialOption with option='AMERICAN'"
             )
+        if stopping_criterion is None and isinstance(self.discrete_distrib, (DigitalNetB2, DigitalNetAnyBases)):
+            if self.discrete_distrib.randomize in ("FALSE", "LMS"):
+                raise ParameterError("Default digital-net pricing must randomize the origin, e.g. 'LMS DS'")
         if (
             stopping_criterion is None
             and isinstance(self.discrete_distrib, Kronecker)
@@ -428,8 +432,7 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
                 data.european_put_bound = euro_put
                 data.policy_below_european_bound = bool(below_euro)
             if below_euro and all(beta is None for beta in self.integrand.betas):
-                if hasattr(data, "comb_flags"):
-                    data.comb_flags = np.full_like(data.comb_flags, False, dtype=bool)
+                data.comb_flags = np.asarray(False)
                 warnings.warn(
                     "The pricing interval lies below the analytical European put value "
                     "for a policy that waits until maturity.", CubatureWarning,

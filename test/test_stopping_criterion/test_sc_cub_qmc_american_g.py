@@ -335,6 +335,33 @@ class TestCubQMCAmericanG(unittest.TestCase):
         self.assertIsInstance(data_iid.integrand.sampler, Uniform)
         self.assertAlmostEqual(float(price_iid), 0.0)
 
+    def test_sobol_shift(self):
+        params = dict(self.opt_params, volatility=0.01, interest_rate=0, call_put="PUT")
+        exact = FinancialOption(Sobol(1, seed=0), option="EUROPEAN", **params).get_exact_value()
+
+        def put(method, reps):
+            s = Sobol(1, seed=0, randomize=method, replications=reps)
+            return FinancialOption(s, option="AMERICAN", **params)
+
+        for reps in (None, 32):
+            with self.subTest(replications=reps):
+                with self.assertRaisesRegex(ParameterError, "LMS"):
+                    CubQMCAmericanG(put("LMS", reps))
+                _, d = CubQMCAmericanG(put("LMS DS", reps), abs_tol=0.02, n_train=64, n_init=64, n_limit=2048).integrate()
+                self.assertTrue(d.comb_flags)
+                self.assertTrue(d.comb_bound_low <= exact <= d.comb_bound_high)
+
+    def test_iid_zero_pilot(self):
+        for atol, rtol in ((0, 1e-3), (1e-7, 0)):
+            with self.subTest(abs_tol=atol), self.assertWarnsRegex(CubatureWarning, "European put"), np.errstate(all="raise"):
+                f = FinancialOption(IIDStdUniform(1, seed=0), option="AMERICAN", call_put="PUT",
+                                    **dict(self.opt_params, strike_price=40, interest_rate=0))
+                _, d = CubQMCAmericanG(f, abs_tol=atol, rel_tol=rtol, n_train=64, n_init=64, n_limit=4096).integrate()
+                self.assertEqual(d.n_total, 128)
+                self.assertEqual(d.bound_high, 0)
+                self.assertFalse(d.comb_flags)
+                self.assertTrue(d.compute_flags)
+
     def test_maturity_only(self):
         f = FinancialOption(Sobol(2, seed=0), option="AMERICAN", call_put="PUT",
                             **dict(self.opt_params, strike_price=40, interest_rate=0))
