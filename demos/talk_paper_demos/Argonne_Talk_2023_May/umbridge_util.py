@@ -41,10 +41,12 @@ class DockerServer:
             address = subprocess.check_output(
                 [self.docker, "port", self.container_id, f"{port}/tcp"], text=True
             ).strip()
-            for remaining in reversed(range(60)):
+            remaining = 60
+            while True:
                 try:
                     return PooledHTTPModel(f"http://{address}", "forward")
                 except (requests.ConnectionError, requests.Timeout):
+                    remaining -= 1
                     if not remaining:
                         raise
                     time.sleep(1)
