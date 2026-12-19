@@ -316,11 +316,12 @@ def _mask_fences(lines):
             masked.append("")
         else:
             visible, start = list(line), 0
-            for token in re.finditer(r"<!--|-->|`+", line):
-                if end is None and token[0] != "-->":
-                    end = "-->" if token[0] == "<!--" else token[0]
+            for token in re.finditer(r"<!--|--!?>|`+", line):
+                marker = token[0].replace("--!>", "-->")
+                if end is None and marker != "-->":
+                    end = "-->" if marker == "<!--" else marker
                     start = token.start()
-                elif token[0] == end:
+                elif marker == end:
                     visible[start:token.end()] = " " * (token.end() - start)
                     end = None
             masked.append("".join(visible[:start] if end else visible))

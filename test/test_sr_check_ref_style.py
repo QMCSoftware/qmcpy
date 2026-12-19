@@ -74,6 +74,7 @@ class TestCheckRefStyle(unittest.TestCase):
 
     def test_html_comments(self):
         self._check_hidden_refs("\n<!--\n## References\n[1] Hidden, 2024.\n-->", "<!-- [9] --> ")
+        self._check_hidden_refs("", "<!--\n[9] --!> ")
 
     def _check_hidden_refs(self, sample, prefix=""):
         with tempfile.TemporaryDirectory() as directory:
@@ -181,7 +182,7 @@ class TestCheckRefStyle(unittest.TestCase):
             for as_string in (False, True):
                 with self.subTest(as_string=as_string):
                     sample = "```markdown\n$[2]$ Example, 2024.\n```\n"
-                    prose = ("Keep `$[2]$`, ``$[3]$`` and <!-- $[4]$ -->. See $[1]$.\n\n"
+                    prose = ("Keep `$[2]$`, ``$[3]$`` and <!-- $[4]$ --><!-- $[5]$ --!>. See $[1]$.\n\n"
                              "## References\n\n$[1]$ A. Author, Example, 2024.\n")
                     text = prose + sample
                     source = text if as_string else list(text)  # Split even the citation markers.
