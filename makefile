@@ -819,7 +819,7 @@ format:
 	@$(MAKE) fix_docstring_indent
 	@echo
 	@echo "> refresh_notebooks_changed"
-	@time $(MAKE) refresh_notebooks_changed RUN=$(if $(filter 1,$(REFRESH)),1,0)
+	@$(MAKE) refresh_notebooks_changed RUN=$(if $(filter 1,$(REFRESH)),1,0)
 	@echo
 	@echo
 	@echo "make format: done -- a 'clean' line for every step means nothing changed"
