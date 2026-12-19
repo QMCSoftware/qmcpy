@@ -14,6 +14,17 @@ _spec.loader.exec_module(generate_test)
 
 class TestGenerateBooktests(unittest.TestCase):
 
+    def test_orphan_cleanup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            for name in ("orphan", "edited", "present"):
+                generate_test.generate_test_file(f"{name}_tmp.ipynb", out)
+            edited = out / "tb_edited_tmp.py"
+            edited.write_text(edited.read_text().replace("        pass", "        assert tb.ref('n') == 42"))
+            (out / "present_tmp.ipynb").touch()
+            generate_test.remove_orphaned_tests(out)
+            self.assertCountEqual(out.glob("tb_*.py"), [edited, out / "tb_present_tmp.py"])
+
     def test_skips_scratch_notebooks(self):
         with tempfile.TemporaryDirectory() as tmp:
             demos = Path(tmp) / "demos" / "portfolio"

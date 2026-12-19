@@ -1,0 +1,35 @@
+#!/bin/sh
+# Runs before `git push` completes; a nonzero exit here aborts the push.
+# Not active until you opt in once per clone: git config core.hooksPath .githooks
+# (git won't auto-enable hooks from a cloned repo for security reasons, so
+# every contributor who wants this needs to run that command themselves.)
+
+set -e
+
+zero=0000000000000000000000000000000000000000
+has_updates=false
+# Git supplies: local ref, local object, remote ref, remote object.
+while read -r local_ref local_oid remote_ref remote_oid; do
+    has_updates=true
+    [ "$local_oid" != "$zero" ] || continue  # Deleted ref.
+    if [ "$(git rev-parse "$local_oid^{commit}")" != "$(git rev-parse HEAD)" ]; then
+        echo "pre-push: check out $local_ref to check its files before pushing." >&2
+        exit 1
+    fi
+    base=$remote_oid
+    # New branches use their merge base with remote develop.
+    [ "$base" != "$zero" ] ||
+        base=$(git merge-base "$local_oid" "refs/remotes/${1:-origin}/develop")
+    (
+        # Check the outgoing commit even when Git hides working-tree edits.
+        workdir=$(mktemp -d)
+        trap 'git worktree remove --force "$workdir" 2>/dev/null || rmdir "$workdir"' 0
+        trap 'exit 1' HUP INT TERM
+        git worktree add --quiet --detach "$workdir" "$local_oid"
+        unset $(git rev-parse --local-env-vars)
+        make -C "$workdir" prepush NOTEBOOK_EXECUTION_DIFF_BASE="$base" REFERENCES_STYLE_DIFF_BASE="$base"
+    ) </dev/null
+done
+
+# Preserve direct invocation without Git's ref-update input.
+[ "$has_updates" = true ] || make prepush
