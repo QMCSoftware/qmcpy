@@ -55,6 +55,8 @@ def _select(notebook, base, *, skipped=None, deleted_from=None):
         target = REPO_ROOT / notebook
         if target not in selected:
             raise ValueError(f"{notebook} is not a selected demo notebook")
+        if skipped is not None and REPO_ROOT / PARSLFEST in target.parents:
+            raise ValueError(f"Use the benchmark Makefile in {PARSLFEST} to run ParslFest notebooks")
         selected = {target}
     if base:
         selected &= paths("diff", "--name-only", base) | untracked
@@ -193,11 +195,6 @@ def _execute(path, raw, timeout):
     for key in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
                 "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS", "BLIS_NUM_THREADS"):
         env[key] = "1"
-    if path.parent == REPO_ROOT / PARSLFEST:
-        env.update(PYTHON=sys.executable, QMCPY_REFRESH_NOTEBOOKS="1")
-        workers = env.get("PARSL_MAX_WORKERS", "2")
-        requested = int(workers) if workers.isdecimal() else 2
-        env["PARSL_MAX_WORKERS"] = str(max(1, min(_cpu_budget(), requested)))
     env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(REPO_ROOT), env.get("PYTHONPATH"))))
     # Forward the selected demo's checkpoint to the terminal, never auto-confirm it.
     async def confirm(**_):
@@ -293,11 +290,10 @@ def _run(paths, timeout, jobs):
     if jobs == 1:
         return _refresh_group(paths, timeout)
     groups, serial = {}, []
-    # UM-Bridge uses shared Docker ports and its own workers. ParslFest
-    # cleans shared artifacts and launches the whole notebook test suite.
+    # UM-Bridge uses shared Docker ports and its own workers.
     disabled = load_json(DEFAULT_MANIFEST)["disabled"]
     for path in paths:
-        if path.parent == REPO_ROOT / PARSLFEST or path.relative_to(REPO_ROOT).as_posix() in disabled:
+        if path.relative_to(REPO_ROOT).as_posix() in disabled:
             serial.append(path)
         else:
             key = path if path.parent == REPO_ROOT / "demos" else path.parent
@@ -449,20 +445,25 @@ def main(argv=None):
         skipped = []
         paths = _select(args.notebook, base if args.changed or not args.notebook else None,
                         skipped=None if args.compare else skipped, deleted_from=base if args.compare else None)
-        if not args.notebook and not args.compare:
-            # The sequential benchmark deletes its generated notebook copies.
-            paths = [p for p in paths if p.parent != REPO_ROOT / PARSLFEST / "output"]
+        # The benchmark notebooks can delete or overwrite tracked outputs before failing.
+        parslfest = [p for p in paths if REPO_ROOT / PARSLFEST in p.parents] if not args.compare else []
+        paths = [p for p in paths if p not in parslfest]
     except (subprocess.CalledProcessError, ValueError) as exc:
         parser.error(str(exc))
     if skipped:
         print("Skipping UM-Bridge demos in bulk (use NOTEBOOK=<path> for an individual run):")
         for name in skipped:
             print(f"  {name}")
+    if parslfest:
+        print(f"Skipping ParslFest notebooks. Use the benchmark Makefile in {PARSLFEST}:")
+        for path in parslfest:
+            print(f"  {path.relative_to(REPO_ROOT)}")
+    skipped_count = len(skipped) + len(parslfest)
     if args.run:
         start = perf_counter()
         changed, failed = _run(paths, args.timeout, args.jobs)
         print(f"{len(paths)} notebook(s), {changed} changed, {failed} failed, "
-              f"{len(skipped)} skipped in {perf_counter() - start:.1f}s")
+              f"{skipped_count} skipped in {perf_counter() - start:.1f}s")
         return int(bool(failed))
     failed = order_issues = 0
     rows = []
@@ -482,7 +483,7 @@ def main(argv=None):
         label = f"the merge base with `{ref}`" if args.changed else f"`{ref}`"
         _report(rows, base, label, failed)
     else:
-        print(f"{len(paths)} notebook(s) selected, {len(skipped)} skipped. Execution count issues found: {order_issues}. "
+        print(f"{len(paths)} notebook(s) selected, {skipped_count} skipped. Execution count issues found: {order_issues}. "
               "Preview only. Use RUN=1 on the refresh target or --run with Python to execute.")
     return int(bool(failed))
 

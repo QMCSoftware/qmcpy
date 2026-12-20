@@ -270,7 +270,9 @@ make compare_notebook_outputs
 
 Both refresh targets run up to two kernels by default. Set `JOBS=1` for serial execution or increase it if memory permits. With `n` available logical CPUs, the limit is `max(1, n - 1)`. Each kernel requests one thread from common numerical libraries. Notebook code and Docker can start additional workers.
 
-Cells run in order. Notebooks in the same demo subfolder run in sequence. ParslFest demos run separately because they run the notebook test suite and can delete or overwrite files in their `output/` folder. Bulk refreshes exclude generated notebooks there. The runner reports elapsed times and returns a nonzero status if any notebook fails.
+Cells run in order. Notebooks in the same demo subfolder run in sequence. The runner reports elapsed times and returns a nonzero status if any notebook fails.
+
+**Bulk refreshes skip all ParslFest notebooks.** If you select one directly for refresh, the command points you to the benchmark Makefile in `demos/talk_paper_demos/Parslfest_2025`. The benchmarks run the notebook test suite and can delete or overwrite tracked files in `output/`. You can still compare their saved outputs with `make compare_notebook_outputs`.
 
 **Bulk refreshes skip five UM-Bridge notebooks** that may require an interactive prompt or a local server. Both `make refresh_notebooks` and `make refresh_notebooks_changed` list any skipped notebooks separately.
 
@@ -286,7 +288,7 @@ Use `make refresh_notebooks_changed RUN=1` to run the changed demos with their o
 
 Each demo runs in its own directory in a fresh kernel using the invoking interpreter. Registered `python3` kernels are ignored. Set `PYTHON=/path/to/python` in Make to select an environment with the test and demo dependencies. To override the 1,800-second cell timeout, use `python -m scripts.refresh_notebooks --notebook demos/quickstart.ipynb --timeout 600 --run`.
 
-Successful runs update counts and outputs in place and join adjacent messages on the same stream to reduce diffs. Failures, including nested ParslFest `make` errors, leave the notebook intact. External side effects can persist.
+Successful runs update counts and outputs in place and join adjacent messages on the same stream to reduce diffs. Failed runs leave the notebook intact. External side effects can persist.
 
 To avoid compression and metadata diffs, the refresh reuses matching static PNGs. It checks dimensions and RGBA pixels against the Git index (normally `HEAD`) first, then the working copy. Animated PNGs keep their new frames and timing.
 

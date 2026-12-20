@@ -161,27 +161,11 @@ class TestRefreshNotebooks(unittest.TestCase):
 
     @unittest.skipUnless(find_spec("nbclient"), "requires notebook stack")
     def test_bad_run(self):
-        from demos.talk_paper_demos.Parslfest_2025 import util
-
         before = self.path.read_bytes()
         with patch("nbclient.NotebookClient") as client:
             client.return_value.execute_cell.side_effect = lambda cell, *a, **kw: cell.update(execution_count=3)
             with self.assertRaisesRegex(ValueError, "cell 0 ran as 3, expected 1"):
                 refresh._refresh(self.path, 10)
-        self.assertEqual(self.path.read_bytes(), before)
-
-        command = "booktests_no_docker", self.root / "log"
-        with patch.object(refresh, "PARSLFEST", Path("demos")), patch("nbclient.NotebookClient") as client, \
-                patch.dict(os.environ, PYTHON="other-python", QMCPY_REFRESH_NOTEBOOKS=""), \
-                patch.object(util, "find_repo_root", return_value=self.root), \
-                patch("subprocess.run", side_effect=subprocess.CalledProcessError(2, "make")):
-            kernel = client.return_value
-            kernel.setup_kernel.side_effect = lambda cwd, env: patch.dict(os.environ, env)
-            kernel.execute_cell.side_effect = lambda *a, **kw: util.run_make_command(*command)
-            with self.assertRaises(subprocess.CalledProcessError):
-                refresh._refresh(self.path, 10)
-            self.assertEqual(kernel.setup_kernel.call_args.kwargs["env"]["PYTHON"], sys.executable)
-            self.assertFalse(util.run_make_command(*command))
         self.assertEqual(self.path.read_bytes(), before)
 
     def test_failure(self):
@@ -191,6 +175,48 @@ class TestRefreshNotebooks(unittest.TestCase):
             with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
                 self.assertEqual(refresh.main(["--run"]), 1)
         self.assertEqual(self.path.read_bytes(), before)
+
+    def test_refresh_leaves_parslfest_outputs_intact(self):
+        benchmark = self.root / refresh.PARSLFEST / "01_sequential.ipynb"
+        saved_notebook = benchmark.parent / "output" / "01_sequential_output.ipynb"
+        saved_log = saved_notebook.with_name("parallel_output_2.txt")
+        saved_notebook.parent.mkdir(parents=True)
+        original = self.path.read_bytes()
+        benchmark.write_bytes(original)
+        saved_notebook.write_bytes(original)
+        saved_log.write_bytes(b"saved parallel benchmark\n")
+        self._commit()
+        for path in (self.path, benchmark, saved_notebook):
+            path.write_bytes(original + b"\n")
+        before = {path: path.read_bytes() for path in (benchmark, saved_notebook, saved_log)}
+
+        def execute(path, raw, timeout):
+            if path != self.path:
+                saved_notebook.unlink(missing_ok=True)
+                saved_log.unlink(missing_ok=True)
+                raise subprocess.CalledProcessError(2, "make")
+            return json.loads(raw)
+
+        with patch.object(refresh, "_execute", side_effect=execute) as run:
+            for args in ([], ["--changed", "--base", "HEAD"]):
+                with self.subTest(args=args), redirect_stdout(StringIO()) as output:
+                    self.assertEqual(refresh.main(["--run", "--jobs", "1", *args]), 0)
+                    self.assertIn("Skipping ParslFest notebooks", output.getvalue())
+                    self.assertIn("2 skipped", output.getvalue())
+            self.assertEqual([call.args[0] for call in run.call_args_list], [self.path, self.path])
+            run.reset_mock()
+            for path in (benchmark, saved_notebook):
+                target = path.relative_to(self.root).as_posix()
+                with self.subTest(notebook=target):
+                    with redirect_stderr(StringIO()) as errors, self.assertRaises(SystemExit) as error:
+                        refresh.main(["--run", "--notebook", target])
+                    self.assertEqual(error.exception.code, 2)
+                    self.assertIn("benchmark Makefile", errors.getvalue())
+                    with redirect_stdout(StringIO()) as output:
+                        self.assertEqual(refresh.main(["--compare", "--notebook", target]), 0)
+                        self.assertIn(f"`{path.name}`", output.getvalue())
+            run.assert_not_called()
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
 
     @patch.object(refresh, "_cpu_budget", return_value=2)
     def test_parallel(self, _):
@@ -221,16 +247,14 @@ class TestRefreshNotebooks(unittest.TestCase):
         demos = self.root / "demos"
         data = [demos / "portfolio" / name for name in ("data.ipynb", "plot.ipynb")]
         docker = [demos / "umbridge.ipynb", demos / "talk" / "beam.ipynb"]
-        benchmark = self.root / refresh.PARSLFEST / "01_sequential.ipynb"
-        generated = benchmark.parent / "output" / "01_sequential_output.ipynb"
         disabled = {p.relative_to(self.root).as_posix(): "Need Umbridge" for p in docker}
-        with patch.object(refresh, "_select", return_value=docker + data + [benchmark, generated]), \
+        with patch.object(refresh, "_select", return_value=docker + data), \
                 patch.object(refresh, "load_json", return_value={"disabled": disabled}), \
                 patch.object(refresh, "_refresh_group", return_value=(0, 0)) as run, \
                 redirect_stdout(StringIO()) as output:
             self.assertEqual(refresh.main(["--run", "--jobs", "99"]), 0)
         self.assertIn("up to 2 notebook(s)", output.getvalue())
-        self.assertEqual([call.args[0] for call in run.call_args_list], [data, docker + [benchmark]])
+        self.assertEqual([call.args[0] for call in run.call_args_list], [data, docker])
 
     def test_jobs(self):
         for count, budget in [(None, 1), (1, 1), (2, 1), (16, 15)]:

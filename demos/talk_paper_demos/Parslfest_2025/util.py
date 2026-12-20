@@ -63,9 +63,6 @@ def run_make_command(cmd, output_file, is_debug=False, tests=None, env=None):
 
     Returns:
         bool: True if command succeeded
-
-    Raises:
-        subprocess.CalledProcessError: If a benchmark fails during notebook refresh.
     """
     is_linux = sys.platform.startswith("linux")
 
@@ -94,8 +91,6 @@ def run_make_command(cmd, output_file, is_debug=False, tests=None, env=None):
             )
             return True
         except subprocess.CalledProcessError:
-            if os.environ.get("QMCPY_REFRESH_NOTEBOOKS") == "1":
-                raise
             return False
 
 
