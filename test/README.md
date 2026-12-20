@@ -1,6 +1,6 @@
 # Test Targets Guide
 
-This document describes the available test targets in the Makefile for QMCSoftware. All targets use pytest with parallel execution (via `pytest-xdist`) when available.
+This document describes the available test targets in the Makefile for QMCSoftware. The pytest suites use parallel execution (via `pytest-xdist`) when available.
 
 ## Quick Reference
 
@@ -10,6 +10,7 @@ This document describes the available test targets in the Makefile for QMCSoftwa
 | `make tests_no_docker` | All tests sequentially (no Docker) | Slow | Conservative validation; isolates flaky tests |
 | `make tests` | All tests with Docker support | Very Slow | Complete validation with GPU/Docker dependencies |
 | `make unittests` | Unit tests only | Fast | Quick feedback on code changes |
+| `make simulate_ci` | Local workflow simulations | Fast | Check Linux, macOS and Windows workflow decisions (see `docs/ci-testing.md`) |
 | `make doctests_no_docker` | Doctests (excludes GPU/Docker) | Moderate | Validate docstring examples |
 | `make doctests` | All doctests with Docker | Slow | Full docstring validation |
 | `make booktests_no_docker` | Jupyter notebook tests | Slow | Validate demo notebooks |
@@ -552,6 +553,37 @@ A second workflow, `.github/workflows/unittests.yml`, runs a matrix across Pytho
 4. **CI/CD integration ready** – XML output compatible with Codecov, Coveralls, etc.
 
 ### Troubleshooting
+
+**Windows LaTeX setup or EPS export fails**
+
+All Tests reuses the MiKTeX cache across unrelated workflow edits. Windows
+setup waits 20 seconds before the second attempt and 40 before the third.
+If a download still times out, rerun the failed job.
+
+Check the `Cache MiKTeX` and `Install minimal LaTeX` logs in All Tests. A usable
+cache needs the data directory, `latex`, `kpsewhich`, `miktex` and `initexmf`.
+If any is missing, setup reinstalls MiKTeX. Otherwise, setup points MiKTeX at
+the restored directories for package repairs and EPS export. A complete
+cache skips database refreshes. If a file is missing, setup logs its package,
+attempts a repair and checks again. For example, `dvips.exe` needs the separate
+`tex.pro` header from the `dvips` package. The next step tests a small Matplotlib
+EPS export with LaTeX enabled. To reproduce the Argonne export locally, run
+`python -m pytest -q tb_Argonne_2023_Talk_Figures.py` from `test/booktests/`.
+
+**Floating-point errors in `matmul` with Apple Accelerate**
+
+In a local Python 3.9 run with NumPy 2.0.2, 12 core tests failed with
+Apple Accelerate and passed with OpenBLAS. [NumPy 2.3.1](https://numpy.org/doc/stable/release/2.3.1-notes.html)
+fixed a related warning and requires Python 3.11 or later.
+To try OpenBLAS for one run in an active Apple Silicon Python 3.9 `test_core`
+environment, use the macOS 11 wheel from a temporary directory.
+
+```bash
+numpy_dir=$(mktemp -d) &&
+python -m pip install --only-binary=:all: --no-deps --platform macosx_11_0_arm64 \
+    --target "$numpy_dir" numpy==2.0.2 &&
+PYTHONPATH="$numpy_dir" make unittests_core
+```
 
 **Coverage numbers seem wrong or incomplete:**
 - Run `make delcoverage` to clean old data before starting fresh

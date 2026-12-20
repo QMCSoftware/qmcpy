@@ -3,6 +3,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from scripts.flatten_qmcpy_imports import (
     _load_qmcpy_public_names,
@@ -308,7 +309,12 @@ from qmcpy import tf_exp_eps, tf_exp_eps_inv
             flatten_imports(updated, frozenset({"Keister"})), (updated, 0)
         )
 
-    def test_markdown_import_examples_are_flattened(self):
+    # test_public_names_optional_free_stable runs the real subprocess probe.
+    @patch(
+        "scripts.flatten_qmcpy_imports._load_qmcpy_public_names",
+        return_value=frozenset({"Keister"}),
+    )
+    def test_markdown_import_examples_are_flattened(self, _):
         path = self.tmp_path / "example.md"
         path.write_bytes(
             b'Example with unmatched prose delimiter: """\n\n'
@@ -320,7 +326,11 @@ from qmcpy import tf_exp_eps, tf_exp_eps_inv
         self.assertEqual(main([str(path)]), 0)
         self.assertIn(b"from qmcpy import Keister", path.read_bytes())
 
-    def test_check_mode_no_write(self):
+    @patch(
+        "scripts.flatten_qmcpy_imports._load_qmcpy_public_names",
+        return_value=frozenset({"Gaussian"}),
+    )
+    def test_check_mode_no_write(self, _):
         path = self.tmp_path / "example.py"
         original = (_nested_import("true_measure", "Gaussian") + "\n").encode()
         path.write_bytes(original)
