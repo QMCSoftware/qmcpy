@@ -851,15 +851,15 @@ check_format:
 	@$(MAKE) check_docstring_arg_types_changed
 	@$(MAKE) check_docstring_indent_changed STRICT=--strict
 
-# `make check` only reads: it never edits the tree. Every step ends with one
-# summary line:
+# Link checks regenerate ignored UML diagrams and documentation pages.
+# Each step ends with a summary line:
 #     <tool>: clean         (0/N files)   : nothing to fix
 #     <tool>: 2 problem(s)  (2/N files)   : 2 files need attention
 # Same conventions as alltests.yml's "Check test-suite conventions" step. It
 # stops at the first step that fails; fix that step and rerun.
 check:
 	@echo "$(RULE)"
-	@echo "make check: read-only, same rules as CI, nothing here edits the tree"
+	@echo "make check rebuilds documentation without editing tracked source files"
 	@echo "$(RULE)"
 	@echo
 	@echo "> check_test_style"
