@@ -4,18 +4,17 @@
 
 ## Recommended Baseline
 
-- Treat MPMC as an optional feature, not part of the minimum QMCPy dependency set.
-- Prefer `pyg_lib` plus `torch-geometric`; do not require `torch-cluster` as a separate dependency.
-- For reproducible local work and future CI pinning, prefer a modern PyTorch line with matching `data.pyg.org` wheels installed by `qmcpy-install-mpmc`.
+- MPMC is an optional QMCPy feature. Its required dependencies are PyTorch and PyTorch Geometric.
+- `pyg_lib` provides an optional compiled accelerator. Use `qmcpy-install-mpmc` to try the matching `data.pyg.org` wheels.
 - `unittests.yml` runs the full suite on `3.10`-`3.12` and `3.14` plus a slim `core-tests` tier on `3.9` (see [Minimum Python Version by Role](CONTRIBUTING.md#minimum-python-version-by-role)); neither installs MPMC.
 
 ## Support Policy
 
 | Python | Linux / macOS / Windows | MPMC status | Dependency guidance | CI expectation |
 |---|---|---|---|---|
-| `3.14` | Target | Supported | `torch >= 2.10`, `torch-geometric >= 2.6.1`, `pyg_lib >= 0.6.0` from the matching `data.pyg.org` wheel index | Run MPMC doctests and unit tests |
-| `3.13` | Target | Supported | `torch >= 2.10`, `torch-geometric >= 2.6.1`, `pyg_lib >= 0.6.0` | Run MPMC doctests and unit tests |
-| `3.12` | Target | Supported | `torch >= 2.10`, `torch-geometric >= 2.6.1`, `pyg_lib >= 0.6.0` | Run MPMC doctests and unit tests |
+| `3.14` | Target | Supported | `torch >= 2.10, < 2.13`, `torch-geometric >= 2.6.1`, optional `pyg_lib >= 0.6.0` | Run MPMC doctests and unit tests |
+| `3.13` | Target | Supported | `torch >= 2.10, < 2.13`, `torch-geometric >= 2.6.1`, optional `pyg_lib >= 0.6.0` | Run MPMC doctests and unit tests |
+| `3.12` | Target | Supported | `torch >= 2.10, < 2.13`, `torch-geometric >= 2.6.1`, optional `pyg_lib >= 0.6.0` | Run MPMC doctests and unit tests |
 | `3.10` to `3.11` | Best effort | Not a release blocker for MPMC | May work with matching PyTorch / PyG wheels, but not required by current CI policy | Optional manual testing only |
 
 Python `3.9` is covered only by the slim `core-tests` tier, which never installs MPMC's PyTorch Geometric stack (see [Minimum Python Version by Role](CONTRIBUTING.md#minimum-python-version-by-role)).
@@ -27,32 +26,55 @@ The distinction is intentional:
 
 ## CI Policy
 
-The current CI split is:
+All Tests installs the MPMC stack and runs MPMC doctests and unit tests on
+Python `3.13`. Feature-branch push runs use Ubuntu, and full sweeps use all
+three operating systems. Radius-graph tests force the fallback on every selected runner.
+On Ubuntu, `MPMC_REQUIRE_COMPILED=1` also requires the real compiled operator
+to pass the targeted graph tests.
 
-- `alltests.yml`: the only workflow that installs the MPMC stack (`qmcpy-install-mpmc`) and runs `make doctests_mpmc` plus the MPMC unit tests, on Python `3.13`. The steps are not OS-gated: Ubuntu alone on feature-branch pushes, all three OSes on full sweeps.
-- `unittests.yml`: `3.10` on Windows, `3.11` and `3.14` on macOS, `3.12` on Ubuntu, plus `core-tests` on all three OSes for `3.9`. Neither calls `qmcpy-install-mpmc`, so `test/test_dd_mpmc.py` skips throughout via `pytest.importorskip("pyg_lib")`. This workflow gives **no** MPMC coverage.
+Unit Tests uses extras that omit the MPMC stack. MPMC tests skip when PyTorch or
+PyTorch Geometric is unavailable.
 
 See [MPMC Coverage by OS](ci-testing.md#mpmc-coverage-by-os) for the per-operating-system breakdown.
 
-This keeps MPMC enforcement in one place. The trade-off: MPMC regressions are invisible to `unittests.yml`, so raising MPMC coverage means adding a job to `alltests.yml`, not widening the `unittests.yml` matrix.
+## Radius graph
+
+MPMC uses PyG's compiled radius-graph operator when available and falls back to
+native PyTorch otherwise. Both paths limit each target to 32 incoming edges.
+The fallback selects the nearest sources within the radius in the same batch
+and breaks equal-distance ties by input order. When self-loops are enabled, it
+reserves one of the 32 slots for the target itself. It computes distances in
+blocks of target nodes to limit peak memory.
+
+When more than 32 candidates are in range, PyG can select a different subset
+than the fallback. Backend availability can therefore change the training graph
+and the newly trained point set.
 
 ## Local Developer Commands
 
-Install the usual test and MPMC extras first, then add the platform-specific PyG runtime with QMCPy's installed helper command:
+Install the usual test and MPMC extras, then try the compiled accelerator with
+QMCPy's installed helper command:
 
 ```bash
 python -m pip install -e ".[test,test_torch,test_gpytorch,test_botorch,mpmc]"
 qmcpy-install-mpmc
 ```
 
-The `mpmc` extra contains dependencies available from PyPI. The helper handles `pyg_lib` separately because its wheel page depends on the installed PyTorch version and accelerator build, which standard project metadata cannot select.
+The `mpmc` extra includes PyTorch and PyTorch Geometric from PyPI. The helper
+tries `pyg_lib` wheels that match the installed PyTorch and accelerator builds,
+then the pinned source release. If neither installation succeeds, the helper
+warns and continues.
 
 Then run the MPMC-specific checks:
 
 ```bash
 make doctests_mpmc
+python -m pytest -q test/test_dd_mpmc_radius_graph.py
 WITH_MPMC=1 make tests_no_docker
 ```
+
+Set `MPMC_REQUIRE_COMPILED=1` for the targeted graph tests to require a working
+compiled operator, as on hosted Ubuntu runners.
 
 ## Why `pyg_lib` Instead of `torch-cluster`?
 
@@ -62,7 +84,7 @@ The current PyG installation guide says:
 - From PyG `2.3` onward, a basic install no longer needs external packages beyond PyTorch.
 - `torch-cluster` is no longer required as a separate package because that functionality moved into `pyg-lib >= 0.6.0`.
 
-For QMCPy MPMC, that makes `pyg_lib` the default path we should maintain first.
+QMCPy uses `pyg_lib` as its preferred compiled accelerator.
 
 ## References
 
