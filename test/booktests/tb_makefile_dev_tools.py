@@ -13,6 +13,8 @@ class NotebookTests(BaseNotebookTest):
         with testbook(notebook, execute=True, timeout=TB_TIMEOUT) as tb:
             self.assertEqual(tb.ref("steps")("prepush"), expected)
             pipelines = {name: tb.ref("steps")(name) for name in ("format", "check", "prepush")}
+            self.assertEqual(pipelines["format"][-1], "check_links")
+            self.assertNotIn("check_links", pipelines["check"])
             tb.inject("REPO = None")
             for name, targets in pipelines.items():
                 self.assertEqual(tb.ref("steps")(name), targets)

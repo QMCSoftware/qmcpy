@@ -175,7 +175,7 @@ Unit tests live flat in `test/`, named `test_<area>_<topic>.py` where `<area>` i
 
 ## Documentation
 
-The UML diagrams built by `make check_links` require the system Graphviz executable `dot` on `PATH`. This also applies to `make check` and the opt-in pre-push hook. Verify the installation with `dot -V`. [Graphviz downloads](https://graphviz.org/download/)
+`make format` ends with `make check_links`, which rebuilds the UML diagrams and documentation site and checks internal links and anchors. This step requires [Graphviz](https://graphviz.org/download/) on `PATH` (verify with `dot -V`). Neither `make check` nor `make prepush` runs it.
 
 ### Ensure `pyreverse` Is On Your PATH
 

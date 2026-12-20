@@ -791,7 +791,8 @@ MARKDOWN_UNWRAP_PATH ?= $(FORMAT_PATH)
 RULE := ==========================================================================
 RULE2 := $(subst =,-,$(RULE))
 
-# `make format` rewrites files in place. Every step ends with one summary line:
+# `make format` rewrites files in place, then rebuilds the docs to check links.
+# Each formatting step ends with one summary line:
 #     <tool>: clean         (0/N files)   : nothing changed
 #     <tool>: 3 changed     (3/N files)   : 3 files were rewritten
 # Review the result with `git diff` before committing.
@@ -827,8 +828,10 @@ format:
 	@echo "> fix_docstring_indent"
 	@$(MAKE) fix_docstring_indent
 	@echo
+	@echo "> check_links"
+	@$(MAKE) check_links
 	@echo
-	@echo "make format: done. A 'clean' line for every step means nothing changed"
+	@echo "make format: done. Review changes with 'git diff'."
 	@echo "$(RULE2)"
 	@echo
 	@# No third-party docstring reformatter here on purpose: format-docstring
@@ -851,15 +854,15 @@ check_format:
 	@$(MAKE) check_docstring_arg_types_changed
 	@$(MAKE) check_docstring_indent_changed STRICT=--strict
 
-# Link checks regenerate ignored UML diagrams and documentation pages.
-# Each step ends with a summary line:
+# `make check` is read-only. Each step ends with a summary line:
 #     <tool>: clean         (0/N files)   : nothing to fix
 #     <tool>: 2 problem(s)  (2/N files)   : 2 files need attention
 # Same conventions as alltests.yml's "Check test-suite conventions" step. It
 # stops at the first step that fails; fix that step and rerun.
+check: export PYTHONDONTWRITEBYTECODE = 1
 check:
 	@echo "$(RULE)"
-	@echo "make check rebuilds documentation without editing tracked source files"
+	@echo "make check: read-only checks"
 	@echo "$(RULE)"
 	@echo
 	@echo "> check_test_style"
@@ -888,11 +891,6 @@ check:
 	@echo
 	@echo "> check_asserts_changed"
 	@$(MAKE) check_asserts_changed
-	@echo
-	@echo "> check_links"
-	@$(MAKE) check_links
-	@echo
-	@echo
 	@echo
 	@echo "make check: done. STRICT=--strict enforces notebook execution and citation checks."
 	@echo "Unused references and check_demo_references reminders remain advisory."
