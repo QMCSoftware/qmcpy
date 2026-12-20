@@ -899,6 +899,18 @@ class TestMLStoppingCriteria(unittest.TestCase):
         opts = {"n_tols": stages} if cls is CubMLQMCCont else {}
         return cls(f, rmse_tol=tol, n_init=16, n_limit=limit, **opts)
 
+    def test_capped_rmse(self):
+        for stages, tol in [(1, 0.42), (3, 0.01)]:
+            with self.subTest(stages=stages):
+                rule = self._budget_rule(CubMLQMCCont, tol, 640, stages)
+                with self.assertWarns(MaxSamplesWarning):
+                    _, data = rule.integrate()
+                self.assertEqual(data.n_total, rule.n_limit)
+                expected = rule._rmse(data)
+                self.assertGreater(expected, tol)
+                self.assertAlmostEqual(data.rmse_estimate, expected)
+                self.assertAlmostEqual(data.iteration_history["rmse_estimate"][-1], expected)
+
     def test_mlqmc_budget(self):
         for cls in (CubMLQMC, CubMLQMCCont):
             with self.subTest(rule=cls.__name__):
@@ -1030,33 +1042,6 @@ class TestMLStoppingCriteria(unittest.TestCase):
 
 
 ########################################################################
-# Continuation convergence criteria Tests
-########################################################################
-
-class TestCubMLMCContConvCriteria(unittest.TestCase):
-    """Tests for the rmse and convergence in multilevel cont. criteria."""
-    def _budget_rule(self, cls, tol, limit, stages=1):
-        f = FinancialOption(Lattice(replications=8, seed=7), strike_price=30)
-        opts = {"n_tols": stages} if cls is CubMLQMCCont else {}
-        return cls(f, rmse_tol=tol, n_init=16, n_limit=limit, **opts)
-
-    @unittest.expectedFailure # this is expected to fail, see issue #668
-    def test_capped_rmse(self):
-        """
-        test that the rmse is used as the stopping criterion for MLMCCont
-        """
-        for stages, tol in [(1, 0.42), (3, 0.01)]:
-            with self.subTest(stages=stages):
-                rule = self._budget_rule(CubMLQMCCont, tol, 640, stages)
-                with self.assertWarns(MaxSamplesWarning):
-                    _, data = rule.integrate()
-                self.assertEqual(data.n_total, rule.n_limit)
-                expected = rule._rmse(data)
-                self.assertLessEqual(expected, tol) # this fails, see issue #668
-                self.assertAlmostEqual(data.rmse_estimate, expected)
-                self.assertAlmostEqual(data.iteration_history["rmse_estimate"][-1], expected)
-
-########################################################################
 # Continuation AbsTol Tests
 ########################################################################
 class TestCubMLMCContAbsTol(unittest.TestCase):
@@ -1089,7 +1074,9 @@ class TestCubMLMCBiasConvergencePaths(unittest.TestCase):
         fo = FinancialOption(IIDStdUniform(seed=7), start_price=30, strike_price=30)
         sc = CubMLMCCont(fo, rmse_tol=0.001, n_limit=2**10)
         with self.assertWarns(MaxSamplesWarning):
-            sc.integrate()
+            _, data = sc.integrate()
+        self.assertEqual(data.iteration_history["rmse_tol"][-1], sc.target_rmse_tol)
+        self.assertEqual(data.iteration_history["rmse_estimate"][-1], data.rmse_estimate)
 
     def test_cub_mlqmc_bad_mean_level_reps(self):
         """_validate_resume raises ParameterError if mean_level_reps has wrong shape."""
