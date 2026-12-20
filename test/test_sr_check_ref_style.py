@@ -113,18 +113,30 @@ class TestCheckRefStyle(unittest.TestCase):
     def test_split_refs(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, "demo.ipynb")
-            sources = ["See [1, 2].", "## References", "[1] A, 2024.", ["[2] B 2025."],
+            sources = ["See [1, 2].", "## References", '[1] A. Author, "A paper," 2024.', ["[2] B 2025."],
                        "## Next\n[3] is undefined."]
             cells = [{"cell_type": "markdown", "source": s} for s in sources]
             path.write_text(json.dumps({"cells": cells}), encoding="utf-8")
             self.assertEqual([(loc, cat) for loc, cat, _ in check_notebook_file(path)],
                              [("cell 4, line 2", "undefined-citation")])
 
+    def test_split_markers(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "demo.ipynb")
+            for marker in ("-", "1."):
+                with self.subTest(marker=marker):
+                    sources = ["## References", f"{marker} A. Author, Paper, 2024."]
+                    cells = [{"cell_type": "markdown", "source": s} for s in sources]
+                    path.write_text(json.dumps({"cells": cells}), encoding="utf-8")
+                    self.assertEqual([(loc, cat) for loc, cat, _ in check_notebook_file(path)],
+                                     [("cell 1, line 1", "non-bracket-marker")])
+
     def test_reference_section_ends_before_later_notebook_prose(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, "demo.ipynb")
             cases = (
                 ("**Example**\n\n1. Double the sample size.", []),
+                ("- Double the sample size.", []),
                 ("[1] describes the method.", []),
                 ("[2] describes a method published in 2024.", [("cell 1, line 1", "undefined-citation")]),
             )

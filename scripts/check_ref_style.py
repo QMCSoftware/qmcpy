@@ -469,7 +469,7 @@ def check_markdown_file(path):
 
 
 _REFERENCE_DETAILS = re.compile(
-    r"[,.(]\s*(?:19|20)\d{2}\b|\b(?:doi:\s*10\.\d+|https?://(?:dx\.)?doi\.org/10\.\d+)",
+    r'[,.(]["”]?\s*(?:19|20)\d{2}\b|\b(?:doi:\s*10\.\d+|https?://(?:dx\.)?doi\.org/10\.\d+)',
     re.IGNORECASE,
 )
 _COMPACT_REFERENCE = re.compile(r"(?:[A-Z][\w'’-]*\.?\s+)+(?:19|20)\d{2}\.?")
@@ -488,7 +488,7 @@ def _reference_continuation_end(lines):
         if marker and marker[0] == "anchor" and not marker[2] and i + 1 < len(lines):
             entry += 1
             marker = _classify_marker(lines[entry].strip())
-        if not marker or marker[0] not in {"bracket", "dollar-bracket"}:
+        if not marker:
             break
 
         end = entry + 1
@@ -497,8 +497,8 @@ def _reference_continuation_end(lines):
             if not line or line.startswith("#") or _classify_marker(line):
                 break
             end += 1
-        # A bare [N] can start a prose sentence. Look for a citation-style
-        # date, a DOI, or a compact author-and-year entry in a later cell.
+        # Require bibliographic details to distinguish entries from prose or
+        # ordinary lists. Let _check_section report invalid markers.
         details = " ".join([marker[2]] + [line.strip() for line in lines[entry + 1:end]])
         if not (_REFERENCE_DETAILS.search(details) or _COMPACT_REFERENCE.fullmatch(details)):
             break
