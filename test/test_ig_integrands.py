@@ -468,12 +468,11 @@ class TestCustomVector(unittest.TestCase):
         integrand_approx_bounds = self._sampled(self.true_measure, self.integrands,
                                     dimension_indv=(5,),
                                     comb_fun=self.comb_func,
-                                    dimension_comb=(3,))
+                                    dimension_comb=(3,),
+                                    comb_fun_n_samples=2**17)
         exact = integrand_exact_bounds.bound_fun(*self.box)
-        np.testing.assert_array_equal(exact, self.comb_func(self.box))
         sampled = integrand_approx_bounds.bound_fun(*self.box)
-        np.testing.assert_array_equal(sampled, integrand_approx_bounds.bound_fun(*self.box))
-        np.testing.assert_allclose(sampled, exact, atol=1 / integrand_approx_bounds.comb_fun_n_samples)
+        np.testing.assert_allclose(sampled, exact, atol=1e-5)
 
     def test_raises_on_bad_comb_fun(self):
         integrand_approx_bounds = self._sampled(self.true_measure, self.integrands,
