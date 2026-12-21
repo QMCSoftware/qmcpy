@@ -875,7 +875,7 @@ format:
 	@echo "> refresh_notebooks_changed"
 	@$(MAKE) refresh_notebooks_changed RUN=$(if $(filter 1,$(REFRESH)),1,0)
 	@echo
- 	@echo "> check_links"
+	@echo "> check_links"
 	@$(MAKE) check_links
 	@echo
 	@echo "make format: done. Review changes with 'git diff'."
