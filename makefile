@@ -282,6 +282,9 @@ check_docstring_changed: check_pydoclint_dependency
 ##########################################################
 # Doctests
 ##########################################################
+# Each of these targets collects one test. Avoid starting a pool of idle workers.
+doctests_gpytorch doctests_botorch doctests_mpmc: PYTEST_XDIST =
+
 doctests_minimal: ensure_artifacts
 	@mkdir -p $(DOCTEST_COV_DIR)/minimal
 	COVERAGE_FILE=$(DOCTEST_COV_DIR)/minimal/.coverage \
@@ -353,9 +356,22 @@ doctests_no_mpmc: doctests_minimal doctests_torch doctests_gpytorch doctests_bot
 
 doctests: doctests_markdown doctests_minimal doctests_torch doctests_gpytorch doctests_botorch $(PYMC_DOCTEST_TARGET) doctests_umbridge doctests_mpmc
 
+# Opt-in workflow checks on macOS or Linux. See docs/ci-testing.md.
+.PHONY: lint_ci simulate_ci
+lint_ci:
+	@PATH="$(dir $(PYTHON)):$$PATH" actionlint .github/workflows/alltests.yml .github/workflows/unittests.yml
+
+simulate_ci:
+	@$(PYTHON) test/ci/simulate.py -v
+
+simulate_ci_%:
+	@$(PYTHON) test/ci/simulate.py -v WorkflowTests.test_$*
+
 ##########################################################
 # Unit Tests in `test/` folder (OFFICIAL coverage)
 ##########################################################
+# To report the 20 slowest pytest phases (setup, call, or teardown), run
+#   make unittests PYTEST_EXTRA_ARGS=--durations=20
 unittests: ensure_artifacts
 	@mkdir -p $(UNIT_COV_DIR)
 	@COVERAGE_FILE=$(UNIT_COV_DIR)/.coverage \
@@ -393,8 +409,21 @@ generate_booktests:
 check_colab_notebooks:  # faster
 	$(PYTHON) -m scripts.check_colab_notebooks --strict
 
+.PHONY: qmcpy_bib
+qmcpy_bib:  # update cite_qmcpy.bib and the README JOSS citation (docs/citing.md), options in BIB_ARGS
+	$(PYTHON) scripts/make_qmcpy_bib.py --cite-file cite_qmcpy.bib --readme README.md $(BIB_ARGS)
+
 check_colab_notebooks_smoke:  # slower; executes bootstrap + a few cells of every enabled notebook
 	$(PYTHON) -m scripts.smoke_test_colab_notebooks --cells-after-bootstrap $(SMOKE_CODE_CELLS)
+
+# Preview first. RUN=1 executes full demos, including their external commands.
+.PHONY: refresh_notebooks refresh_notebooks_changed compare_notebook_outputs
+refresh_notebooks refresh_notebooks_changed compare_notebook_outputs:
+	@$(PYTHON) -m scripts.refresh_notebooks \
+		$(if $(filter refresh_notebooks_changed,$@),--changed) \
+		$(if $(JOBS),--jobs "$(JOBS)") \
+		$(if $(filter compare_notebook_outputs,$@),--compare $(if $(filter 1,$(DETAILS)),--details),$(if $(filter 1,$(RUN)),--run)) \
+		$(if $(NOTEBOOK),--notebook "$(NOTEBOOK)") $(if $(NOTEBOOK_BASE),--base "$(NOTEBOOK_BASE)")
 
 harden_colab_notebook:  # Add Colab setup using the manifest git_ref by default
 	@if [ -n "$(NOTEBOOK)" ]; then \
@@ -775,6 +804,11 @@ update_pep8_badge:
 FORMAT_PATH ?= .
 MARKDOWN_UNWRAP_PATH ?= $(FORMAT_PATH)
 
+# Only an explicit `make format REFRESH=1` may execute notebooks.
+ifneq ($(origin REFRESH),command line)
+override REFRESH := 0
+endif
+
 RULE := ==========================================================================
 RULE2 := $(subst =,-,$(RULE))
 
@@ -814,6 +848,8 @@ format:
 	@echo "> fix_docstring_indent"
 	@$(MAKE) fix_docstring_indent
 	@echo
+	@echo "> refresh_notebooks_changed"
+	@$(MAKE) refresh_notebooks_changed RUN=$(if $(filter 1,$(REFRESH)),1,0)
 	@echo
 	@echo
 	@echo "make format: done -- a 'clean' line for every step means nothing changed"

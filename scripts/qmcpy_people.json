@@ -1,0 +1,102 @@
+{
+  "_about": "Input of scripts/make_qmcpy_bib.py, rules in docs/citing.md. aliases: GitHub handle, git name, or name variant to printed name (merges duplicate accounts). same_person: printed names of one person that each source keeps. not_people: bots and AI tools, never authors. webmasters: added to the website entry. add and contributors: maintainers' decisions per entry and release ('*' for all), people added to the authors or moved from the authors to contributors. group: a team name per entry, printed instead of the names. family_names: printed name to family name where it is not the last word. Only public names (Zenodo, GitHub profiles, commit metadata, bylines). Anyone can ask to be listed differently.",
+  "aliases": {
+    "alegresor": "Aleksei G. Sorokin",
+    "agsorok": "Aleksei G. Sorokin",
+    "Aleksei Sorokin": "Aleksei G. Sorokin",
+    "Aleksei G Sorokin": "Aleksei G. Sorokin",
+    "schoi32": "Sou-Cheng T. Choi",
+    "sou-cheng-choi": "Sou-Cheng T. Choi",
+    "schoikc": "Sou-Cheng T. Choi",
+    "Sou-Cheng Choi": "Sou-Cheng T. Choi",
+    "Sou Cheng": "Sou-Cheng T. Choi",
+    "fjhickernell": "Fred J. Hickernell",
+    "fredhickernell": "Fred J. Hickernell",
+    "fjhickernell-IllinoisTech": "Fred J. Hickernell",
+    "Fred Hickernell": "Fred J. Hickernell",
+    "Fred J Hickernell": "Fred J. Hickernell",
+    "aaditj1962161": "Aadit Jain",
+    "Laasya-73": "Laasya Priya Vemuri",
+    "laasya-vemuri": "Laasya Priya Vemuri",
+    "Laasya Priya": "Laasya Priya Vemuri",
+    "jagadeesr": "Jagadeeswaran Rathinavel",
+    "jag.rathinavel": "Jagadeeswaran Rathinavel",
+    "Jag Rathinavel": "Jagadeeswaran Rathinavel",
+    "Jags Rathinavel": "Jagadeeswaran Rathinavel",
+    "Joshua": "Joshua Park",
+    "park1428": "Joshua Park",
+    "Samuel-Vangu": "Samuel Vangu",
+    "galois777": "David Zhang",
+    "bdavidzhang": "David Zhang",
+    "zitterbewegung": "Joshua Herman",
+    "thegman108": "Dylan Xu",
+    "PieterjanR": "Pieterjan Robbe",
+    "PieterjanRobbe": "Pieterjan Robbe",
+    "Pieterjan Magda M Robbe (-EXP)": "Pieterjan Robbe",
+    "Sealybla": "Lijia Lin",
+    "JiangruiKang": "Jiangrui Kang",
+    "康江睿": "Jiangrui Kang",
+    "Baronlegend27": "Joseph Coco",
+    "Joey Coco": "Joseph Coco",
+    "ally-kwan": "Ally Pascual Kwan",
+    "algo-hawk": "Brandon Sharp",
+    "haji-ali": "Abdul-Lateef Haji-Ali",
+    "Abdo Haji-Ali": "Abdul-Lateef Haji-Ali",
+    "sanjana-3002": "Sanjana Waghray",
+    "larissensium": "Larysa Matiukha",
+    "bananya": "B. P. Gayathri Ananya",
+    "bananya007": "B. P. Gayathri Ananya",
+    "bpgayathriananya": "B. P. Gayathri Ananya",
+    "Gayathriananya": "B. P. Gayathri Ananya",
+    "B P Gayathri Ananya": "B. P. Gayathri Ananya",
+    "lmatar": "Lynn Matar",
+    "YuhanDing": "Yuhan Ding",
+    "yding": "Yuhan Ding",
+    "yding2": "Yuhan Ding",
+    "Nargeshsz": "Narges Hosseinzadeh",
+    "jungtaekkim": "Jungtaek Kim",
+    "nmkirk": "Nathan Kirk",
+    "ishn29": "Ishaan Neelamana",
+    "rvare": "Richard Varela",
+    "Yifei-Xiong": "Yifei Xiong",
+    "Mike McCourt": "Michael J. McCourt",
+    "Michael McCourt": "Michael J. McCourt"
+  },
+  "same_person": [
+    ["David Zhang", "Bocheng David Zhang"],
+    ["Joshua Herman", "Joshua Jay Herman"]
+  ],
+  "not_people": [
+    "dependabot[bot]",
+    "github-actions[bot]",
+    "github-code-quality[bot]",
+    "copilot-swe-agent[bot]",
+    "Copilot",
+    "Copilot Autofix powered by AI",
+    "Claude",
+    "Claude Sonnet 5"
+  ],
+  "webmasters": [
+    "Jiangrui Kang",
+    "Aleksei G. Sorokin",
+    "Sou-Cheng T. Choi",
+    "Fred J. Hickernell"
+  ],
+  "family_names": {},
+  "approvers": {
+    "software": [],
+    "docs": [],
+    "blog": [],
+    "website": []
+  },
+  "decisions": {
+    "software": {},
+    "docs": {},
+    "blog": {
+      "*": {
+        "first": ["Aleksei G. Sorokin", "Sou-Cheng T. Choi", "Fred J. Hickernell"]
+      }
+    },
+    "website": {}
+  }
+}

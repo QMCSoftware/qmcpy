@@ -182,7 +182,9 @@ class CubMLMCCont(AbstractCubMLMC):
                 additional ladder steps are needed.
 
         Returns:
-            tuple: ``(solution, data)``.
+            tuple: ``(solution, data)``. History uses the stage RMSE tolerance or the saved tolerance on resume.
+                ``data.rmse_estimate`` is the continuation statistic
+                ``sqrt((1-theta)*V + theta*B**2)`` for estimated sampling variance V and bias B.
         """
         self._active_t_start = t_start = time()
         self._active_trace = trace = self._make_trace_logger()
@@ -201,11 +203,6 @@ class CubMLMCCont(AbstractCubMLMC):
                 checkpoint = self._prepare_resume_data(
                     resume, self._validate_resume, self._restore_resume_state
                 )
-                step_tol = max(
-                    getattr(checkpoint, "rmse_tol", self.target_rmse_tol),
-                    self.target_rmse_tol,
-                )
-                checkpoint.rmse_tol = step_tol
                 if replay_iter_count is not None:
                     checkpoint._iter_count = replay_iter_count
                 self._set_elapsed_time(checkpoint, 0.0, resume_provenance=resume_provenance)
@@ -217,7 +214,6 @@ class CubMLMCCont(AbstractCubMLMC):
                     data._iter_count = trace.iter_count
             elif data is not None:
                 step_tol = max(getattr(data, 'rmse_tol', self.target_rmse_tol), self.target_rmse_tol)
-                data.rmse_tol = step_tol
                 if step_tol <= self.target_rmse_tol:
                     # Same or looser tolerance: check convergence at target_tol
                     self._integrate(
@@ -272,7 +268,7 @@ class CubMLMCCont(AbstractCubMLMC):
         and RESUMED-first iterations, by simply saving `level_rep_sums` and
         `level_n_increments`.
         """
-        shadow_trace = self._active_trace = None
+        shadow_trace, self._active_trace = self._active_trace, None
         try:
             shadow = self._construct_data()
             shadow.level_integrands = list(checkpoint.level_integrands)
@@ -345,20 +341,21 @@ class CubMLMCCont(AbstractCubMLMC):
         trace = getattr(self, "_active_trace", None) if trace is None else trace
         update_data_fn = self._update_data if update_data_fn is None else update_data_fn
         self.theta = self.theta_init
+        data.rmse_tol = step_tol
         if not skip_level_reset:
             data.levels = int(self.levels_min)
         update_data_fn(data)  # Take warm-up samples if none have been taken so far
         warmup_drew = data.diff_n_level.sum() > 0
         self._update_trace_solution(data)
+        if warmup_drew:
+            data.rmse_estimate = self._rmse(data)
         if trace is not None and warmup_drew:
-            data.rmse_tol = step_tol
             if t_start is not None:
                 self._set_elapsed_time(
                     data, time() - t_start, resume_provenance=resume_provenance
                 )
             trace.iteration(data, step_value=int(data.levels + 1))
         if record_snapshots and warmup_drew:
-            data.rmse_tol = step_tol
             if t_start is not None:
                 self._set_elapsed_time(
                     data, time() - t_start, resume_provenance=resume_provenance
@@ -374,15 +371,14 @@ class CubMLMCCont(AbstractCubMLMC):
                 data.diff_n_level = np.hstack((data.diff_n_level, self.n_init))
                 update_data_fn(data)
                 self._update_trace_solution(data)
+                data.rmse_estimate = self._rmse(data)
                 if trace is not None:
-                    data.rmse_tol = step_tol
                     if t_start is not None:
                         self._set_elapsed_time(
                             data, time() - t_start, resume_provenance=resume_provenance
                         )
                     trace.iteration(data, step_value=int(data.levels + 1))
                 if record_snapshots:
-                    data.rmse_tol = step_tol
                     if t_start is not None:
                         self._set_elapsed_time(
                             data, time() - t_start, resume_provenance=resume_provenance
@@ -403,7 +399,8 @@ class CubMLMCCont(AbstractCubMLMC):
             )
 
             # Check if over sample budget
-            if (data.n_total + data.diff_n_level.sum()) > self.n_limit:
+            over_budget = data.n_total + data.diff_n_level.sum() > self.n_limit
+            if over_budget:
                 warning_s = """
                 Already generated %d samples.
                 Trying to generate %d new samples, which would exceed n_limit = %d.
@@ -414,20 +411,19 @@ class CubMLMCCont(AbstractCubMLMC):
                     int(self.n_limit),
                 )
                 warnings.warn(warning_s, MaxSamplesWarning)
-                break
+            else:
+                update_data_fn(data)
 
-            # Take additional samples
-            update_data_fn(data)
+            # Log the stage even if no new batch fits.
             self._update_trace_solution(data)
+            data.rmse_estimate = self._rmse(data)
             if trace is not None:
-                data.rmse_tol = step_tol
                 if t_start is not None:
                     self._set_elapsed_time(
                         data, time() - t_start, resume_provenance=resume_provenance
                     )
                 trace.iteration(data, step_value=int(data.levels + 1))
             if record_snapshots:
-                data.rmse_tol = step_tol
                 if t_start is not None:
                     self._set_elapsed_time(
                         data, time() - t_start, resume_provenance=resume_provenance
@@ -435,7 +431,9 @@ class CubMLMCCont(AbstractCubMLMC):
                 snapshots.append(copy.deepcopy(data))
 
             # Check for convergence
-            converged = self._rmse(data) < step_tol
+            if over_budget:
+                break
+            converged = data.rmse_estimate < step_tol
             if not converged:
                 if data.levels == self.levels_max:
                     warnings.warn(
@@ -464,7 +462,6 @@ class CubMLMCCont(AbstractCubMLMC):
         return np.sqrt(self._mse(data))
 
     def _mse(self, data):
-        # Returns an estimate for the mean square error
         return (1 - self.theta) * self._varest(data) + self.theta * self._bias(
             data, data.levels
         ) ** 2

@@ -12,11 +12,18 @@ on:
   workflow_dispatch:
 
 # CodeQL "Workflow does not contain permissions": restrict the GITHUB_TOKEN to
-# the minimum. These jobs only read the repo -- checkout, conda/python setup,
+# the minimum. These jobs only read the repo -- checkout, Python setup,
 # caching, and tests. Codecov uploads authenticate with CODECOV_TOKEN, not the
 # GITHUB_TOKEN, so no write scope is needed.
 permissions:
   contents: read
+
+# pytest-xdist already runs tests concurrently. Limit nested numerical threads.
+env:
+  OPENBLAS_NUM_THREADS: '1'
+  OMP_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  VECLIB_MAXIMUM_THREADS: '1'
 
 concurrency:
   group: unittests-${{ github.event.pull_request.number || github.ref }}
@@ -26,14 +33,15 @@ jobs:
   tests:
     name: Unit Tests on ${{ matrix.os }} (Python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
+    env:
+      # Restore pip's cache under --find-links without archiving a second copy of every wheel.
+      PIP_CACHE_DIR: ${{ github.workspace }}/.wheels/pip
     strategy:
+        fail-fast: false
         matrix:
-            # These versions are real: python-version is passed to
-            # setup-miniconda and asserted by the "Verify interpreter" step.
             # Floor is 3.10 -- the `test` extra needs pytest >= 9.0.3 and
             # parsl >= 2026.01.05, which both require 3.10+. Older interpreters
-            # run in the core-tests job below. Each version appears once; the
-            # full install set resolves on all three OSes for 3.10-3.14.
+            # run in core-tests below. All Tests covers 3.13 on all three OSes.
             include:
               - os: macos-latest
                 python-version: '3.11'
@@ -43,45 +51,19 @@ jobs:
                 python-version: '3.12'
               - os: windows-latest
                 python-version: '3.10'
-              - os: windows-latest
-                python-version: '3.13'
     steps:
       - uses: actions/checkout@v4
 
-      - uses: conda-incubator/setup-miniconda@v3
+      - uses: actions/setup-python@v6
+        id: python
         with:
-          miniconda-version: "latest"
           python-version: ${{ matrix.python-version }}
-          channels: conda-forge
-          auto-activate-base: false
-          # Name the env explicitly: without this the active environment is
-          # ambiguous (base vs the auto-created `test`), which can leave pip
-          # and python pointing at different prefixes.
-          activate-environment: qmcpy-ci
-          conda-remove-defaults: true
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
-      # Guards the failure mode this matrix used to have: the job name claimed a
-      # Python version while every job actually ran the conda base interpreter.
-      # Steps that touch Python must use a profile-loading shell (bash -el / pwsh)
-      # or they will see base rather than the activated env.
-      - name: Verify interpreter matches the matrix (Unix)
-        if: runner.os != 'Windows'
-        shell: bash -el {0}
+      - name: Verify interpreter matches the matrix
         run: |
-          echo "which python : $(which python)"
-          echo "which pip    : $(which pip)"
-          conda info --envs || true
-          python -c "import sys; print('prefix:',sys.prefix); print(sys.version)"
-          python -c "import sys; got='.'.join(map(str,sys.version_info[:2])); want='${{ matrix.python-version }}'; assert got==want, 'matrix says %s but interpreter is %s'%(want,got)"
-
-      - name: Verify interpreter matches the matrix (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          Get-Command python | Format-List
-          conda info --envs
-          python -c "import sys; print('prefix:',sys.prefix); print(sys.version)"
-          python -c "import sys; got='.'.join(map(str,sys.version_info[:2])); want='${{ matrix.python-version }}'; assert got==want, 'matrix says %s but interpreter is %s'%(want,got)"
+          python -c "import sys; print(sys.executable, sys.version); got='.'.join(map(str,sys.version_info[:2])); want='${{ matrix.python-version }}'; assert got==want, 'matrix says %s but interpreter is %s'%(want,got)"
 
       # -----------------------------------------------------------
       # Clean old coverage files
@@ -128,12 +110,6 @@ jobs:
           swapon --show
           free -h
 
-      - name: Add 12GB swap (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          sudo mkfile 12g /private/var/vm/tempswapfile
-          sudo chmod 600 /private/var/vm/tempswapfile
-
       - name: Configure pagefile (Windows) via CIM (12GB)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -165,28 +141,13 @@ jobs:
           "=== Pagefile settings ==="
           Get-CimInstance Win32_PageFileSetting | Format-Table Name,InitialSize,MaximumSize -Auto
 
-      - name: Free space (Linux)
+      - name: Free space for Linux dependencies if less than 20 GiB is available
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get clean
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
-          conda clean --all --yes
-          pip cache purge || true
-          df -h
-
-      - name: Free space (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          conda clean --all --yes
-          pip cache purge || true
-          df -h
-
-      - name: Free space (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          conda clean --all --yes || true
-          pip cache purge || true
-          Get-Volume | Select-Object DriveLetter, Size, SizeRemaining | Format-Table
+          if (( $(df -Pk . | awk 'NR == 2 {print $4}') < 20 * 1024 * 1024 )); then
+            sudo apt-get clean
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          fi
 
       - name: Show runner resources
         if: runner.os != 'Windows'
@@ -198,46 +159,24 @@ jobs:
       - name: Show runner resources
         if: runner.os == 'Windows'
         run: |
-          Get-WmiObject Win32_PageFileUsage | Select-Object Name, AllocatedBaseSize
-          Get-ComputerInfo -Property CsTotalPhysicalMemory
+          Get-CimInstance Win32_PageFileUsage | Select-Object Name, AllocatedBaseSize
+          Get-CimInstance Win32_ComputerSystem | Select-Object TotalPhysicalMemory
 
-      - name: Cache pip packages
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/pip
-            ~/.cache/pip/wheels
-            ~/Library/Caches/pip
-            ~/Library/Caches/pip/wheels
-            ~\AppData\Local\pip\Cache
-            ~\AppData\Local\pip\Cache\wheels
-          key: ${{ runner.os }}-pip-${{ hashFiles('pyproject.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-pip-
-
-      - name: Cache wheel files
-        uses: actions/cache@v4
-        with:
-          path: ./.wheels
-          key: ${{ runner.os }}-wheels-${{ hashFiles('pyproject.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-wheels-
-
-      - name: Build and cache wheels (Linux)
-        if: runner.os == 'Linux'
-        shell: bash -el {0}
+      - name: Build wheels on cache miss (Linux)
+        if: runner.os == 'Linux' && steps.python.outputs.cache-hit != 'true'
+        shell: bash
         run: |
           python -m pip wheel -w ./.wheels ".[test,test_torch,test_gpytorch,test_botorch,test_umbridge,test_pymc]" || true
 
       - name: Install Python dependencies (Linux)
         if: runner.os == 'Linux'
-        shell: bash -el {0}
+        shell: bash
         run: |
           pip install --find-links ./.wheels -e ".[test,test_torch,test_gpytorch,test_botorch,test_umbridge,test_pymc]"
 
-      - name: Build and cache wheels (macOS)
-        if: runner.os == 'macOS'
-        shell: bash -el {0}
+      - name: Build wheels on cache miss (macOS)
+        if: runner.os == 'macOS' && steps.python.outputs.cache-hit != 'true'
+        shell: bash
         run: |
           EXTRAS=".[test,test_torch,test_gpytorch,test_botorch,test_pymc]"
           # pymc >= 6.0.1 requires Python >= 3.12; drop it below that floor.
@@ -248,7 +187,7 @@ jobs:
 
       - name: Install Python dependencies (macOS)
         if: runner.os == 'macOS'
-        shell: bash -el {0}
+        shell: bash
         run: |
           EXTRAS=".[test,test_torch,test_gpytorch,test_botorch,test_pymc]"
           if [ "${{ matrix.python-version }}" = "3.11" ]; then
@@ -256,8 +195,8 @@ jobs:
           fi
           pip install --find-links ./.wheels -e "$EXTRAS"
 
-      - name: Build and cache wheels (Windows)
-        if: runner.os == 'Windows'
+      - name: Build wheels on cache miss (Windows)
+        if: runner.os == 'Windows' && steps.python.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $Extras = ".[test,test_torch,test_gpytorch,test_botorch,test_pymc]"
@@ -280,15 +219,9 @@ jobs:
       # -----------------------------------------------------------
       # Run unittests for Python source files
       # -----------------------------------------------------------
-      - name: Run unittests (parallel, Unix)
-        if: runner.os != 'Windows'
-        shell: bash -el {0}
-        run: make unittests
-
-      - name: Run unittests (parallel, Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: make unittests
+      # --durations=20 reports the 20 slowest pytest phases (setup, call, or teardown).
+      - name: Run unit tests
+        run: make unittests PYTEST_EXTRA_ARGS=--durations=20
 
   # Exercise the supported 3.9 floor without the `test` extra's Python 3.10+
   # dependencies. First verify the built wheel as a user would install it;
@@ -303,40 +236,22 @@ jobs:
     strategy:
         fail-fast: false
         matrix:
-            os: [ubuntu-latest, macos-latest, windows-latest]
+            os: [ubuntu-24.04, macos-latest, windows-latest]
             python-version: ['3.9']
     steps:
       - uses: actions/checkout@v4
 
-      - uses: conda-incubator/setup-miniconda@v3
+      - uses: actions/setup-python@v6
         with:
-          miniconda-version: "latest"
           python-version: ${{ matrix.python-version }}
-          channels: conda-forge
-          auto-activate-base: false
-          activate-environment: qmcpy-core
-          conda-remove-defaults: true
 
-      - name: Verify interpreter matches the matrix (Unix)
-        if: runner.os != 'Windows'
-        shell: bash -el {0}
+      - name: Verify interpreter matches the matrix
         run: |
-          echo "which python : $(which python)"
-          conda info --envs || true
-          python -c "import sys; print('prefix:',sys.prefix); print(sys.version)"
-          python -c "import sys; got='.'.join(map(str,sys.version_info[:2])); want='${{ matrix.python-version }}'; assert got==want, 'matrix says %s but interpreter is %s'%(want,got)"
-
-      - name: Verify interpreter matches the matrix (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          conda info --envs
-          python -c "import sys; print('prefix:',sys.prefix); print(sys.version)"
-          python -c "import sys; got='.'.join(map(str,sys.version_info[:2])); want='${{ matrix.python-version }}'; assert got==want, 'matrix says %s but interpreter is %s'%(want,got)"
+          python -c "import sys; print(sys.executable, sys.version); got='.'.join(map(str,sys.version_info[:2])); want='${{ matrix.python-version }}'; assert got==want, 'matrix says %s but interpreter is %s'%(want,got)"
 
       - name: Build and test the user wheel (Unix)
         if: runner.os != 'Windows'
-        shell: bash -el {0}
+        shell: bash
         run: |
           python -m pip install build
           python -m build --wheel
@@ -355,34 +270,16 @@ jobs:
           python -m pip check
           python -c "import os,tempfile; os.chdir(tempfile.gettempdir()); import qmcpy; print(qmcpy.__file__)"
 
-      - name: Install qmcpy and minimal test dependencies (Unix)
-        if: runner.os != 'Windows'
-        shell: bash -el {0}
+      - name: Install qmcpy and minimal test dependencies
         run: python -m pip install -e ".[test_core]"
 
-      - name: Install qmcpy and minimal test dependencies (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: python -m pip install -e ".[test_core]"
+      - name: Check workflow selection and Linux setup
+        if: runner.os == 'Linux'
+        run: make simulate_ci_scope simulate_ci_linux
 
-      - name: Run core unit tests (Unix)
-        if: runner.os != 'Windows'
-        shell: bash -el {0}
-        run: make unittests_core
+      - name: Run core unit tests
+        run: make unittests_core PYTEST_EXTRA_ARGS=--durations=20
 
-      - name: Run core unit tests (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: make unittests_core
-
-  # Early-warning job for the next Python. 3.15.0-rc.1 is published in
-  # actions/python-versions but NOT in conda-forge, so this uses setup-python
-  # rather than setup-miniconda like the jobs above.
-  #
-  # Non-blocking by design: at time of writing scipy (a core dependency) and
-  # scikit-learn publish no cp315 wheels, so the install is expected to fail
-  # until the scientific stack catches up. The job exists to tell us the day
-  # that changes -- when it goes green, promote 3.15 into the `tests` matrix.
   prerelease-tests:
     name: Core Unit Tests (Python ${{ matrix.python-version }}, pre-release)
     runs-on: ubuntu-latest
@@ -395,7 +292,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
           allow-prereleases: true

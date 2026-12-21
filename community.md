@@ -62,6 +62,18 @@ The contributors to our GitHub are:
 
 For a list of contributors to [QMCPY.org](https://qmcpy.org), please refer to [https://qmcpy.org/contributors/](https://qmcpy.org/contributors/).
 
+### Credit for non-commit contributions
+
+A review, issue report, or discussion can earn release credit. The examples below are proposals for v2.5. Maintainers will publish the agreed thresholds here and name the approvers for each form of credit in the [release issue](https://github.com/QMCSoftware/qmcpy/issues/662).
+
+| Form of credit | Example for discussion |
+| --- | --- |
+| Release-note acknowledgment | A reproducible issue report or review finding leads to a fix in the release. |
+| Zenodo contributor | A reviewer independently validates a feature and supplies results the team uses to decide whether to release it. |
+| Software citation author (Zenodo creator) | A participant develops a method or design adopted in the release and takes responsibility for that contribution. |
+
+Once the thresholds and approvers are in place, anyone may nominate themselves or someone else in the release issue. Describe the contribution and its outcome, with a link or a summary of an offline discussion. The approvers record the decision and reason, and confirm the person's preferred name and consent. Request corrections in the same issue. [Zenodo contributor guide](https://help.zenodo.org/docs/deposit/describe-records/contributors/)
+
 ## Sponsors
 
 - **[Illinois Tech](https://www.iit.edu)**
