@@ -32,9 +32,13 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
         replications. Adaptive stopping does not guarantee its nominal coverage.
         The interval excludes policy training and time discretization errors.
         Default digital-net pricing must randomize the origin (e.g., Sobol `LMS DS`).
+        For IID pricing, `data.comb_flags` checks the estimate against both
+        endpoints of the final interval. The allowed error at each endpoint is
+        `max(abs_tol, rel_tol * abs(endpoint))`.
         For an unrestricted put with no early exercise decisions, an upper
         bound below the European price sets `data.comb_flags` to False. For a policy
-        that can exercise early, this flags possible suboptimal exercise only.
+        that can exercise early, this flags possible suboptimal exercise. A zero IID
+        interval also sets `data.comb_flags` to False when the European price is positive.
 
     Examples:
         >>> from qmcpy import FinancialOption, Sobol, CubQMCAmericanG
@@ -405,6 +409,16 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
             data.bound_diff = data.bound_high - data.bound_low
             data.bound_half_width = data.bound_diff / 2
 
+        if isinstance(inner_sc, CubMCCLT) and not hasattr(data, "comb_flags"):
+            bounds = np.array([data.bound_low, data.bound_high])
+            data.comb_flags = np.asarray(
+                np.all(np.isfinite(bounds))
+                and np.all(
+                    np.abs(solution - bounds)
+                    <= np.maximum(inner_sc.abs_tol, inner_sc.rel_tol * np.abs(bounds))
+                )
+            )
+
         # With no exercise decisions, waiting to maturity is the European payoff.
         if (
             self._is_unit_uniform_sampler(self.integrand.sampler)
@@ -436,6 +450,12 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
                 warnings.warn(
                     "The pricing interval lies below the analytical European put value "
                     "for a policy that waits until maturity.", CubatureWarning,
+                )
+            elif below_euro and isinstance(inner_sc, CubMCCLT) and upper_bound == 0:
+                data.comb_flags = np.asarray(False)
+                warnings.warn(
+                    "The IID pricing interval is zero for an unrestricted put with "
+                    "positive payoff probability.", CubatureWarning,
                 )
             elif below_euro:
                 warnings.warn(

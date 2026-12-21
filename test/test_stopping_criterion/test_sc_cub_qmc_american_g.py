@@ -362,6 +362,43 @@ class TestCubQMCAmericanG(unittest.TestCase):
                 self.assertFalse(d.comb_flags)
                 self.assertTrue(d.compute_flags)
 
+    def test_iid_zero_pilot_with_positive_pricing_payoff(self):
+        params = dict(self.opt_params, strike_price=60, interest_rate=0, call_put="PUT")
+        exact = FinancialOption(
+            IIDStdUniform(1, seed=4), option="EUROPEAN", **params
+        ).get_exact_value()
+        for atol, rtol, converged in ((0, 1e-3, False), (0.15, 0, False), (0.5, 0, True)):
+            with self.subTest(abs_tol=atol, rel_tol=rtol):
+                f = FinancialOption(IIDStdUniform(1, seed=4), option="AMERICAN", **params)
+                solution, data = CubQMCAmericanG(
+                    f, abs_tol=atol, rel_tol=rtol, n_train=64, n_init=64, n_limit=4096
+                ).integrate()
+                self.assertEqual(data.n_total, 128)
+                self.assertEqual(data.sighat0, 0)
+                self.assertGreater(data.sighat, 0)
+                self.assertTrue(data.bound_low <= exact <= data.bound_high)
+                # Clipping the lower bound at zero leaves the estimate off center.
+                self.assertLess(data.bound_half_width, 0.15)
+                self.assertGreater(data.bound_high - solution, 0.15)
+                self.assertLess(data.bound_diff, 0.5)
+                self.assertEqual(bool(data.comb_flags), converged)
+                self.assertEqual(bool(data.compute_flags), not converged)
+
+    def test_iid_all_zero_pricing_samples_with_fitted_exercise(self):
+        params = dict(self.opt_params, strike_price=60, interest_rate=0, call_put="PUT")
+        f = FinancialOption(IIDStdUniform(2, seed=35), option="AMERICAN", **params)
+        with self.assertWarnsRegex(CubatureWarning, "IID pricing interval is zero"):
+            _, data = CubQMCAmericanG(
+                f, abs_tol=0, rel_tol=1e-3, n_train=64, n_init=64, n_limit=4096
+            ).integrate()
+        self.assertIsNotNone(data.betas[0])
+        self.assertEqual(data.n_total, 128)
+        self.assertEqual(data.sighat0, 0)
+        self.assertEqual(data.bound_low, 0)
+        self.assertEqual(data.bound_high, 0)
+        self.assertFalse(data.comb_flags)
+        self.assertTrue(data.compute_flags)
+
     def test_maturity_only(self):
         f = FinancialOption(Sobol(2, seed=0), option="AMERICAN", call_put="PUT",
                             **dict(self.opt_params, strike_price=40, interest_rate=0))
