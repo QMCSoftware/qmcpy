@@ -3,7 +3,6 @@ import subprocess
 import sys
 import unittest
 from contextlib import ExitStack, redirect_stdout
-from copy import deepcopy
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -39,7 +38,7 @@ class TestArgonneDocker(unittest.TestCase):
         cls.parallel_archive_cell = compile_cell("beam-parallel-archive")
 
     def setUp(self):
-        self.namespace = {"deepcopy": deepcopy}
+        self.namespace = {}
         self.model = Mock()
         stack = ExitStack()
         self.addCleanup(stack.close)
@@ -72,7 +71,7 @@ class TestArgonneDocker(unittest.TestCase):
         self.model.side_effect = [
             ConnectionError("starting"),
             TimeoutError("starting"),
-            Mock(),
+            Mock(output_index=None),
         ]
         exec(self.setup_cell, self.namespace)
 
@@ -89,12 +88,15 @@ class TestArgonneDocker(unittest.TestCase):
             self.model.call_args_list, [call("http://127.0.0.1:56789", "forward")] * 3
         )
         self.assertEqual(self.sleep.call_args_list, [call(1), call(1)])
+        self.assertIsNot(self.namespace["model"], self.namespace["modeli"])
+        self.assertIsNone(getattr(self.namespace["model"], "output_index", None))
+        self.assertEqual(getattr(self.namespace["modeli"], "output_index", None), -1)
         self.docker_run.assert_not_called()
 
         exec(self.cleanup_cell, self.namespace)
         exec(self.cleanup_cell, self.namespace)
         self.docker_run.assert_called_once_with(
-            ["docker", "stop", "owned-container"], check=True
+            ["docker", "stop", "owned-container"], check=True, stdout=subprocess.DEVNULL
         )
 
     def test_rerun_replaces_only_the_container_created_by_this_kernel(self):
@@ -107,15 +109,15 @@ class TestArgonneDocker(unittest.TestCase):
         exec(self.setup_cell, self.namespace)
         exec(self.setup_cell, self.namespace)
         self.docker_run.assert_called_once_with(
-            ["docker", "stop", "first-container"], check=True
+            ["docker", "stop", "first-container"], check=True, stdout=subprocess.DEVNULL
         )
 
         exec(self.cleanup_cell, self.namespace)
         self.assertEqual(
             self.docker_run.call_args_list,
             [
-                call(["docker", "stop", "first-container"], check=True),
-                call(["docker", "stop", "second-container"], check=True),
+                call(["docker", "stop", "first-container"], check=True, stdout=subprocess.DEVNULL),
+                call(["docker", "stop", "second-container"], check=True, stdout=subprocess.DEVNULL),
             ],
         )
 
@@ -126,6 +128,65 @@ class TestArgonneDocker(unittest.TestCase):
         self.docker_run.assert_not_called()
         self.model.assert_not_called()
 
+    def test_interrupted_launch_recovers_only_a_complete_container_id(self):
+        container_id = "a" * 64
+        interruption = KeyboardInterrupt()
+        cidfiles = []
+
+        for recorded_id in ("", container_id[:12], container_id):
+            with self.subTest(recorded_id=recorded_id):
+                self.docker_run.reset_mock()
+
+                def interrupt_launch(command, *, text):
+                    self.assertEqual(command[:2], ["docker", "run"])
+                    self.assertTrue(text)
+                    cidfile = Path(command[command.index("--cidfile") + 1])
+                    self.assertFalse(cidfile.exists())
+                    cidfiles.append(cidfile)
+                    cidfile.write_text(recorded_id, encoding="ascii")
+                    raise interruption
+
+                self.docker_output.side_effect = interrupt_launch
+                with self.assertRaises(KeyboardInterrupt) as error:
+                    self.server.start("image", 4243)
+                self.assertIs(error.exception, interruption)
+                self.assertIsNone(self.server.container_id)
+                self.assertFalse(cidfiles[-1].parent.exists())
+                if recorded_id == container_id:
+                    self.docker_run.assert_called_once_with(
+                        ["docker", "rm", "--force", "--volumes", container_id],
+                        check=True,
+                        stdout=subprocess.DEVNULL,
+                    )
+                else:
+                    self.docker_run.assert_not_called()
+
+        self.assertEqual(len(set(cidfiles)), 3)
+        self.model.assert_not_called()
+
+    def test_interrupted_launch_preserves_id_when_removal_fails(self):
+        container_id = "b" * 64
+        interruption = KeyboardInterrupt()
+        remove_error = subprocess.CalledProcessError(1, "docker rm")
+
+        def interrupt_launch(command, *, text):
+            if "--cidfile" in command:
+                cidfile = Path(command[command.index("--cidfile") + 1])
+                cidfile.write_text(container_id, encoding="ascii")
+                raise interruption
+            if command[:3] == ["docker", "container", "ls"]:
+                return container_id + "\n"
+            raise AssertionError(command)
+
+        self.docker_output.side_effect = interrupt_launch
+        self.docker_run.side_effect = remove_error
+        with self.assertRaises(KeyboardInterrupt) as error:
+            self.server.start("image", 4243)
+        self.assertIs(error.exception, interruption)
+        self.assertIs(error.exception.__cause__, remove_error)
+        self.assertEqual(self.server.container_id, container_id)
+        self.assertTrue(self.server._remove_on_stop)
+
     def test_failed_port_lookup_removes_the_new_container(self):
         self.docker_output.side_effect = [
             "owned-container",
@@ -134,7 +195,7 @@ class TestArgonneDocker(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             exec(self.setup_cell, self.namespace)
         self.docker_run.assert_called_once_with(
-            ["docker", "stop", "owned-container"], check=True
+            ["docker", "stop", "owned-container"], check=True, stdout=subprocess.DEVNULL
         )
         self.model.assert_not_called()
 
@@ -142,10 +203,10 @@ class TestArgonneDocker(unittest.TestCase):
         self.model.side_effect = TimeoutError("server unavailable")
         with self.assertRaisesRegex(TimeoutError, "server unavailable"):
             exec(self.setup_cell, self.namespace)
-        self.assertEqual(self.model.call_count, 30)
-        self.assertEqual(self.sleep.call_count, 29)
+        self.assertEqual(self.model.call_count, 60)
+        self.assertEqual(self.sleep.call_count, 59)
         self.docker_run.assert_called_once_with(
-            ["docker", "stop", "owned-container"], check=True
+            ["docker", "stop", "owned-container"], check=True, stdout=subprocess.DEVNULL
         )
 
     def test_server_startup_failure(self):

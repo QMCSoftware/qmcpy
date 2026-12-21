@@ -1,10 +1,13 @@
 """Docker and HTTP helpers for UM-Bridge demos."""
 
 import os
+import re
 import shutil
 import subprocess
 import time
 from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import local
 
 import requests
@@ -20,14 +23,16 @@ class DockerServer:
     def __init__(self):
         self.docker = shutil.which("docker") or os.path.expanduser("~/.docker/bin/docker")
         self.container_id = None
+        self._remove_on_stop = False
 
     def stop(self):
-        """Stop the tracked container unless Docker already removed it."""
+        """Stop the tracked container, or remove it after a failed launch."""
         if not self.container_id:
             return
+        action = ["rm", "--force", "--volumes"] if self._remove_on_stop else ["stop"]
         try:
             subprocess.run(
-                [self.docker, "stop", self.container_id], check=True, stdout=subprocess.DEVNULL
+                [self.docker, *action, self.container_id], check=True, stdout=subprocess.DEVNULL
             )
         except subprocess.CalledProcessError as stop_error:
             # A container started with --rm can disappear before cleanup.
@@ -42,8 +47,10 @@ class DockerServer:
             if containers.strip():
                 raise
             self.container_id = None
+            self._remove_on_stop = False
             return
         self.container_id = None
+        self._remove_on_stop = False
         print("UM-Bridge container stopped.")
 
     def _stop_after_failure(self, failure: BaseException) -> None:
@@ -56,10 +63,37 @@ class DockerServer:
     def start(self, image: str, port: int) -> "PooledHTTPModel":
         """Replace the container and connect to its forward model on a free local port."""
         self.stop()
-        self.container_id = subprocess.check_output(
-            [self.docker, "run", "--rm", "-d", "-p", f"127.0.0.1::{port}", image],
-            text=True,
-        ).strip()
+        with TemporaryDirectory(prefix="qmcpy-umbridge-") as directory:
+            cidfile = Path(directory) / "container.cid"
+            try:
+                self.container_id = subprocess.check_output(
+                    [
+                        self.docker,
+                        "run",
+                        "--rm",
+                        "-d",
+                        "--cidfile",
+                        str(cidfile),
+                        "-p",
+                        f"127.0.0.1::{port}",
+                        image,
+                    ],
+                    text=True,
+                ).strip()
+            except BaseException as failure:
+                # Docker records the ID before starting the container. Stdout
+                # may be lost if the kernel interrupts the detached launch.
+                try:
+                    container_id = cidfile.read_text(encoding="ascii").strip()
+                    if re.fullmatch(r"[0-9a-f]{64}", container_id):
+                        self.container_id = container_id
+                        self._remove_on_stop = True
+                except FileNotFoundError:
+                    pass
+                except (OSError, UnicodeError) as cid_error:
+                    raise failure from cid_error
+                self._stop_after_failure(failure)
+                raise
         try:
             address = subprocess.check_output(
                 [self.docker, "port", self.container_id, f"{port}/tcp"], text=True
