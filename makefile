@@ -282,6 +282,9 @@ check_docstring_changed: check_pydoclint_dependency
 ##########################################################
 # Doctests
 ##########################################################
+# Each of these targets collects one test. Avoid starting a pool of idle workers.
+doctests_gpytorch doctests_botorch doctests_mpmc: PYTEST_XDIST =
+
 doctests_minimal: ensure_artifacts
 	@mkdir -p $(DOCTEST_COV_DIR)/minimal
 	COVERAGE_FILE=$(DOCTEST_COV_DIR)/minimal/.coverage \
@@ -294,6 +297,7 @@ doctests_minimal: ensure_artifacts
 		--ignore qmcpy/util/shift_invar_ops.py \
 		--ignore qmcpy/util/exact_gpytorch_regression_model.py \
 		--ignore qmcpy/integrand/umbridge_wrapper.py \
+		--ignore qmcpy/true_measure/pymc_wrapper.py \
 		--ignore qmcpy/integrand/hartmann6d.py \
 		--ignore qmcpy/discrete_distribution/mpmc/ \
 
@@ -318,6 +322,12 @@ doctests_botorch: ensure_artifacts
 	$(PYTHON) -m pytest $(PYTEST_XDIST) -x --cov qmcpy/ --cov-report term --cov-report json:$(DOCTEST_COV_DIR)/botorch/coverage.json --no-header --cov-append \
 		--doctest-modules qmcpy/integrand/hartmann6d.py \
 
+doctests_pymc: ensure_artifacts
+	@mkdir -p $(DOCTEST_COV_DIR)/pymc
+	COVERAGE_FILE=$(DOCTEST_COV_DIR)/pymc/.coverage \
+	$(PYTHON) -m pytest $(PYTEST_XDIST) -x --cov qmcpy/ --cov-report term --cov-report json:$(DOCTEST_COV_DIR)/pymc/coverage.json --no-header --cov-append \
+		--doctest-modules qmcpy/true_measure/pymc_wrapper.py \
+
 doctests_mpmc:
 	@mkdir -p $(DOCTEST_COV_DIR)/mpmc
 	COVERAGE_FILE=$(DOCTEST_COV_DIR)/mpmc/.coverage \
@@ -335,17 +345,33 @@ doctests_markdown:
 	@phmutest docs/*.md --replmode --log -c
 
 
-doctests_no_docker_no_mpmc: doctests_minimal doctests_torch doctests_gpytorch doctests_botorch
+# Include the PyMC examples in local aggregates when the optional stack is installed.
+PYMC_DOCTEST_TARGET := $(shell $(PYTHON) -c "from importlib.util import find_spec; print('doctests_pymc' if find_spec('pymc') and find_spec('pytensor') else '')" 2>/dev/null)
 
-doctests_no_docker: doctests_minimal doctests_torch doctests_gpytorch doctests_botorch doctests_mpmc
+doctests_no_docker_no_mpmc: doctests_minimal doctests_torch doctests_gpytorch doctests_botorch $(PYMC_DOCTEST_TARGET)
 
-doctests_no_mpmc: doctests_minimal doctests_torch doctests_gpytorch doctests_botorch doctests_umbridge
+doctests_no_docker: doctests_minimal doctests_torch doctests_gpytorch doctests_botorch $(PYMC_DOCTEST_TARGET) doctests_mpmc
 
-doctests: doctests_markdown doctests_minimal doctests_torch doctests_gpytorch doctests_botorch doctests_umbridge doctests_mpmc
+doctests_no_mpmc: doctests_minimal doctests_torch doctests_gpytorch doctests_botorch $(PYMC_DOCTEST_TARGET) doctests_umbridge
+
+doctests: doctests_markdown doctests_minimal doctests_torch doctests_gpytorch doctests_botorch $(PYMC_DOCTEST_TARGET) doctests_umbridge doctests_mpmc
+
+# Opt-in workflow checks on macOS or Linux. See docs/ci-testing.md.
+.PHONY: lint_ci simulate_ci
+lint_ci:
+	@PATH="$(dir $(PYTHON)):$$PATH" actionlint .github/workflows/alltests.yml .github/workflows/unittests.yml
+
+simulate_ci:
+	@$(PYTHON) test/ci/simulate.py -v
+
+simulate_ci_%:
+	@$(PYTHON) test/ci/simulate.py -v WorkflowTests.test_$*
 
 ##########################################################
 # Unit Tests in `test/` folder (OFFICIAL coverage)
 ##########################################################
+# To report the 20 slowest pytest phases (setup, call, or teardown), run
+#   make unittests PYTEST_EXTRA_ARGS=--durations=20
 unittests: ensure_artifacts
 	@mkdir -p $(UNIT_COV_DIR)
 	@COVERAGE_FILE=$(UNIT_COV_DIR)/.coverage \
@@ -389,6 +415,15 @@ qmcpy_bib:  # update cite_qmcpy.bib and the README JOSS citation (docs/citing.md
 
 check_colab_notebooks_smoke:  # slower; executes bootstrap + a few cells of every enabled notebook
 	$(PYTHON) -m scripts.smoke_test_colab_notebooks --cells-after-bootstrap $(SMOKE_CODE_CELLS)
+
+# Preview first. RUN=1 executes full demos, including their external commands.
+.PHONY: refresh_notebooks refresh_notebooks_changed compare_notebook_outputs
+refresh_notebooks refresh_notebooks_changed compare_notebook_outputs:
+	@$(PYTHON) -m scripts.refresh_notebooks \
+		$(if $(filter refresh_notebooks_changed,$@),--changed) \
+		$(if $(JOBS),--jobs "$(JOBS)") \
+		$(if $(filter compare_notebook_outputs,$@),--compare $(if $(filter 1,$(DETAILS)),--details),$(if $(filter 1,$(RUN)),--run)) \
+		$(if $(NOTEBOOK),--notebook "$(NOTEBOOK)") $(if $(NOTEBOOK_BASE),--base "$(NOTEBOOK_BASE)")
 
 harden_colab_notebook:  # Add Colab setup using the manifest git_ref by default
 	@if [ -n "$(NOTEBOOK)" ]; then \
@@ -769,6 +804,11 @@ update_pep8_badge:
 FORMAT_PATH ?= .
 MARKDOWN_UNWRAP_PATH ?= $(FORMAT_PATH)
 
+# Only an explicit `make format REFRESH=1` may execute notebooks.
+ifneq ($(origin REFRESH),command line)
+override REFRESH := 0
+endif
+
 RULE := ==========================================================================
 RULE2 := $(subst =,-,$(RULE))
 
@@ -808,6 +848,8 @@ format:
 	@echo "> fix_docstring_indent"
 	@$(MAKE) fix_docstring_indent
 	@echo
+	@echo "> refresh_notebooks_changed"
+	@$(MAKE) refresh_notebooks_changed RUN=$(if $(filter 1,$(REFRESH)),1,0)
 	@echo
 	@echo
 	@echo "make format: done -- a 'clean' line for every step means nothing changed"

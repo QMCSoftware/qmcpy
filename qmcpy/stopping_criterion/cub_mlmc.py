@@ -294,7 +294,8 @@ class CubMLMC(AbstractCubMLMC):
                 no new sampling.
 
         Returns:
-            tuple: ``(solution, data)``.
+            tuple: ``(solution, data)``. ``data.rmse_estimate`` reports the sampling standard error.
+                The solver checks bias separately.
         """
         t_start = time()
         resume_provenance = self._capture_resume_provenance(resume)
@@ -327,6 +328,10 @@ class CubMLMC(AbstractCubMLMC):
         else:
             if data is None:
                 data = self._construct_data()
+            elif not data.diff_n_level.any():  # The target can change without new samples.
+                data.rmse_tol, data.rmse_estimate = self.rmse_tol, checkpoint.rmse_estimate
+                self._set_elapsed_time(data, time() - t_start, resume_provenance=resume_provenance)
+                trace.iteration(data, step_value=int(data.levels + 1))
             self._run_integrate_loop(
                 data,
                 self._update_data,
