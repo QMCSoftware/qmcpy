@@ -79,6 +79,14 @@ pip install -e ".[mpmc]"
 qmcpy-install-mpmc
 ~~~
 
+The `dev` extra also includes QMCPy's `PyMCWrapper` true measure dependencies (`pymc`, `pytensor`), with no extra post-install step. For a PyMC installation without the complete development environment, use:
+
+~~~bash
+pip install -e ".[pymc]"
+~~~
+
+PyMCWrapper requires PyMC 6 and Python 3.12+. The `docs` and `dev` extras also require Python 3.12+ because they include PyMC. On macOS, the PyMC extras require PyTensor 3.3.4 or newer for compatibility with Apple Clang 21+.
+
 ### Minimum Python Version by Role
 
 `requires-python` covers a bare install; the optional dependency groups in `pyproject.toml` raise it. Each row shows the strictest floor among that role's pinned dependencies. Rows marked `+` add a capability to the Application-user install; unmarked rows are self-contained role profiles.
@@ -91,14 +99,14 @@ qmcpy-install-mpmc
 | + Bayesian optimization | `pip install "qmcpy[botorch]"` | `botorch >= 0.10.0` | 3.9 |
 | Course instructor (`class`) | `pip install -e ".[class]"` | `arviz >= 0.17`, `matplotlib >= 3.9.0`, `statsmodels >= 0.14.3` | 3.9 |
 | Test developer | `pip install -e ".[test]"` | `pytest >= 9.0.3`, `parsl >= 2026.01.05` | 3.10 |
-| Documentation developer | `pip install -e ".[docs]"` | inherits `test`; `pylint >= 4.0.5` | 3.10 |
-| Release / core developer | `pip install -e ".[dev]"` | inherits `docs` / `test` | 3.10 |
+| Documentation developer | `pip install -e ".[docs]"` | `pymc >= 6.0.1, < 7` | 3.12 |
+| Release / core developer | `pip install -e ".[dev]"` | inherits `docs` | 3.12 |
 
-Using `qmcpy` needs Python **3.9+**; contributing code, running tests, or building docs needs **3.10+**. We recommend 3.13 for development.
+The base `qmcpy` install requires Python **3.9+**. The `test` extra requires **3.10+**, and the `docs` and `dev` extras require **3.12+**. We recommend 3.13 for development.
 
 Python 3.9 is a deliberate QMCPy **support-policy floor**, not a claim about source syntax or `qmctoolscl`'s declared floor. It is the oldest interpreter whose current runtime stack QMCPy commits to support and test; earlier versions are outside that policy even if a particular toolchain can install them.
 
-CI measures the lower tier rather than assuming it: `unittests.yml`'s `core-tests` job builds the QMCPy wheel on Python 3.9 on Linux, macOS, and Windows, installs it with no extras, checks its dependencies, and imports it from outside the source tree. The 3.9 claim is OS-independent, and `qmctoolscl` ships only one wheel (cp312, `win_amd64`), so every leg builds it from its source distribution. It then runs `make unittests_core` with the slim `test_core` extra and no notebook stack. Its main `tests` job runs the full suite on 3.10-3.14, each version on one operating system. Every conda matrix asserts the running interpreter before any test runs. Test modules self-skip via `pytest.importorskip` when an optional stack (torch, gpytorch, PyG) is absent, so each interpreter runs what applies to it.
+CI measures the lower tier rather than assuming it: `unittests.yml`'s `core-tests` job builds the QMCPy wheel on Python 3.9 on Linux, macOS, and Windows, installs it with no extras, checks its dependencies, and imports it from outside the source tree. The 3.9 claim is OS-independent, and `qmctoolscl` ships only one wheel (cp312, `win_amd64`), so every leg builds it from its source distribution. It then runs `make unittests_core` with the slim `test_core` extra and no notebook stack. Its main `tests` job covers 3.10-3.12 and 3.14. `alltests.yml` runs the 3.13 suite on all three operating systems. Both workflows verify the running interpreter. Test modules self-skip via `pytest.importorskip` when an optional stack (torch, gpytorch, PyG) is absent, so each interpreter runs what applies to it.
 
 ## 📚 Using `qmcpy` In Courses (`class` Extra)
 

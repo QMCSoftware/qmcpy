@@ -32,17 +32,18 @@ qmcpy.egg-info/
 *.npy
 *.pkl
 *.gz
-!demos/portfolio/data/*.csv.gz
-demos/portfolio/data/log_returns*.csv.gz
 .DS_Store
 .idea/
+*tmp*
+!demos/portfolio/data/*.csv.gz
+demos/portfolio/data/log_returns*.csv.gz
 demos/.jupyter
 demos/prob_failure_gp_ci_plots/
 demos/fgpr_figs/
 demos/GBM/images/*.png
 demos/GBM/outputs/*.*
 demos/talk_paper_demos/SorokinThesis2025/raw.githubusercontent.com/QMCSoftware/LDData/refs/heads/main/lattice/mps.exod2_base2_m20_CKN.txt
-*tmp*
+demos/arma.json*
 
 # Generated notebook/demo images
 figures/
@@ -141,4 +142,3 @@ _ags/*
 .vscode/settings.json
 /sc_*
 sc_*
-

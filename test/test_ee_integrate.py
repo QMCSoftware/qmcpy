@@ -43,8 +43,18 @@ class IntegrationExampleTest(unittest.TestCase):
 
     def test_asian_option_multi_level(self):
         abs_tol = 0.01
-        integrand = FinancialOption(IIDStdUniform(dimension=64, seed=7))
-        solution, data = CubMCCLT(integrand, abs_tol).integrate()
+        iid = IIDStdUniform(dimension=64, seed=7)
+        # Reduce variance on the same paths using the exact geometric call price.
+        control = FinancialOption(
+            iid, asian_mean="GEOMETRIC", asian_mean_quadrature_rule="RIGHT"
+        )
+        solution, data = CubMCCLT(
+            FinancialOption(iid),
+            abs_tol,
+            control_variates=[control],
+            control_variate_means=[control.get_exact_value()],
+        ).integrate()
+        self.assertLess(data.sighat, data.yfull[-data.n_mu :].std(ddof=1))
         true_value = 1.7845
         self.assertTrue(np.isclose(solution, true_value, atol=abs_tol))
 
