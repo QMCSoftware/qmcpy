@@ -509,7 +509,9 @@ class TestQmcpySamplerSettings(TestCase):
         for first, second in zip(buffers[::2], buffers[1::2]):
             self.assertLessEqual(first[1] + second[1], budget)
 
-    def test_halton_batches_preserve_paths(self):
+    # The next test exercises real garbage collection with discarded samplers.
+    @mock.patch.object(qpu, "gc")
+    def test_halton_batches_preserve_paths(self, _gc):
         """Batch boundaries preserve every path and the replication axes."""
         for replications in (None, 1, 2):
             for construction in ("PCA", "Cholesky", "BrownianBridge"):

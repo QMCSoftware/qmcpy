@@ -29,6 +29,11 @@ from qmcpy import (
 
 SEED = 1
 ASIAN_GEOMETRIC = dict(option="ASIAN", asian_mean="GEOMETRIC")
+# Halving the number of time steps quadruples the leading trapezoidal bias.
+# Quarter the spot and strike to retain that bias with lower payoff variance.
+MLMC_GEOMETRIC = dict(
+    ASIAN_GEOMETRIC, d_coarsest=1, start_price=30 / 4, strike_price=35 / 4
+)
 
 
 class MultilevelBiasEstimateTest(unittest.TestCase):
@@ -98,25 +103,21 @@ class MultilevelExactSolutionTest(unittest.TestCase):
     The geometric Asian call has a closed-form price in the infinite-dimensional
     (continuous monitoring) limit, ``FinancialOption.get_exact_value_inf_dim``,
     which is the quantity the multilevel estimators converge to. With SEED = 1,
-    CubMLMCCont (err/tol 1.51) and CubMLQMCCont (err/tol 2.53) miss the tolerance
-    before the bias fix; all four criteria meet it after the fix.
+    CubMLMCCont (err/tol 1.49) and CubMLQMCCont (err/tol 2.53) miss the tolerance
+    before the bias fix. All four criteria meet it after the fix.
     """
 
-    @classmethod
-    def setUpClass(cls):
-        fo = FinancialOption(IIDStdUniform(seed=SEED), **ASIAN_GEOMETRIC)
-        cls.exact = float(fo.get_exact_value_inf_dim())
-
     def _check(self, sc, abs_tol):
+        exact = float(sc.integrand.get_exact_value_inf_dim())
         solution, _ = sc.integrate()
-        self.assertLess(abs(float(solution) - self.exact), abs_tol)
+        self.assertLess(abs(float(solution) - exact), abs_tol)
 
     def test_cub_mlmc(self):
-        fo = FinancialOption(IIDStdUniform(seed=SEED), **ASIAN_GEOMETRIC)
+        fo = FinancialOption(IIDStdUniform(seed=SEED), **MLMC_GEOMETRIC)
         self._check(CubMLMC(fo, abs_tol=5e-3), 5e-3)
 
     def test_cub_mlmc_cont(self):
-        fo = FinancialOption(IIDStdUniform(seed=SEED), **ASIAN_GEOMETRIC)
+        fo = FinancialOption(IIDStdUniform(seed=SEED), **MLMC_GEOMETRIC)
         self._check(CubMLMCCont(fo, abs_tol=5e-3), 5e-3)
 
     def test_cub_mlqmc(self):

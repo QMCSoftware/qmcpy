@@ -88,6 +88,10 @@ jupyter:
 
 ::: qmcpy.true_measure.geometric_brownian_motion.GeometricBrownianMotion
 
+## `ImportanceSampling`
+
+::: qmcpy.true_measure.importance_sampling.ImportanceSampling
+
 ## `MaternGP`
 
 ::: qmcpy.true_measure.matern_gp.MaternGP
@@ -115,6 +119,10 @@ jupyter:
 ## `AcceptanceRejectionReal`
 
 ::: qmcpy.true_measure.acceptance_rejection.AcceptanceRejectionReal
+
+## `PyMCWrapper`
+
+::: qmcpy.true_measure.pymc_wrapper.PyMCWrapper
 
 ## UML Specific
 

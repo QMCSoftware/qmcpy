@@ -8,7 +8,7 @@ from ..discrete_distribution.abstract_discrete_distribution import (
     AbstractLDDiscreteDistribution,
 )
 from ..integrand import FinancialOption
-from ..util import MaxSamplesWarning, MaxLevelsWarning, ParameterError
+from ..util import MaxLevelsWarning, ParameterError
 import numpy as np
 from scipy.special import ndtri
 from time import time
@@ -94,8 +94,8 @@ class CubMLQMC(AbstractCubMLQMC):
             rmse_tol (Union[None, np.ndarray]): Root mean squared error tolerance. If
                 supplied, then absolute tolerance and alpha are ignored in
                 favor of the rmse tolerance.
-            n_init (int): Initial number of samples.
-            n_limit (int): Maximum number of samples.
+            n_init (int): Points always drawn initially per level and replication.
+            n_limit (int): Total budget across levels and replications. Doubling counts only new points.
             alpha (Union[float, np.ndarray]): Uncertainty level in $(0,1)$.
             levels_min (int): Minimum level of refinement $\geq 2$.
             levels_max (int): Maximum level of refinement $\geq$ `levels_min`.
@@ -136,14 +136,6 @@ class CubMLQMC(AbstractCubMLQMC):
             self._validate_level_replay_cache(data)
         except ValueError as exc:
             raise ParameterError(str(exc)) from exc
-
-    def _restore_resume_state(self, data):
-        # eval_level is all-False at end of a converged run; the loop's first
-        # update_data call is a no-op, then the algorithm re-evaluates variance
-        # and bias against the new rmse_tol (tighter or looser) and samples
-        # accordingly.  With a looser tolerance the variance/bias conditions are
-        # already met and the loop exits immediately.
-        pass
 
     def _can_replay_resume_exactly(self, data):
         checkpoint_tol = self._checkpoint_rmse_tol(data)
@@ -194,6 +186,8 @@ class CubMLQMC(AbstractCubMLQMC):
                 trace.iteration(data, step_value=int(data.levels))
             if data.var_level.sum() > (self.rmse_tol**2 / 2.0):
                 efficient_level = np.argmax(data.var_cost_ratio_level)
+                if not self._can_sample(data, data.n_level[efficient_level]):
+                    break
                 data.eval_level[efficient_level] = True
             elif data.bias_estimate > (self.rmse_tol / np.sqrt(2.0)):
                 if data.levels == self.levels_max + 1:
@@ -201,23 +195,9 @@ class CubMLQMC(AbstractCubMLQMC):
                         "Failed to achieve weak convergence. levels == levels_max.",
                         MaxLevelsWarning,
                     )
-                self._add_level(data)
+                if not self._add_level(data):
+                    break
             else:
-                break
-            total_next_samples = (
-                self.replications * data.eval_level * data.n_level * 2
-            ).sum()
-            if (data.n_total + total_next_samples) > self.n_limit:
-                warning_s = """
-                Already generated %d samples.
-                Trying to generate %d new samples, which would exceed n_limit = %d.
-                Stopping integration process.
-                Note that error tolerances may no longer be satisfied""" % (
-                    int(data.n_total),
-                    int(total_next_samples),
-                    int(self.n_limit),
-                )
-                warnings.warn(warning_s, MaxSamplesWarning)
                 break
         return snapshots
 
@@ -234,7 +214,8 @@ class CubMLQMC(AbstractCubMLQMC):
                 no new sampling.
 
         Returns:
-            tuple: ``(solution, data)``.
+            tuple: ``(solution, data)``. ``data.rmse_estimate = sqrt(sum(var_level) + bias_estimate**2)``,
+                where ``var_level`` measures the variance of replicate means (``ddof=0``).
         """
         t_start = time()
         resume_provenance = self._capture_resume_provenance(resume)
