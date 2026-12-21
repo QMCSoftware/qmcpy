@@ -459,16 +459,16 @@ class Kronecker(AbstractLDDiscreteDistribution):
         Args:
             n (int): The number of sample points.
             k_tilde (Union[None, Tuple[Callable, float]]): A `(function, integral)` pair
-                where the function takes points and coordinate weights and returns
-                one value per point. Points have shape `(n, d)` when replications
-                are omitted and `(g, n, d)` otherwise. `integral` is the function's
-                integral over the unit hypercube.
+                where the function takes unshifted points and coordinate weights and
+                returns one value per point. Points have shape `(n, d)` when replications
+                are omitted and `(r, n, d)` for `r` explicit replications, including when
+                they share a generating vector. `integral` is the function's integral
+                over the unit hypercube.
             gamma (Union[None, np.ndarray]): Coordinate weights, shape `(d,)`.
 
         Returns:
             np.ndarray: Discrepancies for prefixes 1 through `n`, shape `(n,)`
-                when replications are omitted, or `(g, n)` otherwise, where
-                `g` is the number of generating vectors.
+                when replications are omitted, or `(r, n)` for `r` explicit replications.
 
         Note:
             - If `k_tilde` is not specified, the second Bernoulli polynomial is used.
@@ -502,8 +502,12 @@ class Kronecker(AbstractLDDiscreteDistribution):
                 Supply exactly one of the two.
 
         Returns:
-            Union[float, np.ndarray]: A scalar when replications are omitted, or one value
-                per generating vector otherwise.
+            Union[float, np.ndarray]: A scalar when replications are omitted, or an array
+                of shape `(r,)` for `r` explicit replications.
+
+        Raises:
+            TypeError: If both weight arguments are supplied or neither is supplied.
+            ValueError: If the supplied weights do not have shape `(n,)`.
 
         Examples:
             >>> v = np.array([[0.25, 0.5], [0.375, 0.625]])
@@ -524,6 +528,8 @@ class Kronecker(AbstractLDDiscreteDistribution):
             sample_weights = weights
         elif sample_weights is None:
             raise TypeError("sample_weights is required")
+        if np.shape(sample_weights) != (n,):
+            raise ValueError(f"sample_weights must have shape ({n},)")
 
         if gamma is None:
             gamma = np.ones(self.d)
@@ -537,9 +543,9 @@ class Kronecker(AbstractLDDiscreteDistribution):
 
     def _square_periodic_discrepancies(self, n, k_tilde, gamma):
         n_array = np.arange(1, n + 1)
-        # we need the points without a random shift for the calculation, so we can't use self._gen_samples
-        i = np.arange(0, n)
-        points = (i[:,None] * self.gen_vec[:,None,:]) % 1
+        # Use unshifted points with the same replication axis as the generated samples.
+        vectors = np.broadcast_to(self.gen_vec, (self.replications, self.d))
+        points = (np.arange(n)[:, None] * vectors[:, None, :]) % 1
         k_tilde_terms = k_tilde[0](points[0] if self.no_replications else points, gamma)
 
         left_sum = np.cumsum(k_tilde_terms[...,1:], axis=-1) * n_array[1:]

@@ -13,6 +13,7 @@ from qmcpy import (
     Lattice,
     lattice_vector_wssd_search,
 )
+from qmcpy.util import ParameterError
 
 ######################################################
 # Helper functions
@@ -89,9 +90,8 @@ class TestLatKron(unittest.TestCase):
             lattice.expected_squared_periodic_discrepancies(8, coord_weights=[1.0])
         with self.assertRaisesRegex(ValueError, "coord_weights"):
             lattice.wssd(8, coord_weights=[1.0])
-        # sample_weights length must match n_max exactly, both too short and too long
-        for bad in (np.ones(7), np.ones(9)):
-            with self.subTest(sample_weights_length=len(bad)), self.assertRaisesRegex(ValueError, "sample_weights"):
+        for bad in (np.ones(7), np.ones(9), np.ones((8, 1)), np.ones((8, 2))):
+            with self.subTest(sample_weights_shape=bad.shape), self.assertRaisesRegex(ValueError, "sample_weights"):
                 lattice.wssd(8, sample_weights=bad)
         with self.assertRaisesRegex(NotImplementedError, "linear order"):
             Lattice(2, randomize=False, order="LINEAR").expected_squared_periodic_discrepancies(8)
@@ -99,6 +99,19 @@ class TestLatKron(unittest.TestCase):
             lattice_vector_wssd_search(3, 3)
         with self.assertRaisesRegex(ValueError, "candidate pool"):  # d_max > CBC pool, once an infinite loop
             lattice_vector_wssd_search(8, 3)
+
+    def test_lat_discrepancy_limits(self):
+        lattice = Lattice(
+            2, randomize=False, generating_vector=np.array([1, 3], dtype=np.uint64), m_max=4
+        )
+        self.assertEqual(lattice.n_limit, 16)
+        self.assertEqual(lattice.expected_squared_periodic_discrepancies(np.int64(16)).shape, (16,))
+        self.assertEqual(np.shape(lattice.wssd(16)), ())
+        for n in (17, 0, -1, 1.5):
+            for method in (lattice.expected_squared_periodic_discrepancies, lattice.wssd):
+                with self.subTest(n=n, method=method.__name__):
+                    with self.assertRaisesRegex(ParameterError, "n_max.*n_limit"):
+                        method(n)
 
     def test_lat_wssd_kernel(self):
         # wssd must forward a custom kernel through to expected_squared_periodic_discrepancies

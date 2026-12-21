@@ -432,7 +432,7 @@ class Lattice(AbstractLDDiscreteDistribution):
         """Returns the expected squared periodic discrepancies for each of the first n_max points of the lattice sequence.
 
         Args:
-            n_max (int): Maximum number of points to calculate the squared periodic discrepancies for.
+            n_max (int): Number of prefixes to evaluate, between 1 and `self.n_limit`.
             coord_weights (Union[None, np.ndarray]): Coordinate weights for the discrepancy calculation. If None, uses weights gamma_j = j^(-2).
             kernel (Union[None, Callable]): Kernel function for the discrepancy calculation. If None, uses the second bernoulli polynomial.
         
@@ -441,6 +441,8 @@ class Lattice(AbstractLDDiscreteDistribution):
                 Shape `(n_max,)` for one generating vector or `(g, n_max)` for `g` vectors.
         """
 
+        if not isinstance(n_max, (int, np.integer)) or not 1 <= n_max <= self.n_limit:
+            raise ParameterError(f"n_max must be an integer between 1 and n_limit ({self.n_limit})")
         if coord_weights is not None and len(coord_weights) < self.d:
             raise ValueError("Length of coord_weights must be greater than or equal to the dimension of the lattice")
         if coord_weights is None:
@@ -457,7 +459,7 @@ class Lattice(AbstractLDDiscreteDistribution):
         
         # generate the vdc points without any random shift
         r_x = np.uint64(self.gen_vec.shape[0])
-        m = int(np.ceil(np.log2(n_max)))
+        m = (int(n_max) - 1).bit_length()
         n = np.uint64(2**m)
         d = np.uint64(self.d)
         n_start = np.uint64(0)
@@ -486,9 +488,9 @@ class Lattice(AbstractLDDiscreteDistribution):
         """Returns the weighted sum of the expected squared periodic discrepancies for the first n_max points of the lattice sequence.
 
         Args:
-            n_max (int): Number of points to calculate the weighted squared periodic discrepancy for.
+            n_max (int): Number of prefixes to evaluate, between 1 and `self.n_limit`.
             coord_weights (Union[None, np.ndarray]): Coordinate weights for the discrepancy calculation. If None, uses weights gamma_j = j^(-2).
-            sample_weights (Union[None, np.ndarray]): Sample weights for the weighted squared periodic discrepancy calculation. If None, uses weights w_n = n. Note that the time cost may be higher for other sample weights.
+            sample_weights (Union[None, np.ndarray]): One weight per prefix, shape `(n_max,)`. If None, uses weights w_n = n.
             kernel (Union[None, Callable]): Kernel function for the discrepancy calculation. If None, uses the second bernoulli polynomial.
 
         Returns:
@@ -499,10 +501,12 @@ class Lattice(AbstractLDDiscreteDistribution):
             raise ValueError("Length of coord_weights must be greater than or equal to the dimension of the lattice")
         if coord_weights is not None:
             coord_weights = coord_weights[:self.d]
-        if sample_weights is not None and len(sample_weights) != n_max:
-            raise ValueError("Length of sample_weights must equal n_max")
-        if sample_weights is None:
-            sample_weights = np.arange(1, n_max + 1, dtype=np.float64)
+        if sample_weights is not None:
+            sample_weights = np.asarray(sample_weights)
+            if sample_weights.shape != (n_max,):
+                raise ValueError(f"sample_weights must have shape ({n_max},)")
 
         discs = self.expected_squared_periodic_discrepancies(n_max, coord_weights=coord_weights, kernel=kernel)
+        if sample_weights is None:
+            sample_weights = np.arange(1, int(n_max) + 1, dtype=np.float64)
         return discs @ sample_weights

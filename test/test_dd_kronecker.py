@@ -230,6 +230,28 @@ class TestKroneckerDiscrepancy(unittest.TestCase):
         discrep = Kronecker(3, seed=7, randomize=False).periodic_discrepancy(n)
         self.assertEqual(discrep.shape, (n,))
 
+    def test_custom_discrepancy_preserves_shared_vector_replications(self):
+        n = 7
+        vector = np.array([0.25, 0.5])
+        weights = np.arange(1, n + 1)
+        unshifted = Kronecker(2, generating_vector=vector, randomize=False)
+        expected = self._pairwise_definition(unshifted, n)
+
+        for replications in (None, 1, 2):
+            with self.subTest(replications=replications):
+                dd = Kronecker(2, generating_vector=vector, replications=replications, seed=7)
+
+                def kernel(points, gamma):
+                    shape = (n, 2) if replications is None else (replications, n, 2)
+                    self.assertEqual(points.shape, shape)
+                    points -= 0.5
+                    return np.prod(1 + (points**2 - 1 / 12) * gamma, axis=-1)
+
+                squared = expected if replications is None else np.tile(expected, (replications, 1))
+                k_tilde = (kernel, 1)
+                npt.assert_allclose(dd.periodic_discrepancy(n, k_tilde)**2, squared, atol=1e-12)
+                npt.assert_allclose(dd.wssd_discrepancy(n, weights, k_tilde), squared @ weights, atol=1e-12)
+
     def test_unshifted_squared_discrepancy_is_nonnegative(self):
         for d in [1, 2, 3, 5]:
             dd = Kronecker(d, seed=7, randomize=False)
@@ -270,6 +292,16 @@ class TestKroneckerDiscrepancy(unittest.TestCase):
             dd.wssd_discrepancy(n, weights),
             np.sum(weights * dd.periodic_discrepancy(n) ** 2, axis=-1),
         )
+
+    def test_wssd_discrepancy_requires_one_weight_per_prefix(self):
+        dd = Kronecker(2, seed=7)
+        n = 7
+        for weights in (1., np.ones(1), np.ones(n - 1), np.ones(n + 1), np.ones((n, 1)), np.ones((1, n))):
+            with self.subTest(shape=np.shape(weights)):
+                with self.assertRaisesRegex(ValueError, "sample_weights"):
+                    dd.wssd_discrepancy(n, sample_weights=weights)
+        with self.assertWarns(DeprecationWarning), self.assertRaisesRegex(ValueError, "sample_weights"):
+            dd.wssd_discrepancy(n, weights=np.ones(1))
 
     def test_squared_discrepancy_matches_direct_double_sum(self):
         dd = Kronecker(2, seed=7)
