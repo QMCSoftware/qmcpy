@@ -875,7 +875,7 @@ format:
 	@echo "> refresh_notebooks_changed"
 	@$(MAKE) refresh_notebooks_changed RUN=$(if $(filter 1,$(REFRESH)),1,0)
 	@echo
-	@echo "> check_links"
+ 	@echo "> check_links"
 	@$(MAKE) check_links
 	@echo
 	@echo "make format: done. Review changes with 'git diff'."
@@ -977,14 +977,14 @@ strip_notebook_execution_metadata:
 # Static checks run first (seconds) so a doc mistake fails fast before paying
 # for the slower test suite below.
 prepush:
-	@time $(MAKE) check_format
+	@$(MAKE) check_format
 	@echo
 	@echo "$(RULE)"
 	@echo "make prepush: enforcing on changed notebooks and references"
 	@echo "$(RULE)"
-	@time $(MAKE) check_notebook_execution_changed STRICT=--strict
-	@time $(MAKE) check_ref_style_changed STRICT=--strict
-	@time $(MAKE) check
-	@time $(MAKE) tests_fast
+	@$(MAKE) check_notebook_execution_changed STRICT=--strict
+	@$(MAKE) check_ref_style_changed STRICT=--strict
+	@$(MAKE) check
+	@$(MAKE) tests_fast
 	@echo
 	@echo "make prepush: done, nothing blocking found. Safe to push."
