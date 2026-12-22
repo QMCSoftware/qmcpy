@@ -183,6 +183,8 @@ Unit tests live flat in `test/`, named `test_<area>_<topic>.py` where `<area>` i
 
 ## Documentation
 
+`make format` ends with `make check_links`, which rebuilds the UML diagrams and documentation site and checks internal links and anchors. This step requires [Graphviz](https://graphviz.org/download/) on `PATH` (verify with `dot -V`). Neither `make check` nor `make prepush` runs it.
+
 ### Ensure `pyreverse` Is On Your PATH
 
 `pyreverse` must be available as a command-line tool. If it is not, verify your PATH as below.
