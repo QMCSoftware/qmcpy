@@ -1,12 +1,76 @@
 import torch
 from torch import nn
-from torch_geometric.nn import MessagePassing, InstanceNorm, radius_graph
+from torch_geometric.nn import MessagePassing, InstanceNorm
+
+try:
+    from torch_geometric.nn import radius_graph as _tg_radius_graph
+except ImportError:
+    _tg_radius_graph = None
 
 from .utils import (
     L2star, L2ctr, L2ext, L2per, L2sym, L2mix,
     L2star_weighted, L2ctr_weighted, L2sym_weighted, L2per_weighted,
     L2ext_weighted, L2mix_weighted,
 )
+
+
+_MAX_RADIUS_NEIGHBORS = 32
+_RADIUS_SEARCH_BLOCK_SIZE = 256
+
+
+def radius_graph(x, r, batch=None, loop=False):
+    """Build source-to-target radius edges with up to 32 neighbors per target.
+
+    Prefer PyG's compiled operator. When it is unavailable, use the nearest
+    points inside the radius in the same batch, breaking ties by input order.
+    """
+    if _tg_radius_graph is not None:
+        try:
+            return _tg_radius_graph(
+                x, r=r, batch=batch, loop=loop, max_num_neighbors=_MAX_RADIUS_NEIGHBORS
+            )
+        except (ImportError, AttributeError, NotImplementedError, OSError):
+            pass
+        except RuntimeError as error:
+            # Some builds report a missing registered operator as a runtime error.
+            message = str(error)
+            if "pyg::radius" not in message and "torch_cluster::radius" not in message:
+                raise
+    return _fallback_radius_graph(x, r, batch, loop)
+
+
+@torch.no_grad()
+def _fallback_radius_graph(x, radius, batch, loop):
+    nodes = torch.arange(len(x), device=x.device)
+    if len(nodes) == 0:
+        return nodes.reshape(2, 0)
+
+    edges = []
+    # Limit the temporary distance and sorting matrices to a block of targets.
+    for targets in nodes.split(_RADIUS_SEARCH_BLOCK_SIZE):
+        distances = torch.cdist(
+            x[targets], x, compute_mode="donot_use_mm_for_euclid_dist"
+        )
+        eligible = distances < radius
+        if batch is not None:
+            eligible &= batch[targets, None] == batch[None, :]
+        distances.masked_fill_(~eligible, torch.inf)
+
+        rows = torch.arange(len(targets), device=x.device)
+        if loop:
+            # Keep the self edge within the cap even if other points coincide.
+            self_distances = distances[rows, targets]
+            distances[rows, targets] = self_distances.masked_fill(
+                eligible[rows, targets], -1.0
+            )
+        else:
+            distances[rows, targets] = torch.inf
+
+        sources = distances.argsort(dim=1, stable=True)[:, :_MAX_RADIUS_NEIGHBORS]
+        keep = distances.gather(1, sources).isfinite()
+        edges.append(torch.stack((sources[keep], targets[:, None].expand_as(sources)[keep])))
+
+    return torch.cat(edges, dim=1)
 
 
 class MPNN_layer(MessagePassing):
