@@ -5,6 +5,7 @@ import unittest
 from contextlib import ExitStack, redirect_stdout
 from io import StringIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
@@ -164,6 +165,39 @@ class TestArgonneDocker(unittest.TestCase):
         self.assertEqual(len(set(cidfiles)), 3)
         self.model.assert_not_called()
 
+    def test_interrupted_cidfile_directory_cleanup_stops_container_before_rerun(self):
+        container_id = "a" * 64
+        interruption = KeyboardInterrupt()
+
+        class InterruptedDirectory(TemporaryDirectory):
+            def __exit__(self, *args):
+                super().__exit__(*args)
+                raise interruption
+
+        def launch(command, *, text):
+            self.assertEqual(command[:2], ["docker", "run"])
+            self.assertTrue(text)
+            cidfile = Path(command[command.index("--cidfile") + 1])
+            cidfile.write_text(container_id, encoding="ascii")
+            return container_id + "\n"
+
+        self.docker_output.side_effect = launch
+        with patch("umbridge_util.TemporaryDirectory", InterruptedDirectory):
+            with self.assertRaises(KeyboardInterrupt) as error:
+                exec(self.setup_cell, self.namespace)
+        self.assertIs(error.exception, interruption)
+        self.docker_run.assert_called_once_with(
+            ["docker", "stop", container_id], check=True, stdout=subprocess.DEVNULL
+        )
+        self.assertIsNone(self.namespace["beam_server"].container_id)
+        self.model.assert_not_called()
+
+        self.docker_output.side_effect = ["replacement", "127.0.0.1:5002"]
+        exec(self.setup_cell, self.namespace)
+        self.docker_run.assert_called_once()
+        self.model.assert_called_once_with("http://127.0.0.1:5002", "forward")
+        self.assertEqual(self.namespace["beam_server"].container_id, "replacement")
+
     def test_interrupted_launch_preserves_id_when_removal_fails(self):
         container_id = "b" * 64
         interruption = KeyboardInterrupt()
@@ -179,13 +213,26 @@ class TestArgonneDocker(unittest.TestCase):
             raise AssertionError(command)
 
         self.docker_output.side_effect = interrupt_launch
-        self.docker_run.side_effect = remove_error
+        self.docker_run.side_effect = [remove_error, None]
         with self.assertRaises(KeyboardInterrupt) as error:
             self.server.start("image", 4243)
         self.assertIs(error.exception, interruption)
         self.assertIs(error.exception.__cause__, remove_error)
         self.assertEqual(self.server.container_id, container_id)
         self.assertTrue(self.server._remove_on_stop)
+
+        self.docker_output.side_effect = ["replacement", "127.0.0.1:5002"]
+        self.server.start("image", 4243)
+        self.assertEqual(
+            self.docker_run.call_args_list,
+            [call(
+                ["docker", "rm", "--force", "--volumes", container_id],
+                check=True,
+                stdout=subprocess.DEVNULL,
+            )] * 2,
+        )
+        self.model.assert_called_once_with("http://127.0.0.1:5002", "forward")
+        self.assertEqual(self.server.container_id, "replacement")
 
     def test_failed_port_lookup_removes_the_new_container(self):
         self.docker_output.side_effect = [
@@ -263,6 +310,7 @@ class TestArgonneDocker(unittest.TestCase):
             for cid in ("bad", "a", "b")
         ]
         for name, port in (
+            ("Argonne_2023_Talk_Figures", 4243),
             ("umbridge", 4243),
             ("MCQMC2022_Article_Figures", 4243),
             ("Purdue_Talk_Figures", 4243),
