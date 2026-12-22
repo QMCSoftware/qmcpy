@@ -70,7 +70,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           # Keep push coverage unless a mergeable PR covers this exact branch tip.
-          if [[ "$EVENT_NAME" == push && "$GITHUB_REF_TYPE" == branch && "$REF_NAME" != develop && "$REF_NAME" != master ]] &&
+          if [[ "$EVENT_NAME" == push && "$GITHUB_REF_TYPE" == branch ]] &&
              gh pr list --repo "$GITHUB_REPOSITORY" --head "$REF_NAME" --json headRefOid,baseRefName,isCrossRepository,mergeable \
                --jq '.[] | select(.isCrossRepository == false and .mergeable == "MERGEABLE" and
                                   (.baseRefName == "develop" or .baseRefName == "master")) | .headRefOid' |
