@@ -63,38 +63,38 @@ class DockerServer:
     def start(self, image: str, port: int) -> "PooledHTTPModel":
         """Replace the container and connect to its forward model on a free local port."""
         self.stop()
-        with TemporaryDirectory(prefix="qmcpy-umbridge-") as directory:
-            cidfile = Path(directory) / "container.cid"
-            try:
-                self.container_id = subprocess.check_output(
-                    [
-                        self.docker,
-                        "run",
-                        "--rm",
-                        "-d",
-                        "--cidfile",
-                        str(cidfile),
-                        "-p",
-                        f"127.0.0.1::{port}",
-                        image,
-                    ],
-                    text=True,
-                ).strip()
-            except BaseException as failure:
-                # Docker records the ID before starting the container. Stdout
-                # may be lost if the kernel interrupts the detached launch.
-                try:
-                    container_id = cidfile.read_text(encoding="ascii").strip()
-                    if re.fullmatch(r"[0-9a-f]{64}", container_id):
-                        self.container_id = container_id
-                        self._remove_on_stop = True
-                except FileNotFoundError:
-                    pass
-                except (OSError, UnicodeError) as cid_error:
-                    raise failure from cid_error
-                self._stop_after_failure(failure)
-                raise
         try:
+            with TemporaryDirectory(prefix="qmcpy-umbridge-") as directory:
+                cidfile = Path(directory) / "container.cid"
+                try:
+                    self.container_id = subprocess.check_output(
+                        [
+                            self.docker,
+                            "run",
+                            "--rm",
+                            "-d",
+                            "--cidfile",
+                            str(cidfile),
+                            "-p",
+                            f"127.0.0.1::{port}",
+                            image,
+                        ],
+                        text=True,
+                    ).strip()
+                except BaseException as failure:
+                    # Docker records the ID before starting the container. Stdout
+                    # may be lost if the kernel interrupts the detached launch.
+                    try:
+                        container_id = cidfile.read_text(encoding="ascii").strip()
+                        if re.fullmatch(r"[0-9a-f]{64}", container_id):
+                            self.container_id = container_id
+                            self._remove_on_stop = True
+                    except FileNotFoundError:
+                        # The launch can fail before Docker records an ID.
+                        pass
+                    except (OSError, UnicodeError) as cid_error:
+                        raise failure from cid_error
+                    raise
             address = subprocess.check_output(
                 [self.docker, "port", self.container_id, f"{port}/tcp"], text=True
             ).strip()
