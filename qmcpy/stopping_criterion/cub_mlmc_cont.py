@@ -1,4 +1,7 @@
+from typing import Union
 from .abstract_cub_mlmc import AbstractCubMLMC
+from ..integrand.abstract_integrand import AbstractIntegrand
+from ..util.data import Data
 import copy
 from ..discrete_distribution import IIDStdUniform
 from ..discrete_distribution.abstract_discrete_distribution import (
@@ -7,16 +10,12 @@ from ..discrete_distribution.abstract_discrete_distribution import (
 from ..integrand import FinancialOption
 from ..util import MaxSamplesWarning, ParameterError, MaxLevelsWarning
 import numpy as np
-from scipy.stats import norm
+from scipy.special import ndtri
 from time import time
 import warnings
 
 
 class CubMLMCCont(AbstractCubMLMC):
-    _RESUME_REQUIRED_FIELDS = (
-        "levels", "n_level", "sum_level", "diff_n_level", "cost_level", "level_integrands"
-    )
-
     r"""
     Multilevel IID Monte Carlo stopping criterion with continuation.
 
@@ -26,16 +25,16 @@ class CubMLMCCont(AbstractCubMLMC):
         >>> solution,data = sc.integrate()
         >>> data
         Data (Data)
-            solution        1.771
-            n_total         2291120
+            solution        1.780
+            n_total         2766187
             levels          3
-            n_level         [1094715  222428   79666     912     256]
-            mean_level      [1.71  0.048 0.012]
-            var_level       [21.826  1.768  0.453]
+            n_level         [2173209  436681  156297]
+            mean_level      [1.714 0.053 0.013]
+            var_level       [21.797  1.763  0.452]
             cost_per_sample [2. 4. 8.]
-            alpha           1.970
-            beta            1.965
-            gamma           1.000
+            alpha           2.035
+            beta            1.963
+            gamma           ...
             time_integrate  ...
         CubMLMCCont (AbstractStoppingCriterion)
             rmse_tol        0.006
@@ -45,7 +44,7 @@ class CubMLMCCont(AbstractCubMLMC):
             n_tols          10
             inflate         1.668
             theta_init      2^(-1)
-            theta           0.010
+            theta           2^(-1)
         FinancialOption (AbstractIntegrand)
             option          ASIAN
             call_put        CALL
@@ -69,33 +68,39 @@ class CubMLMCCont(AbstractCubMLMC):
 
     **References:**
 
-    1. [https://github.com/PieterjanRobbe/MultilevelEstimators.jl](https://github.com/PieterjanRobbe/MultilevelEstimators.jl).
+    [1] P. Robbe, "MultilevelEstimators.jl," Julia software, 2016. [Online]. Available: [https://github.com/PieterjanRobbe/MultilevelEstimators.jl](https://github.com/PieterjanRobbe/MultilevelEstimators.jl)
     """
+
+    _RESUME_REQUIRED_FIELDS = (
+        "levels", "n_level", "sum_level", "diff_n_level", "cost_level", "level_integrands"
+    )
 
     def __init__(
         self,
-        integrand,
-        abs_tol=0.05,
-        rmse_tol=None,
-        n_init=256,
-        n_limit=1e10,
-        inflate=100 ** (1 / 9),
-        alpha=0.01,
-        levels_min=2,
-        levels_max=10,
-        n_tols=10,
-        theta_init=0.5,
-    ):
-        r"""
+        integrand: AbstractIntegrand,
+        abs_tol: Union[float, np.ndarray] = 0.05,
+        rmse_tol: Union[None, np.ndarray] = None,
+        n_init: int = 256,
+        n_limit: int = 10**10,
+        inflate: float = 100 ** (1 / 9),
+        alpha: Union[float, np.ndarray] = 0.01,
+        levels_min: int = 2,
+        levels_max: int = 10,
+        n_tols: int = 10,
+        theta_init: float = 0.5,
+    ) -> None:
+        r"""Initialize a CubMLMCCont stopping criterion.
+
         Args:
             integrand (AbstractIntegrand): The integrand.
-            abs_tol (np.ndarray): Absolute error tolerance.
-            rmse_tol (np.ndarray): Root mean squared error tolerance.
-                If supplied, then absolute tolerance and alpha are ignored in favor of the rmse tolerance.
+            abs_tol (Union[float, np.ndarray]): Absolute error tolerance.
+            rmse_tol (Union[None, np.ndarray]): Root mean squared error tolerance. If
+                supplied, then absolute tolerance and alpha are ignored in
+                favor of the rmse tolerance.
             n_init (int): Initial number of samples.
             n_limit (int): Maximum number of samples.
             inflate (float): Coarser tolerance multiplication factor $\geq 1$.
-            alpha (np.ndarray): Uncertainty level in $(0,1)$.
+            alpha (Union[float, np.ndarray]): Uncertainty level in $(0,1)$.
             levels_min (int): Minimum level of refinement $\geq 2$.
             levels_max (int): Maximum level of refinement $\geq$ `levels_min`.
             n_tols (int): Number of coarser tolerances to run.
@@ -121,7 +126,7 @@ class CubMLMCCont(AbstractCubMLMC):
         if rmse_tol:
             self.target_rmse_tol = float(rmse_tol)
         else:  # use absolute tolerance
-            self.target_rmse_tol = float(abs_tol) / norm.ppf(1 - alpha / 2)
+            self.target_rmse_tol = float(abs_tol) / ndtri(1 - alpha / 2)
         self.rmse_tol = self.target_rmse_tol  # user-facing attribute; never mutated after __init__
         self.n_init = n_init
         self.n_limit = n_limit
@@ -140,8 +145,10 @@ class CubMLMCCont(AbstractCubMLMC):
         self._active_trace = None
         self.alpha = alpha
         self.inflate = inflate
-        assert self.inflate >= 1
-        assert 0 < self.alpha < 1
+        if not (self.inflate >= 1):
+            raise AssertionError
+        if not (0 < self.alpha < 1):
+            raise AssertionError
         super(CubMLMCCont, self).__init__(
             allowed_distribs=[AbstractIIDDiscreteDistribution],
             allow_vectorized_integrals=False,
@@ -161,21 +168,23 @@ class CubMLMCCont(AbstractCubMLMC):
             return False
         return hasattr(data, "level_diffs") and len(data.level_diffs) == len(data.n_level)
 
-    def integrate(self, resume=None) -> tuple:
+    def integrate(self, resume: Union[None, Data] = None) -> tuple:
         """Run (or continue) the continuation-MLMC integration.
 
         Args:
-            resume (Data, optional): Checkpoint returned by a previous
-                ``integrate()`` call.  The new tolerance may be tighter *or*
-                looser than the one used when the checkpoint was created.
-                With a tighter tolerance the algorithm picks up the tolerance
-                ladder from ``max(checkpoint_rmse_tol, target_rmse_tol)`` and
-                continues down to ``target_rmse_tol``.  With a looser tolerance
-                the first step immediately converges on the existing samples
-                and no additional ladder steps are needed.
+            resume (Union[None, Data]): Checkpoint returned by a previous ``integrate()``
+                call.  The new tolerance may be tighter *or* looser than the
+                one used when the checkpoint was created. With a tighter
+                tolerance the algorithm picks up the tolerance ladder from
+                ``max(checkpoint_rmse_tol, target_rmse_tol)`` and continues
+                down to ``target_rmse_tol``.  With a looser tolerance the first
+                step immediately converges on the existing samples and no
+                additional ladder steps are needed.
 
         Returns:
-            tuple: ``(solution, data)``.
+            tuple: ``(solution, data)``. History uses the stage RMSE tolerance or the saved tolerance on resume.
+                ``data.rmse_estimate`` is the continuation statistic
+                ``sqrt((1-theta)*V + theta*B**2)`` for estimated sampling variance V and bias B.
         """
         self._active_t_start = t_start = time()
         self._active_trace = trace = self._make_trace_logger()
@@ -194,11 +203,6 @@ class CubMLMCCont(AbstractCubMLMC):
                 checkpoint = self._prepare_resume_data(
                     resume, self._validate_resume, self._restore_resume_state
                 )
-                step_tol = max(
-                    getattr(checkpoint, "rmse_tol", self.target_rmse_tol),
-                    self.target_rmse_tol,
-                )
-                checkpoint.rmse_tol = step_tol
                 if replay_iter_count is not None:
                     checkpoint._iter_count = replay_iter_count
                 self._set_elapsed_time(checkpoint, 0.0, resume_provenance=resume_provenance)
@@ -210,7 +214,6 @@ class CubMLMCCont(AbstractCubMLMC):
                     data._iter_count = trace.iter_count
             elif data is not None:
                 step_tol = max(getattr(data, 'rmse_tol', self.target_rmse_tol), self.target_rmse_tol)
-                data.rmse_tol = step_tol
                 if step_tol <= self.target_rmse_tol:
                     # Same or looser tolerance: check convergence at target_tol
                     self._integrate(
@@ -261,9 +264,11 @@ class CubMLMCCont(AbstractCubMLMC):
             ).sum()
 
     def _replay_resume_exactly(self, checkpoint, t_start=None, resume_provenance=None):
-        """Ensure iteration number in `replay_iter_count` same in LOOSE-last and RESUMED-first iterations, 
-            by simply saving `level_rep_sums` and `level_n_increments`."""
-        shadow_trace = self._active_trace = None
+        """Ensure iteration number in `replay_iter_count` same in LOOSE-last
+        and RESUMED-first iterations, by simply saving `level_rep_sums` and
+        `level_n_increments`.
+        """
+        shadow_trace, self._active_trace = self._active_trace, None
         try:
             shadow = self._construct_data()
             shadow.level_integrands = list(checkpoint.level_integrands)
@@ -336,20 +341,21 @@ class CubMLMCCont(AbstractCubMLMC):
         trace = getattr(self, "_active_trace", None) if trace is None else trace
         update_data_fn = self._update_data if update_data_fn is None else update_data_fn
         self.theta = self.theta_init
+        data.rmse_tol = step_tol
         if not skip_level_reset:
             data.levels = int(self.levels_min)
         update_data_fn(data)  # Take warm-up samples if none have been taken so far
         warmup_drew = data.diff_n_level.sum() > 0
         self._update_trace_solution(data)
+        if warmup_drew:
+            data.rmse_estimate = self._rmse(data)
         if trace is not None and warmup_drew:
-            data.rmse_tol = step_tol
             if t_start is not None:
                 self._set_elapsed_time(
                     data, time() - t_start, resume_provenance=resume_provenance
                 )
             trace.iteration(data, step_value=int(data.levels + 1))
         if record_snapshots and warmup_drew:
-            data.rmse_tol = step_tol
             if t_start is not None:
                 self._set_elapsed_time(
                     data, time() - t_start, resume_provenance=resume_provenance
@@ -365,15 +371,14 @@ class CubMLMCCont(AbstractCubMLMC):
                 data.diff_n_level = np.hstack((data.diff_n_level, self.n_init))
                 update_data_fn(data)
                 self._update_trace_solution(data)
+                data.rmse_estimate = self._rmse(data)
                 if trace is not None:
-                    data.rmse_tol = step_tol
                     if t_start is not None:
                         self._set_elapsed_time(
                             data, time() - t_start, resume_provenance=resume_provenance
                         )
                     trace.iteration(data, step_value=int(data.levels + 1))
                 if record_snapshots:
-                    data.rmse_tol = step_tol
                     if t_start is not None:
                         self._set_elapsed_time(
                             data, time() - t_start, resume_provenance=resume_provenance
@@ -394,7 +399,8 @@ class CubMLMCCont(AbstractCubMLMC):
             )
 
             # Check if over sample budget
-            if (data.n_total + data.diff_n_level.sum()) > self.n_limit:
+            over_budget = data.n_total + data.diff_n_level.sum() > self.n_limit
+            if over_budget:
                 warning_s = """
                 Already generated %d samples.
                 Trying to generate %d new samples, which would exceed n_limit = %d.
@@ -405,20 +411,19 @@ class CubMLMCCont(AbstractCubMLMC):
                     int(self.n_limit),
                 )
                 warnings.warn(warning_s, MaxSamplesWarning)
-                break
+            else:
+                update_data_fn(data)
 
-            # Take additional samples
-            update_data_fn(data)
+            # Log the stage even if no new batch fits.
             self._update_trace_solution(data)
+            data.rmse_estimate = self._rmse(data)
             if trace is not None:
-                data.rmse_tol = step_tol
                 if t_start is not None:
                     self._set_elapsed_time(
                         data, time() - t_start, resume_provenance=resume_provenance
                     )
                 trace.iteration(data, step_value=int(data.levels + 1))
             if record_snapshots:
-                data.rmse_tol = step_tol
                 if t_start is not None:
                     self._set_elapsed_time(
                         data, time() - t_start, resume_provenance=resume_provenance
@@ -426,7 +431,9 @@ class CubMLMCCont(AbstractCubMLMC):
                 snapshots.append(copy.deepcopy(data))
 
             # Check for convergence
-            converged = self._rmse(data) < step_tol
+            if over_budget:
+                break
+            converged = data.rmse_estimate < step_tol
             if not converged:
                 if data.levels == self.levels_max:
                     warnings.warn(
@@ -455,7 +462,6 @@ class CubMLMCCont(AbstractCubMLMC):
         return np.sqrt(self._mse(data))
 
     def _mse(self, data):
-        # Returns an estimate for the mean square error
         return (1 - self.theta) * self._varest(data) + self.theta * self._bias(
             data, data.levels
         ) ** 2
@@ -472,4 +478,4 @@ class CubMLMCCont(AbstractCubMLMC):
         y = np.log2(abs(mean_level[level - 1 : level + 1]))
         x = np.linalg.lstsq(A, y, rcond=None)[0]
         alpha = max(0.5, -x[0])
-        return 2 ** (x[1] + (level + 1) * x[0]) / (2**alpha - 1)
+        return 2 ** (x[1] + level * x[0]) / (2**alpha - 1)

@@ -1,4 +1,5 @@
-from .abstract_true_measure import AbstractTrueMeasure
+from typing import Union
+from .abstract_true_measure import AbstractTrueMeasure, _clip_unit_interval
 from ..util import DimensionError, ParameterError
 from ..discrete_distribution.abstract_discrete_distribution import (
     AbstractDiscreteDistribution,
@@ -7,6 +8,7 @@ from ..discrete_distribution import DigitalNetB2
 
 import numpy as np
 import scipy.stats
+from scipy.special import ndtri
 import warnings
 
 
@@ -60,12 +62,11 @@ def _custom_univariate_sanity_issues(dist, n_grid=64):
 
 
 class _MVNAdapter:
-    """
-    Small adapter that turns a SciPy multivariate normal like object into
+    r"""Small adapter that turns a SciPy multivariate normal like object into
     something with a simple ``transform(u)`` interface.
 
     Idea:
-      1. Start from u in (0,1)^d.
+      1. Start from $u \in (0,1)^d$.
       2. Map to standard normals z via ``norm.ppf``.
       3. Apply Cholesky to inject the correlation structure.
     """
@@ -97,8 +98,7 @@ class _MVNAdapter:
         self._chol = np.linalg.cholesky(cov)
 
     def transform(self, u):
-        """
-        Take u in (0,1)^d and turn it into correlated normal samples.
+        r"""Take $u \in (0,1)^d$ and turn it into correlated normal samples.
         """
         u = np.asarray(u, dtype=float)
         if u.shape[-1] != self.dim:
@@ -107,11 +107,10 @@ class _MVNAdapter:
             )
 
         # Clip so we never hit exactly 0 or 1 inside norm.ppf.
-        eps = np.finfo(float).eps
-        u_clip = np.clip(u, eps, 1.0 - eps)
+        u_clip = _clip_unit_interval(u)
 
         # Map to i.i.d. standard normals.
-        z = scipy.stats.norm.ppf(u_clip)
+        z = ndtri(u_clip)
 
         # Flatten, apply Cholesky, then reshape back to original shape.
         z_flat = z.reshape(-1, self.dim)
@@ -119,8 +118,7 @@ class _MVNAdapter:
         return x_flat.reshape(z.shape)
 
     def logpdf(self, x):
-        """
-        Forward to the SciPy logpdf, keeping shapes tidy.
+        """Forward to the SciPy logpdf, keeping shapes tidy.
         """
         x = np.asarray(x, dtype=float)
         if x.shape[-1] != self.dim:
@@ -134,17 +132,44 @@ class _MVNAdapter:
 
 
 class SciPyWrapper(AbstractTrueMeasure):
-    r"""
-    True measure that wraps SciPy style distributions.
+    r"""True measure that wraps SciPy style distributions.
 
-    This class keeps the original behavior of SciPyWrapper with
-    independent 1D marginals and adds an optional "joint" mode for
-    dependent distributions.
+    This class keeps the original behavior of SciPyWrapper with independent 1D
+    marginals and adds an optional "joint" mode for dependent distributions.
 
     Examples:
+        A single frozen distribution is broadcast across coordinates:
+
+        >>> import numpy as np
+        >>> import scipy.stats as stats
+        >>> uniform = stats.uniform(loc=1, scale=2)
+        >>> tm_uniform = SciPyWrapper(DigitalNetB2(2, seed=7), uniform)
+        >>> samples = tm_uniform(4)
+        >>> np.round(samples, 7)
+        array([[2.4432471, 2.82991  ],
+               [1.3269111, 1.8592971],
+               [2.9735251, 1.0687277],
+               [1.8591331, 2.1175268]])
+
+        With independent replications:
+
+        >>> tm_rep = SciPyWrapper(
+        ...     DigitalNetB2(2, seed=7, replications=2), uniform,
+        ... )
+        >>> samples = tm_rep(4)
+        >>> np.round(samples, 7)
+        array([[[2.2430875, 2.3910377],
+                [1.1130705, 1.4202436],
+                [2.7128095, 1.6326878],
+                [1.5808484, 2.6815461]],
+        <BLANKLINE>
+               [[1.1581018, 1.523123 ],
+                [2.5518115, 2.4480553],
+                [1.8520442, 2.8815606],
+                [2.4966629, 1.0896807]]])
+
         Independent marginals from ``scipy.stats``:
 
-        >>> import scipy.stats as stats
         >>> tm = SciPyWrapper(
         ...     sampler=DigitalNetB2(3, seed=7),
         ...     scipy_distribs=[
@@ -152,6 +177,9 @@ class SciPyWrapper(AbstractTrueMeasure):
         ...         stats.norm(loc=0, scale=1),
         ...         stats.gamma(a=5, loc=0, scale=2)])
         >>> x = tm(2)
+        >>> np.round(x, 7)
+        array([[ 2.2653505,  0.8401944, 11.4581   ],
+               [ 1.3794988, -0.5395231,  9.3339231]])
         >>> x.shape
         (2, 3)
 
@@ -161,9 +189,10 @@ class SciPyWrapper(AbstractTrueMeasure):
         ...     mean=[0.0, 0.0],
         ...     cov=[[1.0, 0.8], [0.8, 1.0]])
         >>> tm_joint = SciPyWrapper(DigitalNetB2(2, seed=7), mvn)
-        >>> tm_joint(2).shape
-        (2, 2)
-
+        >>> samples = tm_joint(2)
+        >>> np.round(samples, 7)
+        array([[ 0.5876714,  1.2932859],
+               [-0.9803547, -0.8906451]])
 
         2D Student t distribution (independent marginals):
 
@@ -176,27 +205,32 @@ class SciPyWrapper(AbstractTrueMeasure):
         ...     ],
         ... )
         >>> xs = true_measure(4)
+        >>> np.round(xs, 7)
+        array([[-0.1971337,  0.0560871],
+               [ 0.0677465,  3.1342917],
+               [-0.9440852,  1.5383792],
+               [ 1.2039354, -1.9919283]])
         >>> xs.shape
         (4, 2)
     """
 
-    def __init__(self, sampler, scipy_distribs):
-        """
-        Parameters
-        ----------
-        sampler : AbstractDiscreteDistribution
-            Low discrepancy or iid sampler in dimension d, living on [0,1)^d.
-        scipy_distribs :
-            One of the following:
+    def __init__(self, sampler: AbstractDiscreteDistribution, scipy_distribs: Union[scipy.stats._distn_infrastructure.rv_continuous_frozen, list, object]) -> None:
+        r"""Wrap one or more SciPy distributions as a QMCPy true measure.
 
-            - A single SciPy 1D continuous frozen distribution.
-            - A list of such frozen distributions (independent marginals).
-            - A custom 1D distribution object with ``ppf`` and ``pdf`` or
-              ``logpdf`` methods.
-            - A joint object with:
-                * ``transform(u)`` method
-                * optional ``logpdf(x)`` method
-                * ``dim`` or ``dimension`` attribute (otherwise ``sampler.d``).
+        Args:
+            sampler (AbstractDiscreteDistribution): Low discrepancy or iid
+                sampler in dimension d, living on $[0,1)^d$.
+            scipy_distribs (Union[scipy.stats._distn_infrastructure.rv_continuous_frozen, list, object]): One
+                of the following:
+
+                - A single SciPy 1D continuous frozen distribution.
+                - A list of such frozen distributions (independent marginals).
+                - A custom 1D distribution object with ``ppf`` and ``pdf`` or
+                  ``logpdf`` methods.
+                - A joint object with:
+                    * ``transform(u)`` method
+                    * optional ``logpdf(x)`` method
+                    * ``dim`` or ``dimension`` attribute (otherwise ``sampler.d``).
         """
         self.domain = np.array([[0.0, 1.0]])
 
@@ -234,8 +268,7 @@ class SciPyWrapper(AbstractTrueMeasure):
     # ------------------------------------------------------------------
 
     def _looks_like_joint(self, obj):
-        """
-        Heuristic check to decide if the user passed a joint distribution.
+        """Heuristic check to decide if the user passed a joint distribution.
 
         We treat it as "joint" if:
           - it already has a ``transform(u)`` method, or
@@ -257,8 +290,7 @@ class SciPyWrapper(AbstractTrueMeasure):
         return False
 
     def _setup_joint(self, joint_obj):
-        """
-        Configure the wrapper in "joint" mode.
+        """Configure the wrapper in "joint" mode.
 
         Either:
           - wrap a SciPy style multivariate normal in _MVNAdapter, or
@@ -308,11 +340,10 @@ class SciPyWrapper(AbstractTrueMeasure):
         self.range = np.tile(np.array([-np.inf, np.inf]), (self.d, 1))
 
     def _setup_marginals(self, scipy_distribs):
-        """
-        Configure the wrapper in "independent marginals" mode.
+        """Configure the wrapper in "independent marginals" mode.
 
-        We accept a single frozen dist or a list, and we also allow
-        user defined 1D distributions that have the right methods.
+        We accept a single frozen dist or a list, and we also allow user
+        defined 1D distributions that have the right methods.
         """
         rv_cont = scipy.stats._distn_infrastructure.rv_continuous_frozen
 
@@ -373,14 +404,14 @@ class SciPyWrapper(AbstractTrueMeasure):
         self.range = np.asarray(ranges)
         self._is_joint = False
 
-        assert len(self.sds) == self.d
+        if not (len(self.sds) == self.d):
+            raise AssertionError
 
     def _sanity_check_univariate(self, dist):
-        """
-        Light sanity check for a custom 1D distribution.
+        """Light sanity check for a custom 1D distribution.
 
-        The goal is not to be perfect, just to catch obvious mistakes and
-        warn the user. We never raise here, only emit warnings.
+        The goal is not to be perfect, just to catch obvious mistakes and warn
+        the user. We never raise here, only emit warnings.
 
         We check on a grid 0.01..0.99 that:
           - ppf is finite and roughly increasing,
@@ -444,25 +475,24 @@ class SciPyWrapper(AbstractTrueMeasure):
     # ------------------------------------------------------------------
 
     def _transform(self, x):
-        """
-        Map unit cube samples to the physical space.
+        """Map unit cube samples to the physical space.
 
-        For joint mode we delegate to the joint object.
-        For marginal mode we call ``ppf`` dimension wise.
+        For joint mode we delegate to the joint object. For marginal mode we
+        call ``ppf`` dimension wise.
         """
         x = np.asarray(x, dtype=float)
 
         if self._is_joint:
             return self._joint.transform(x)
 
+        x = _clip_unit_interval(x)
         t = np.empty_like(x, dtype=float)
         for j in range(self.d):
             t[..., j] = self.sds[j].ppf(x[..., j])
         return t
 
     def _weight(self, x):
-        """
-        Compute unnormalised density weights.
+        """Compute unnormalised density weights.
 
         - For joint distributions with logpdf we simply exp(logpdf).
         - For joint distributions with no density we return 1.
@@ -501,8 +531,7 @@ class SciPyWrapper(AbstractTrueMeasure):
         return rho
 
     def _spawn(self, sampler, dimension):
-        """
-        Create a child true measure that shares the same distribution
+        """Create a child true measure that shares the same distribution
         configuration but uses a new sampler.
 
         We simply reuse the original ``scipy_distribs`` argument so the

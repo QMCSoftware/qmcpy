@@ -1,24 +1,21 @@
+from typing import Union
 from .abstract_cub_mlqmc import AbstractCubMLQMC
+from ..integrand.abstract_integrand import AbstractIntegrand
 from ..util.data import Data
 import copy
-from ..discrete_distribution import DigitalNetB2, Lattice, Halton
+from ..discrete_distribution import DigitalNetB2
 from ..discrete_distribution.abstract_discrete_distribution import (
     AbstractLDDiscreteDistribution,
 )
 from ..integrand import FinancialOption
-from ..util import MaxSamplesWarning, MaxLevelsWarning, ParameterError
+from ..util import MaxLevelsWarning, ParameterError
 import numpy as np
-from scipy.stats import norm
+from scipy.special import ndtri
 from time import time
 import warnings
 
 
 class CubMLQMC(AbstractCubMLQMC):
-    _RESUME_REQUIRED_FIELDS = (
-        "levels", "n_level", "eval_level", "mean_level_reps", "mean_level",
-        "var_level", "cost_level", "var_cost_ratio_level", "bias_estimate", "level_integrands"
-    )
-
     """
     Multilevel Quasi-Monte Carlo stopping criterion.
 
@@ -28,13 +25,13 @@ class CubMLQMC(AbstractCubMLQMC):
         >>> solution,data = sc.integrate()
         >>> data
         Data (Data)
-            solution        1.784
-            n_total         2359296
-            levels          2^(2)
-            n_level         [32768 16384 16384  8192]
-            mean_level      [1.718 0.051 0.012 0.003]
-            var_level       [7.119e-08 1.409e-07 9.668e-08 1.852e-07]
-            bias_estimate   2.99e-04
+            solution        1.785
+            n_total         4456448
+            levels          5
+            n_level         [65536 32768 16384  8192 16384]
+            mean_level      [1.718e+00 5.058e-02 1.245e-02 3.247e-03 7.981e-04]
+            var_level       [1.169e-08 2.569e-08 9.668e-08 1.852e-07 2.853e-08]
+            bias_estimate   2.60e-04
             time_integrate  ...
         CubMLQMC (AbstractStoppingCriterion)
             rmse_tol        0.001
@@ -70,32 +67,36 @@ class CubMLQMC(AbstractCubMLQMC):
 
     **References:**
 
-    1.  M.B. Giles and B.J. Waterhouse.
-        'Multilevel quasi-Monte Carlo path simulation'.
-        pp.165-181 in Advanced Financial Modelling, in Radon Series on Computational and Applied Mathematics, de Gruyter, 2009.
-        [http://people.maths.ox.ac.uk/~gilesm/files/radon.pdf](http://people.maths.ox.ac.uk/~gilesm/files/radon.pdf).
+    [1] M. B. Giles and B. J. Waterhouse, "Multilevel quasi-Monte Carlo path simulation," in *Advanced Financial Modelling*, Radon Series on Computational and Applied Mathematics. Berlin: de Gruyter, 2009, pp. 165-181. [Online]. Available: [http://people.maths.ox.ac.uk/~gilesm/files/radon.pdf](http://people.maths.ox.ac.uk/~gilesm/files/radon.pdf)
     """
+
+    _RESUME_REQUIRED_FIELDS = (
+        "levels", "n_level", "eval_level", "mean_level_reps", "mean_level",
+        "var_level", "cost_level", "var_cost_ratio_level", "bias_estimate", "level_integrands"
+    )
 
     def __init__(
         self,
-        integrand,
-        abs_tol=0.05,
-        rmse_tol=None,
-        n_init=256,
-        n_limit=1e10,
-        alpha=0.01,
-        levels_min=2,
-        levels_max=10,
-    ):
-        r"""
+        integrand: AbstractIntegrand,
+        abs_tol: Union[float, np.ndarray] = 0.05,
+        rmse_tol: Union[None, np.ndarray] = None,
+        n_init: int = 256,
+        n_limit: int = 10**10,
+        alpha: Union[float, np.ndarray] = 0.01,
+        levels_min: int = 2,
+        levels_max: int = 10,
+    ) -> None:
+        r"""Initialize a CubMLQMC stopping criterion.
+
         Args:
             integrand (AbstractIntegrand): The integrand.
-            abs_tol (np.ndarray): Absolute error tolerance.
-            rmse_tol (np.ndarray): Root mean squared error tolerance.
-                If supplied, then absolute tolerance and alpha are ignored in favor of the rmse tolerance.
-            n_init (int): Initial number of samples.
-            n_limit (int): Maximum number of samples.
-            alpha (np.ndarray): Uncertainty level in $(0,1)$.
+            abs_tol (Union[float, np.ndarray]): Absolute error tolerance.
+            rmse_tol (Union[None, np.ndarray]): Root mean squared error tolerance. If
+                supplied, then absolute tolerance and alpha are ignored in
+                favor of the rmse tolerance.
+            n_init (int): Points always drawn initially per level and replication.
+            n_limit (int): Total budget across levels and replications. Doubling counts only new points.
+            alpha (Union[float, np.ndarray]): Uncertainty level in $(0,1)$.
             levels_min (int): Minimum level of refinement $\geq 2$.
             levels_max (int): Maximum level of refinement $\geq$ `levels_min`.
         """
@@ -104,9 +105,10 @@ class CubMLQMC(AbstractCubMLQMC):
         if rmse_tol:
             self.rmse_tol = float(rmse_tol)
         else:  # use absolute tolerance
-            self.rmse_tol = float(abs_tol) / norm.ppf(1 - alpha / 2)
+            self.rmse_tol = float(abs_tol) / ndtri(1 - alpha / 2)
         self.alpha = alpha
-        assert 0 < self.alpha < 1
+        if not (0 < self.alpha < 1):
+            raise AssertionError
         self.n_init = n_init
         self.n_limit = n_limit
         self.levels_min = levels_min
@@ -120,7 +122,8 @@ class CubMLQMC(AbstractCubMLQMC):
             allow_vectorized_integrals=False,
         )
         self.replications = self.discrete_distrib.replications
-        assert self.replications >= 4, "require at least 4 replications"
+        if not (self.replications >= 4):
+            raise AssertionError("require at least 4 replications")
 
     def _validate_resume(self, data):
         self._validate_resume_data(data, required_fields=self._RESUME_REQUIRED_FIELDS)
@@ -133,14 +136,6 @@ class CubMLQMC(AbstractCubMLQMC):
             self._validate_level_replay_cache(data)
         except ValueError as exc:
             raise ParameterError(str(exc)) from exc
-
-    def _restore_resume_state(self, data):
-        # eval_level is all-False at end of a converged run; the loop's first
-        # update_data call is a no-op, then the algorithm re-evaluates variance
-        # and bias against the new rmse_tol (tighter or looser) and samples
-        # accordingly.  With a looser tolerance the variance/bias conditions are
-        # already met and the loop exits immediately.
-        pass
 
     def _can_replay_resume_exactly(self, data):
         checkpoint_tol = self._checkpoint_rmse_tol(data)
@@ -191,6 +186,8 @@ class CubMLQMC(AbstractCubMLQMC):
                 trace.iteration(data, step_value=int(data.levels))
             if data.var_level.sum() > (self.rmse_tol**2 / 2.0):
                 efficient_level = np.argmax(data.var_cost_ratio_level)
+                if not self._can_sample(data, data.n_level[efficient_level]):
+                    break
                 data.eval_level[efficient_level] = True
             elif data.bias_estimate > (self.rmse_tol / np.sqrt(2.0)):
                 if data.levels == self.levels_max + 1:
@@ -198,40 +195,27 @@ class CubMLQMC(AbstractCubMLQMC):
                         "Failed to achieve weak convergence. levels == levels_max.",
                         MaxLevelsWarning,
                     )
-                self._add_level(data)
+                if not self._add_level(data):
+                    break
             else:
-                break
-            total_next_samples = (
-                self.replications * data.eval_level * data.n_level * 2
-            ).sum()
-            if (data.n_total + total_next_samples) > self.n_limit:
-                warning_s = """
-                Already generated %d samples.
-                Trying to generate %d new samples, which would exceed n_limit = %d.
-                Stopping integration process.
-                Note that error tolerances may no longer be satisfied""" % (
-                    int(data.n_total),
-                    int(total_next_samples),
-                    int(self.n_limit),
-                )
-                warnings.warn(warning_s, MaxSamplesWarning)
                 break
         return snapshots
 
-    def integrate(self, resume=None) -> tuple:
+    def integrate(self, resume: Union[None, Data] = None) -> tuple:
         """Run (or continue) the MLQMC integration.
 
         Args:
-            resume (Data, optional): Checkpoint returned by a previous
-                ``integrate()`` call.  The new tolerance may be tighter *or*
-                looser than the one used when the checkpoint was created.
-                With a tighter tolerance the algorithm draws additional samples
-                from where it left off.  With a looser tolerance the existing
-                samples already satisfy the requirement and the method returns
-                immediately with no new sampling.
+            resume (Union[None, Data]): Checkpoint returned by a previous ``integrate()``
+                call.  The new tolerance may be tighter *or* looser than the
+                one used when the checkpoint was created. With a tighter
+                tolerance the algorithm draws additional samples from where it
+                left off.  With a looser tolerance the existing samples already
+                satisfy the requirement and the method returns immediately with
+                no new sampling.
 
         Returns:
-            tuple: ``(solution, data)``.
+            tuple: ``(solution, data)``. ``data.rmse_estimate = sqrt(sum(var_level) + bias_estimate**2)``,
+                where ``var_level`` measures the variance of replicate means (``ddof=0``).
         """
         t_start = time()
         resume_provenance = self._capture_resume_provenance(resume)

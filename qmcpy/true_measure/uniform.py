@@ -1,3 +1,7 @@
+from ..discrete_distribution.abstract_discrete_distribution import (
+    AbstractDiscreteDistribution,
+)
+from typing import Union
 from .abstract_true_measure import AbstractTrueMeasure
 from ..util import DimensionError, ParameterError
 from ..discrete_distribution import DigitalNetB2
@@ -6,8 +10,11 @@ import numpy as np
 
 
 class Uniform(AbstractTrueMeasure):
-    r"""
-    Uniform distribution, see [https://en.wikipedia.org/wiki/Continuous_uniform_distribution](https://en.wikipedia.org/wiki/Continuous_uniform_distribution).
+    r"""Uniform distribution, see
+    [https://en.wikipedia.org/wiki/Continuous_uniform_distribution](https://en.wikipedia.org/wiki/Continuous_uniform_distribution).
+
+    Equal bounds fix a coordinate. Without a full-dimensional density,
+    requesting weights raises `ParameterError`.
 
     Examples:
         >>> true_measure = Uniform(DigitalNetB2(2,seed=7),lower_bound=[0,.5],upper_bound=[2,3])
@@ -49,10 +56,12 @@ class Uniform(AbstractTrueMeasure):
                 [1.37943573, 1.10241448, 1.13481488]]])
     """
 
-    def __init__(self, sampler, lower_bound=0, upper_bound=1):
-        r"""
+    def __init__(self, sampler: Union[AbstractDiscreteDistribution, AbstractTrueMeasure], lower_bound: Union[float, np.ndarray] = 0, upper_bound: Union[float, np.ndarray] = 1) -> None:
+        r"""Initialize a Uniform true measure.
+
         Args:
-            sampler (Union[AbstractDiscreteDistribution, AbstractTrueMeasure]): Either
+            sampler (Union[AbstractDiscreteDistribution, AbstractTrueMeasure]):
+                Either
 
                 - a discrete distribution from which to transform samples, or
                 - a true measure by which to compose a transform.
@@ -77,9 +86,9 @@ class Uniform(AbstractTrueMeasure):
         if not (np.all(np.isfinite(self.a)) and np.all(np.isfinite(self.b))):
             raise ParameterError("upper bound and lower bound must be finite")
         self.delta = self.b - self.a
-        if np.any(self.delta <= 0):
+        if np.any(self.delta < 0):
             raise ParameterError(
-                "upper bound must be strictly greater than lower bound"
+                "upper bound must be greater than or equal to lower bound"
             )
         mean = (self.a + self.b) / 2
         variance = self.delta**2 / 12
@@ -89,18 +98,28 @@ class Uniform(AbstractTrueMeasure):
             standard_deviation=self.delta / np.sqrt(12),
             covariance=diags(variance, format="dia"),
         )
-        self.inv_delta_prod = 1 / self.delta.prod()
+        self.inv_delta_prod = np.inf if np.any(self.delta == 0) else 1 / self.delta.prod()
         self.range = np.hstack(
             (self.a.reshape((self.d, 1)), self.b.reshape((self.d, 1)))
         )
-        super(Uniform, self).__init__()
-        assert self.a.shape == (self.d,) and self.b.shape == (self.d,)
+        super().__init__()
+        if not (self.a.shape == (self.d,) and self.b.shape == (self.d,)):
+            raise AssertionError
 
     def _transform(self, x):
         return x * self.delta + self.a
 
+    def _map_effective_range(self, input_range):
+        bounds = self._broadcast_box(input_range, self.d)
+        if bounds is None:
+            return None
+        return bounds * self.delta[:, None] + self.a[:, None]
+
     def _weight(self, x):
-        return np.tile(self.inv_delta_prod, x.shape[:-1])
+        if np.any(self.delta == 0):
+            raise ParameterError("Uniform with equal bounds has no full-dimensional density")
+        in_support = np.all((self.a <= x) & (x <= self.b), axis=-1)
+        return np.where(in_support, self.inv_delta_prod, 0.0)
 
     def _spawn(self, sampler, dimension):
         if dimension == self.d:  # don't do anything if the dimension doesn't change

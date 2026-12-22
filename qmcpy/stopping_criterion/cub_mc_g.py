@@ -1,3 +1,4 @@
+from typing import Union
 from .abstract_stopping_criterion import AbstractStoppingCriterion
 from ..util.data import Data
 
@@ -9,14 +10,14 @@ from ..integrand import FinancialOption, Linear0, AbstractIntegrand
 from ..util import MaxSamplesWarning, ParameterError
 import numpy as np
 from scipy.optimize import root_scalar
-from scipy.stats import norm
+from scipy.special import ndtr, ndtri
 from time import time
 import warnings
 
 
 class CubMCG(AbstractStoppingCriterion):
-    r"""
-    IID Monte Carlo stopping criterion using Berry-Esseen inequalities in a two step method with guarantees for functions with bounded kurtosis.
+    r"""IID Monte Carlo stopping criterion using Berry-Esseen inequalities in
+    a two step method with guarantees for functions with bounded kurtosis.
 
     Examples:
         >>> ao = FinancialOption(IIDStdUniform(52,seed=7))
@@ -239,41 +240,37 @@ class CubMCG(AbstractStoppingCriterion):
 
     **References:**
 
-    1.  Fred J. Hickernell, Lan Jiang, Yuewei Liu, and Art B. Owen,
-        "Guaranteed conservative fixed width confidence intervals via Monte Carlo sampling,"
-        Monte Carlo and Quasi-Monte Carlo Methods 2012 (J. Dick, F. Y. Kuo, G. W. Peters, and I. H. Sloan, eds.), pp. 105-128,
-        Springer-Verlag, Berlin, 2014. DOI: 10.1007/978-3-642-41095-6_5
+    [1] F. J. Hickernell, L. Jiang, Y. Liu, and A. B. Owen, "Guaranteed conservative fixed width confidence intervals via Monte Carlo sampling," in *Monte Carlo and Quasi-Monte Carlo Methods 2012*, J. Dick, F. Y. Kuo, G. W. Peters, and I. H. Sloan, Eds. Berlin: Springer-Verlag, 2014, pp. 105-128. DOI: 10.1007/978-3-642-41095-6_5
 
-    2.  Sou-Cheng T. Choi, Yuhan Ding, Fred J. Hickernell, Lan Jiang, Lluis Antoni Jimenez Rugama,
-        Da Li, Jagadeeswaran Rathinavel, Xin Tong, Kan Zhang, Yizhi Zhang, and Xuan Zhou,
-        GAIL: Guaranteed Automatic Integration Library (Version 2.3) [MATLAB Software], 2019.
-        [http://gailgithub.github.io/GAIL_Dev/](http://gailgithub.github.io/GAIL_Dev/).
-        [https://github.com/GailGithub/GAIL_Dev/blob/master/Algorithms/IntegrationExpectation/meanMC_g.m](https://github.com/GailGithub/GAIL_Dev/blob/master/Algorithms/IntegrationExpectation/meanMC_g.m).
+    [2] S.-C. T. Choi, Y. Ding, F. J. Hickernell, L. Jiang, Ll. A. Jimenez Rugama, D. Li, J. Rathinavel, X. Tong, K. Zhang, Y. Zhang, and X. Zhou, "GAIL: Guaranteed Automatic Integration Library," MATLAB software, Version 2.3, 2019. [Online]. Available: [http://gailgithub.github.io/GAIL_Dev/](http://gailgithub.github.io/GAIL_Dev/) and [https://github.com/GailGithub/GAIL_Dev/blob/master/Algorithms/IntegrationExpectation/meanMC_g.m](https://github.com/GailGithub/GAIL_Dev/blob/master/Algorithms/IntegrationExpectation/meanMC_g.m)
     """
 
     def __init__(
         self,
-        integrand,
-        abs_tol=1e-2,
-        rel_tol=0.0,
-        n_init=1024,
-        n_limit=2**30,
-        inflate=1.2,
-        alpha=0.01,
-        control_variates=None,
-        control_variate_means=None,
-    ):
-        r"""
+        integrand: AbstractIntegrand,
+        abs_tol: Union[float, np.ndarray] = 1e-2,
+        rel_tol: Union[float, np.ndarray] = 0.0,
+        n_init: int = 1024,
+        n_limit: int = 2**30,
+        inflate: float = 1.2,
+        alpha: Union[float, np.ndarray] = 0.01,
+        control_variates: Union[None, list] = None,
+        control_variate_means: Union[None, np.ndarray] = None,
+    ) -> None:
+        r"""Initialize a CubMCG stopping criterion.
+
         Args:
             integrand (AbstractIntegrand): The integrand.
-            abs_tol (np.ndarray): Absolute error tolerance.
-            rel_tol (np.ndarray): Relative error tolerance.
+            abs_tol (Union[float, np.ndarray]): Absolute error tolerance.
+            rel_tol (Union[float, np.ndarray]): Relative error tolerance.
             n_init (int): Initial number of samples.
             n_limit (int): Maximum number of samples.
-            inflate (float): Inflation factor $\geq 1$ to multiply by the variance estimate to make it more conservative.
-            alpha (np.ndarray): Uncertainty level in $(0,1)$.
-            control_variates (list): Integrands to use as control variates, each with the same underlying discrete distribution instance.
-            control_variate_means (np.ndarray): Means of each control variate.
+            inflate (float): Inflation factor $\geq 1$ to multiply by the
+                variance estimate to make it more conservative.
+            alpha (Union[float, np.ndarray]): Uncertainty level in $(0,1)$.
+            control_variates (Union[None, list]): Integrands to use as control variates,
+                each with the same underlying discrete distribution instance.
+            control_variate_means (Union[None, np.ndarray]): Means of each control variate.
         """
         if control_variates is None:
             control_variates = []
@@ -301,13 +298,15 @@ class CubMCG(AbstractStoppingCriterion):
             allowed_distribs=[AbstractIIDDiscreteDistribution],
             allow_vectorized_integrals=False,
         )
-        assert self.integrand.d_indv == ()
+        if not (self.integrand.d_indv == ()):
+            raise AssertionError
         # control variates
         self._init_control_variates(control_variates, control_variate_means)
         if self.ncv > 0:
-            assert self.cv_mu.shape == (
+            if not (self.cv_mu.shape == (
                 (self.ncv,) + self.integrand.d_indv
-            ), "Control variate means should have shape (len(control variates),d_indv)."
+            )):
+                raise AssertionError("Control variate means should have shape (len(control variates),d_indv).")
             self.parameters += ["cv", "cv_mu"]
 
     def _get_main_stage_samples(self, data):
@@ -323,13 +322,32 @@ class CubMCG(AbstractStoppingCriterion):
         data.solution = y_main.mean()
         data.n_total = data.yfull.shape[-1]
 
-    def integrate(self, resume=None):
+    def integrate(self, resume: Union[None, Data] = None) -> tuple:
+        """Determine the samples needed to satisfy the target tolerance.
+
+        Draws an initial `self.n_init` samples to estimate the standard
+        deviation and kurtosis. If `self.rel_tol` is 0, sizes and draws one
+        additional batch via a Chebyshev/Berry-Esseen bound (`_nchebe`).
+        Otherwise, iteratively grows the sample size (`_ncbinv`) until the
+        Berry-Esseen confidence bound meets both the absolute and relative
+        tolerance or `self.n_limit` would be exceeded.
+
+        Args:
+            resume (Union[None, Data]): Unsupported; must be `None`, as `CubMCG` cannot
+                resume a prior checkpoint.
+
+        Returns:
+            tuple: Approximation to the integral and the corresponding data object.
+
+        Raises:
+            ParameterError: If `resume` is not `None`.
+        """
         t_start = time()
         trace = self._make_trace_logger()
         if resume is not None:
             raise ParameterError("CubMCG does not support resume.")
         data = Data(parameters=["solution", "bound_low", "bound_high", "bound_diff", "n_total", "time_integrate"])
-        data.xfull = np.empty((0, self.integrand.d))
+        data.xfull = np.empty((0, self.discrete_distrib.d))
         data.yfull = np.empty(0)
         if self.ncv > 0:
             data.ycvfull = np.empty((self.ncv, 0))
@@ -461,7 +479,7 @@ class CubMCG(AbstractStoppingCriterion):
         return data.solution, data
 
     def _nchebe(self, toloversig, alpha, kurtmax, n_budget, sigma_0_up):
-        _b = -norm.ppf(np.finfo(float).eps)
+        _b = -ndtri(np.finfo(float).eps)
         ncheb = np.ceil(
             1 / (alpha * toloversig**2)
         )  # sample size by Chebyshev's Inequality
@@ -471,7 +489,7 @@ class CubMCG(AbstractStoppingCriterion):
         M3upper = kurtmax ** (3.0 / 4)
         # the upper bound on the third moment by Jensen's inequality
         BEfun2 = lambda logsqrtn: (
-            norm.cdf(-np.exp(logsqrtn) * toloversig)
+            ndtr(-np.exp(logsqrtn) * toloversig)
             + np.exp(-logsqrtn)
             * np.minimum(
                 A1 * (M3upper + A2),
@@ -480,7 +498,7 @@ class CubMCG(AbstractStoppingCriterion):
             - alpha / 2.0
         )
         # Berry-Esseen function, whose solution is the sample size needed
-        logsqrtnCLT = np.log(norm.ppf(1 - alpha / 2) / toloversig)
+        logsqrtnCLT = np.log(ndtri(1 - alpha / 2) / toloversig)
         # sample size by CLT
         rsdata = root_scalar(BEfun2, x0=logsqrtnCLT, method="toms748", bracket=(-_b, _b))
         nbe = np.ceil(np.exp(2 * rsdata.root))
@@ -490,7 +508,7 @@ class CubMCG(AbstractStoppingCriterion):
         )  # take the min of two sample sizes
         logsqrtn = np.log(np.sqrt(ncb))
         BEfun3 = lambda toloversig: (
-            norm.cdf(-np.exp(logsqrtn) * toloversig)
+            ndtr(-np.exp(logsqrtn) * toloversig)
             + np.exp(-logsqrtn)
             * np.minimum(
                 A1 * (M3upper + A2),
@@ -503,7 +521,7 @@ class CubMCG(AbstractStoppingCriterion):
         return ncb, err
 
     def _ncbinv(self, n1, alpha1, kurtmax):
-        _b = -norm.ppf(np.finfo(float).eps)
+        _b = -ndtri(np.finfo(float).eps)
         NCheb_inv = 1 / np.sqrt(n1 * alpha1)
         # use Chebyshev inequality
         A = 18.1139
@@ -512,7 +530,7 @@ class CubMCG(AbstractStoppingCriterion):
         M3upper = kurtmax ** (3.0 / 4)
         # using Jensen's inequality to bound the third moment
         BEfun = lambda logsqrtb: (
-            norm.cdf(n1 * logsqrtb)
+            ndtr(n1 * logsqrtb)
             + np.minimum(
                 A1 * (M3upper + A2), A * M3upper / (1 + (np.sqrt(n1) * logsqrtb) ** 3)
             )
@@ -520,7 +538,7 @@ class CubMCG(AbstractStoppingCriterion):
             - alpha1 / 2
         )
         # Berry-Esseen inequality
-        logsqrtb_clt = np.log(np.sqrt(norm.ppf(1 - alpha1 / 2) / np.sqrt(n1)))
+        logsqrtb_clt = np.log(np.sqrt(ndtri(1 - alpha1 / 2) / np.sqrt(n1)))
         # use CLT to get tolerance
         rsdata = root_scalar(BEfun, x0=logsqrtb_clt, method="toms748", bracket=(-_b, _b))
         NBE_inv = np.exp(2 * rsdata.root)
@@ -529,31 +547,47 @@ class CubMCG(AbstractStoppingCriterion):
         # take the min of Chebyshev and Berry Esseen tolerance
         return eps
 
-    def set_tolerance(self, abs_tol=None, rel_tol=None, rmse_tol=None):
-        assert rmse_tol is None, "rmse_tol not supported by this stopping criterion."
+    def set_tolerance(self, abs_tol: Union[None, float] = None, rel_tol: Union[None, float] = None, rmse_tol: Union[None, float] = None) -> None:
+        """Update the stopping criterion's target tolerance.
+
+        Args:
+            abs_tol (Union[None, float]): Absolute error tolerance.
+            rel_tol (Union[None, float]): Relative error tolerance.
+            rmse_tol (Union[None, float]): Unsupported; must be `None`.
+
+        Raises:
+            AssertionError: If `rmse_tol` is supplied.
+        """
+        if not (rmse_tol is None):
+            raise AssertionError("rmse_tol not supported by this stopping criterion.")
         if abs_tol != None:
             self.abs_tol = abs_tol
         if rel_tol != None:
             self.rel_tol = rel_tol
 
 
-def _tol_fun(abs_tol, rel_tol, theta, mu, toltype):
-    # """
-    # Generalized error tolerance function.
+def _tol_fun(abs_tol: float, rel_tol: float, theta: float, mu: float, toltype: str):
+    """Generalized error tolerance function.
 
-    # Args:
-    #     abs_tol (float): absolute error tolerance
-    #     rel_tol (float): relative error tolerance
-    #     theta (float): parameter in 'theta' case
-    #     mu (float): true mean
-    #     toltype (str): different options of tolerance function
+    Args:
+        abs_tol (float): Absolute error tolerance.
+        rel_tol (float): Relative error tolerance.
+        theta (float): Weight in `"combine"` case; 0 gives pure relative
+            tolerance, 1 gives pure absolute tolerance.
+        mu (float): True mean.
+        toltype (str): `"combine"` for a weighted sum of the two tolerances,
+            or `"max"` for their max.
 
-    # Returns:
-    #     float: tolerance as weighted sum of absolute and relative tolerance
-    # """
+    Returns:
+        float: Tolerance as a combination of absolute and relative tolerance.
+    """
     if toltype == "combine":  # the linear combination of two tolerances
         # theta == 0 --> relative error tolerance
         # theta == 1 --> absolute error tolerance
         return theta * abs_tol + (1 - theta) * rel_tol * abs(mu)
     elif toltype == "max":  # the max case
         return max(abs_tol, rel_tol * abs(mu))
+    else:
+        raise ParameterError(
+            f"unknown toltype {toltype!r}; expected 'combine' or 'max'."
+        )

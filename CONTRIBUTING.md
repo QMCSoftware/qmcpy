@@ -18,6 +18,12 @@ All improvements to QMCPy should be connected to an **issue** using a template f
 
 - If you identify an improvement that is not in an issue, you may submit an issue yourself.
 
+- Do not report security vulnerabilities in public issues. Follow the [security policy](https://github.com/QMCSoftware/qmcpy/security/policy) instead.
+
+### Security Policy
+
+Maintainers can find GitHub's instructions for [adding a security policy](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/add-security-policy), [configuring private vulnerability reporting](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository), and [managing privately reported vulnerabilities](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/fix-reported-vulnerabilities/manage-vulnerability-reports) in GitHub Docs. QMCPy's own [security policy](https://github.com/QMCSoftware/qmcpy/security/policy) is kept in `SECURITY.md`.
+
 ### Feature Branches
 
 If you have not yet installed the QMCPy library, see [Installation](#installation) below.
@@ -60,10 +66,7 @@ While `dev` contains the most complete set of install dependencies, a number of 
 pip install -e ".[dev]"
 ~~~
 
-The `dev` extra includes QMCPy's PyPI-hosted MPMC dependencies. MPMC additionally
-requires a platform-specific `pyg_lib` wheel that is not available from PyPI.
-After installing `dev`, let the QMCPy installer select the wheel page matching
-the installed PyTorch build:
+The `dev` extra includes QMCPy's PyPI-hosted MPMC dependencies. MPMC additionally requires a platform-specific `pyg_lib` wheel that is not available from PyPI. After installing `dev`, let the QMCPy installer select the wheel page matching the installed PyTorch build:
 
 ~~~bash
 qmcpy-install-mpmc
@@ -75,6 +78,35 @@ For an MPMC installation without the complete development environment, use:
 pip install -e ".[mpmc]"
 qmcpy-install-mpmc
 ~~~
+
+The `dev` extra also includes QMCPy's `PyMCWrapper` true measure dependencies (`pymc`, `pytensor`), with no extra post-install step. For a PyMC installation without the complete development environment, use:
+
+~~~bash
+pip install -e ".[pymc]"
+~~~
+
+PyMCWrapper requires PyMC 6 and Python 3.12+. The `docs` and `dev` extras also require Python 3.12+ because they include PyMC. On macOS, the PyMC extras require PyTensor 3.3.4 or newer for compatibility with Apple Clang 21+.
+
+### Minimum Python Version by Role
+
+`requires-python` covers a bare install; the optional dependency groups in `pyproject.toml` raise it. Each row shows the strictest floor among that role's pinned dependencies. Rows marked `+` add a capability to the Application-user install; unmarked rows are self-contained role profiles.
+
+| Role | Install command | Binding constraint | Minimum Python |
+|---|---|---|---|
+| Application user | `pip install qmcpy` | QMCPy support policy | 3.9 |
+| + torch / GP features | `pip install "qmcpy[torch,gpytorch]"` | inherits the QMCPy floor | 3.9 |
+| + MPMC | `pip install "qmcpy[mpmc]"`, then `qmcpy-install-mpmc` | `torch >= 2.10.0` | 3.10 |
+| + Bayesian optimization | `pip install "qmcpy[botorch]"` | `botorch >= 0.10.0` | 3.9 |
+| Course instructor (`class`) | `pip install -e ".[class]"` | `arviz >= 0.17`, `matplotlib >= 3.9.0`, `statsmodels >= 0.14.3` | 3.9 |
+| Test developer | `pip install -e ".[test]"` | `pytest >= 9.0.3`, `parsl >= 2026.01.05` | 3.10 |
+| Documentation developer | `pip install -e ".[docs]"` | `pymc >= 6.0.1, < 7` | 3.12 |
+| Release / core developer | `pip install -e ".[dev]"` | inherits `docs` | 3.12 |
+
+The base `qmcpy` install requires Python **3.9+**. The `test` extra requires **3.10+**, and the `docs` and `dev` extras require **3.12+**. We recommend 3.13 for development.
+
+Python 3.9 is a deliberate QMCPy **support-policy floor**, not a claim about source syntax or `qmctoolscl`'s declared floor. It is the oldest interpreter whose current runtime stack QMCPy commits to support and test; earlier versions are outside that policy even if a particular toolchain can install them.
+
+CI measures the lower tier rather than assuming it: `unittests.yml`'s `core-tests` job builds the QMCPy wheel on Python 3.9 on Linux, macOS, and Windows, installs it with no extras, checks its dependencies, and imports it from outside the source tree. The 3.9 claim is OS-independent, and `qmctoolscl` ships only one wheel (cp312, `win_amd64`), so every leg builds it from its source distribution. It then runs `make unittests_core` with the slim `test_core` extra and no notebook stack. Its main `tests` job covers 3.10-3.12 and 3.14. `alltests.yml` runs the 3.13 suite on all three operating systems. Both workflows verify the running interpreter. Test modules self-skip via `pytest.importorskip` when an optional stack (torch, gpytorch, PyG) is absent, so each interpreter runs what applies to it.
 
 ## 📚 Using `qmcpy` In Courses (`class` Extra)
 
@@ -145,7 +177,13 @@ make tests
 
 Please see the targets in the makefile for more granular control over tests.
 
+### Test file layout
+
+Unit tests live flat in `test/`, named `test_<area>_<topic>.py` where `<area>` is a short code for the `qmcpy` subpackage under test (`tm` true_measure, `dd` discrete_distribution, `sc` stopping_criterion, `ig` integrand, ...) or a cross-cutting bucket (`ee`, `sr`). So `pytest test/ -k test_tm_` runs every true-measure test. A test that spans two areas goes under the component actually under test, with the other named in `<topic>` (e.g. `test_sc_cubbayes_kernels.py`); use `ee` only when neither side is the clear subject, and never coin a new code — `STRICT=--strict` rejects anything outside the table. New files should also be written as a `unittest.TestCase` subclass rather than bare `def test_*` functions. `make check_test_style` lists any file that breaks either convention (informational; also runs inside `make format`; `STRICT=--strict` makes it fail). The full area table is in [`test/README.md`](test/README.md#test-file-organization).
+
 ## Documentation
+
+`make format` ends with `make check_links`, which rebuilds the UML diagrams and documentation site and checks internal links and anchors. This step requires [Graphviz](https://graphviz.org/download/) on `PATH` (verify with `dot -V`). Neither `make check` nor `make prepush` runs it.
 
 ### Ensure `pyreverse` Is On Your PATH
 
@@ -208,11 +246,17 @@ In the built HTML documentation:
 
 ## Demos
 
-Demos are Jupyter notebooks which may be launched using the command
+Demos are Jupyter notebooks under `demos/`. To open one:
 
 ~~~bash
-jupyter-lab
+jupyter-lab                                              # or: make open_notebook NOTEBOOK=demos/quickstart.ipynb
+make open_colab_notebook NOTEBOOK=demos/quickstart.ipynb # in Colab, from your current (pushed) branch
+make open_colab_notebook_gist NOTEBOOK=demos/quickstart.ipynb  # in Colab, from your uncommitted working copy (needs the gh CLI)
 ~~~
+
+`open_colab_notebook` uses the branch version only when the notebook is new or differs from `develop`, otherwise the `develop` version. See [docs/tests.md](docs/tests.md) for details.
+
+Note: `make format` runs `make harden_colab_notebook`, so it will insert a Colab badge and bootstrap cell into any unclassified `demos/*.ipynb` and add it to `scripts/colab_notebooks_manifest.json` (and fail if a notebook cannot be hardened automatically).
 
 ## Other Developer Tools
 

@@ -1,3 +1,8 @@
+from ..discrete_distribution.abstract_discrete_distribution import (
+    AbstractDiscreteDistribution,
+)
+from ..true_measure.abstract_true_measure import AbstractTrueMeasure
+from typing import Union
 from .copula import (
     AbstractCopula,
     _clip_unit_interval,
@@ -11,24 +16,22 @@ import numpy as np
 
 
 class ClaytonCopula(AbstractCopula):
-    r"""
-    Clayton copula transform with user supplied marginals.
+    r"""Clayton copula transform with user supplied marginals.
 
     This implementation supports general dimension for ``theta > 0``. It maps
     independent uniforms to Clayton-dependent uniforms using the conditional
     inverse / inverse Rosenblatt transform. For coordinate ``j`` after
-    observing the previous ``m = j - 1`` coordinates, the conditional inverse is
+    observing the previous ``m = j - 1`` coordinates, the conditional inverse
+    is
 
-    $$
-    v = \left(1 + A
-        \left(w^{-\theta/(1 + m \theta)} - 1\right)\right)^{-1/\theta},
-    $$
+    $$ v = \left(1 + A \left(w^{-\theta/(1 + m \theta)} -
+    1\right)\right)^{-1/\theta}, $$
 
-    where ``A = 1 + sum(phi(u_i))`` over previous coordinates and
-    ``phi(u) = u^{-theta} - 1``.
+    where ``A = 1 + sum(phi(u_i))`` over previous coordinates and ``phi(u) =
+    u^{-theta} - 1``.
 
-    The base ``AbstractCopula`` class then applies each marginal quantile function.
-    SciPy calls the quantile function ``ppf``.
+    The base ``AbstractCopula`` class then applies each marginal quantile
+    function. SciPy calls the quantile function ``ppf``.
 
     Clayton copulas have positive lower-tail dependence for ``theta > 0``.
 
@@ -39,6 +42,11 @@ class ClaytonCopula(AbstractCopula):
         >>> marginals = [stats.expon(), stats.gamma(a=3)]
         >>> tm = ClaytonCopula(sampler, marginals=marginals, theta=2.0)
         >>> x = tm(4)
+        >>> np.round(x, 7)
+        array([[1.278781 , 6.1923576],
+               [0.1784756, 1.4742738],
+               [4.3247056, 1.9923606],
+               [0.5613588, 2.7948897]])
         >>> x.shape
         (4, 2)
         >>> bool(np.isfinite(x).all())
@@ -48,6 +56,9 @@ class ClaytonCopula(AbstractCopula):
             marginals       [<...rv_continuous_frozen object at ...>
                              <...rv_continuous_frozen object at ...>]
             theta           2^(1)
+
+        With independent replications:
+
         >>> rep_marginals = [stats.expon(), stats.gamma(a=3), stats.beta(a=2, b=5)]
         >>> rep_tm = ClaytonCopula(
         ...     DigitalNetB2(3, seed=7, replications=2),
@@ -55,10 +66,23 @@ class ClaytonCopula(AbstractCopula):
         ...     theta=2.0,
         ... )
         >>> samples = rep_tm(4)
+        >>> np.round(samples, 7)
+        array([[[0.2830697, 1.4031502, 0.2101063],
+                [1.144224 , 4.0630041, 0.3512088],
+                [0.6566196, 4.0353192, 0.1909404],
+                [2.4699777, 3.2609578, 0.4898346]],
+        <BLANKLINE>
+               [[0.5956012, 4.3479459, 0.312245 ],
+                [0.7686452, 1.5255488, 0.159943 ],
+                [0.2641497, 1.5426158, 0.0980559],
+                [1.3981935, 4.0209011, 0.4954414]]])
         >>> samples.shape
         (2, 4, 3)
         >>> bool(np.isfinite(samples).all())
         True
+
+        Additional dimension and parameter checks:
+
         >>> ClaytonCopula(DigitalNetB2(3, seed=7), marginals=[stats.uniform()] * 3, theta=2.0)(4).shape
         (4, 3)
         >>> ClaytonCopula(DigitalNetB2(2, seed=7), marginals=marginals, theta=1e-8)(4).shape
@@ -66,23 +90,16 @@ class ClaytonCopula(AbstractCopula):
 
     **References:**
 
-    1.  Roger B. Nelsen. *An Introduction to Copulas*. Second Edition,
-        Springer Series in Statistics, Springer, 2006.
-        [doi:10.1007/0-387-28678-0](https://doi.org/10.1007/0-387-28678-0).
+    [1] R. B. Nelsen, *An Introduction to Copulas*, 2nd ed., Springer Series in Statistics. Springer, 2006. [Online]. Available: [https://doi.org/10.1007/0-387-28678-0](https://doi.org/10.1007/0-387-28678-0)
 
-    2.  Mathieu Cambou, Marius Hofert, and Christiane Lemieux.
-        "Quasi-random numbers for copula models."
-        [arXiv:1508.03483](https://arxiv.org/abs/1508.03483).
+    [2] M. Cambou, M. Hofert, and C. Lemieux, "Quasi-random numbers for copula models," arXiv preprint arXiv:1508.03483, 2015.
 
-    3.  Marius Hofert, Martin Maechler, and Alexander J. McNeil.
-        "Likelihood inference for Archimedean copulas in high dimensions
-        under known margins." Journal of Multivariate Analysis 110,
-        133-150, 2012.
-        [doi:10.1016/j.jmva.2012.02.019](https://doi.org/10.1016/j.jmva.2012.02.019).
+    [3] M. Hofert, M. Maechler, and A. J. McNeil, "Likelihood inference for Archimedean copulas in high dimensions under known margins," *Journal of Multivariate Analysis*, vol. 110, pp. 133-150, 2012. [Online]. Available: [https://doi.org/10.1016/j.jmva.2012.02.019](https://doi.org/10.1016/j.jmva.2012.02.019)
     """
 
-    def __init__(self, sampler, marginals, theta):
-        r"""
+    def __init__(self, sampler: Union[AbstractDiscreteDistribution, AbstractTrueMeasure], marginals: list, theta: float) -> None:
+        r"""Initialize a ClaytonCopula true measure.
+
         Args:
             sampler (Union[AbstractDiscreteDistribution, AbstractTrueMeasure]):
                 A sampler or transform whose range is the unit cube.

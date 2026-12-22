@@ -1,3 +1,4 @@
+from typing import Callable, Union
 from ..abstract_discrete_distribution import AbstractLDDiscreteDistribution
 from ...util import ParameterError, ParameterWarning
 import qmctoolscl
@@ -9,10 +10,9 @@ from copy import deepcopy
 
 
 class Lattice(AbstractLDDiscreteDistribution):
-    r"""
-    Low discrepancy lattice sequence.
+    r"""Low discrepancy lattice sequence.
 
-    Note:
+    Notes:
         - Lattice sample sizes should be powers of $2$ e.g. $1$, $2$, $4$, $8$, $16$, $\dots$.
         - The first point of an unrandomized lattice is the origin.
 
@@ -52,7 +52,8 @@ class Lattice(AbstractLDDiscreteDistribution):
                 [0.40212985, 0.94669968, 0.35605352]]])
 
 
-        Different orderings (avoid warnings that the first point is the origin).
+        Different orderings (avoid warnings that the first point is the
+        origin).
 
         >>> Lattice(dimension=2,randomize=False,order='RADICAL INVERSE')(4,warn=False)
         array([[0.  , 0.  ],
@@ -70,7 +71,8 @@ class Lattice(AbstractLDDiscreteDistribution):
                [0.5 , 0.5 ],
                [0.75, 0.25]])
 
-        Generating vector from [https://github.com/QMCSoftware/LDData/tree/main/lattice](https://github.com/QMCSoftware/LDData/tree/main/lattice)
+        Generating vector from
+        [https://github.com/QMCSoftware/LDData/tree/main/lattice](https://github.com/QMCSoftware/LDData/tree/main/lattice)
 
         >>> Lattice(dimension=3,randomize=False,generating_vector="mps.exod2_base2_m20_CKN.txt")(8,warn=False)
         array([[0.   , 0.   , 0.   ],
@@ -93,7 +95,8 @@ class Lattice(AbstractLDDiscreteDistribution):
                [0.25, 0.75, 0.75],
                [0.75, 0.25, 0.25]])
 
-        Two random generating vectors both supporting $2^{25}$ points along with independent random shifts
+        Two random generating vectors both supporting $2^{25}$ points along
+        with independent random shifts
 
         >>> discrete_distrib = Lattice(3,seed=7,generating_vector=25,replications=2)
         >>> discrete_distrib.gen_vec
@@ -109,69 +112,66 @@ class Lattice(AbstractLDDiscreteDistribution):
                 [0.60605352, 0.13025643, 0.63630282],
                 [0.35605352, 0.38025643, 0.38630282],
                 [0.85605352, 0.88025643, 0.88630282]]])
+        >>> discrete_distrib.expected_squared_periodic_discrepancies(7).shape
+        (2, 7)
+        >>> discrete_distrib.wssd(7).shape
+        (2,)
 
-    **References**
+    **References:**
 
-    1.  Sou-Cheng T. Choi, Yuhan Ding, Fred J. Hickernell, Lan Jiang, Lluis Antoni Jimenez Rugama, Da Li, Jagadeeswaran Rathinavel, Xin Tong, Kan Zhang, Yizhi Zhang, and Xuan Zhou.
-        GAIL: Guaranteed Automatic Integration Library (Version 2.3), MATLAB Software, 2019.
-        [http://gailgithub.github.io/GAIL_Dev/](http://gailgithub.github.io/GAIL_Dev/).
+    [1] S.-C. T. Choi, Y. Ding, F. J. Hickernell, L. Jiang, Ll. A. Jimenez Rugama, D. Li, J. Rathinavel, X. Tong, K. Zhang, Y. Zhang, and X. Zhou, "GAIL: Guaranteed Automatic Integration Library," MATLAB software, Version 2.3, 2019. [Online]. Available: [http://gailgithub.github.io/GAIL_Dev/](http://gailgithub.github.io/GAIL_Dev/)
 
-    2.  F.Y. Kuo, D. Nuyens.
-        Application of quasi-Monte Carlo methods to elliptic PDEs with random diffusion coefficients \- a survey of analysis and implementation.
-        Foundations of Computational Mathematics, 16(6):1631-1696, 2016.
-        [https://link.springer.com/article/10.1007/s10208-016-9329-5](https://link.springer.com/article/10.1007/s10208-016-9329-5).
+    [2] F. Y. Kuo and D. Nuyens, "Application of quasi-Monte Carlo methods to elliptic PDEs with random diffusion coefficients: a survey of analysis and implementation," *Foundations of Computational Mathematics*, vol. 16, no. 6, pp. 1631-1696, 2016. [Online]. Available: [https://link.springer.com/article/10.1007/s10208-016-9329-5](https://link.springer.com/article/10.1007/s10208-016-9329-5)
 
-    3.  D. Nuyens.
-        The Magic Point Shop of QMC point generators and generating vectors.
-        MATLAB and Python software, 2018.
-        [https://people.cs.kuleuven.be/~dirk.nuyens/](https://people.cs.kuleuven.be/~dirk.nuyens/).
+    [3] D. Nuyens, "The Magic Point Shop of QMC point generators and generating vectors," MATLAB and Python software, 2018. [Online]. Available: [https://people.cs.kuleuven.be/~dirk.nuyens/](https://people.cs.kuleuven.be/~dirk.nuyens/)
 
-    4.  R. Cools, F.Y. Kuo, D. Nuyens.
-        Constructing embedded lattice rules for multivariate integration.
-        SIAM J. Sci. Comput., 28(6), 2162-2188.
+    [4] R. Cools, F. Y. Kuo, and D. Nuyens, "Constructing embedded lattice rules for multivariate integration," *SIAM Journal on Scientific Computing*, vol. 28, no. 6, pp. 2162-2188, 2006.
 
-    5.  P. L'Ecuyer, D. Munger.
-        LatticeBuilder: A General Software Tool for Constructing Rank-1 Lattice Rules.
-        ACM Transactions on Mathematical Software. 42. (2015).
-        [10.1145/2754929](https://dl.acm.org/doi/10.1145/2754929).
+    [5] P. L'Ecuyer and D. Munger, "LatticeBuilder: A general software tool for constructing rank-1 lattice rules," *ACM Transactions on Mathematical Software*, vol. 42, 2015. [Online]. Available: [https://dl.acm.org/doi/10.1145/2754929](https://dl.acm.org/doi/10.1145/2754929)
     """
 
     def __init__(
         self,
-        dimension=1,
-        replications=None,
-        seed=None,
-        randomize="SHIFT",
-        generating_vector="kuo.lattice-33002-1024-1048576.9125.txt",
-        order="RADICAL INVERSE",
-        m_max=None,
-    ):
-        r"""
+        dimension: Union[int, np.ndarray] = 1,
+        replications: Union[None, int] = None,
+        seed: Union[None, int, np.random.SeedSequence] = None,
+        randomize: str = "SHIFT",
+        generating_vector: Union[str, np.ndarray, int] = "kuo.lattice-33002-1024-1048576.9125.txt",
+        order: str = "RADICAL INVERSE",
+        m_max: Union[None, int] = None,
+    ) -> None:
+        r"""Initialize a Lattice discrete distribution.
+
         Args:
             dimension (Union[int, np.ndarray]): Dimension of the generator.
 
                 - If an `int` is passed in, use generating vector components at indices 0,...,`dimension`-1.
                 - If an `np.ndarray` is passed in, use generating vector components at these indices.
 
-            replications (int): Number of independent randomizations.
-            seed (Union[None, int, np.random.SeedSeq): Seed the random number generator for reproducibility.
+            replications (Union[None, int]): Number of independent randomizations.
+            seed (Union[None, int, np.random.SeedSequence]): Seed the random
+                number generator for reproducibility.
             randomize (str): Options are
 
                 - `'SHIFT'`: Random shift.
                 - `'FALSE'`: No randomization. In this case the first point will be the origin.
 
-            generating_vector (Union[str, np.ndarray, int]): Specify the generating vector.
+            generating_vector (Union[str, np.ndarray, int]): Specify the
+                generating vector.
 
                 - A `str` should be the name (or path) of a file from the LDData repo at [https://github.com/QMCSoftware/LDData/tree/main/lattice](https://github.com/QMCSoftware/LDData/tree/main/lattice).
                 - A `np.ndarray` of integers with shape $(d,)$ or $(r,d)$ where $d$ is the number of dimensions and $r$ is the number of replications.
                     Must supply `m_max` where $2^{m_\mathrm{max}}$ is the max number of supported samples.
                 - An `int`, call it $M$,
                 gives the random generating vector $(1,v_1,\dots,v_{d-1})^T$
-                where $d$ is the dimension and $v_i$ are randomly selected from $\{3,5,\dots,2^M-1\}$ uniformly and independently.
-                We require require $1 < M < 27$.
+                where $d$ is the dimension and $v_i$ are randomly selected from
+                $\{3,5,\dots,2^M-1\}$ uniformly and independently. We require
+                require $1 < M < 27$.
 
-            order (str): `'LINEAR'`, `'RADICAL INVERSE'`, or `'GRAY'` ordering. See the doctest example above.
-            m_max (int): $2^{m_\mathrm{max}}$ is the maximum number of supported samples.
+            order (str): `'LINEAR'`, `'RADICAL INVERSE'`, or `'GRAY'` ordering.
+                See the doctest example above.
+            m_max (Union[None, int]): $2^{m_\mathrm{max}}$ is the maximum number of
+                supported samples.
         """
         self.parameters = ["randomize", "gen_vec_source", "order", "n_limit"]
         self.input_generating_vector = deepcopy(generating_vector)
@@ -187,9 +187,21 @@ class Lattice(AbstractLDDiscreteDistribution):
             )[None, :]
             d_limit = 9125
             n_limit = 1048576
+        elif (
+            isinstance(generating_vector, str)
+            and generating_vector == "kuo.lattice-39102-1024-1048576.3600.txt"
+        ):
+            self.gen_vec_source = generating_vector
+            gen_vec = np.load(
+                dirname(abspath(__file__))
+                + "/generating_vectors/kuo.lattice-39102-1024-1048576.3600.npy"
+            )[None, :]
+            d_limit = 3600
+            n_limit = 1048576
         elif isinstance(generating_vector, str):
             self.gen_vec_source = generating_vector
-            assert generating_vector[-4:] == ".txt"
+            if not (generating_vector[-4:] == ".txt"):
+                raise AssertionError
             local_root = dirname(abspath(__file__)) + "/generating_vectors/"
             repos = DataSource()
             if repos.exists(local_root + generating_vector):
@@ -247,11 +259,13 @@ class Lattice(AbstractLDDiscreteDistribution):
             n_limit = int(2**m_max)
             d_limit = int(gen_vec.shape[-1])
         elif isinstance(generating_vector, int):
-            assert 1 < generating_vector < 27, "int generating vector out of range"
+            if not (1 < generating_vector < 27):
+                raise AssertionError("int generating vector out of range")
             n_limit = 2**generating_vector
-            assert isinstance(
+            if not (isinstance(
                 dimension, int
-            ), "random generating vector requires int dimension"
+            )):
+                raise AssertionError("random generating vector requires int dimension")
             d_limit = dimension
         else:
             raise ParameterError(
@@ -274,20 +288,23 @@ class Lattice(AbstractLDDiscreteDistribution):
                     + 1,
                 ]
             ).copy()
-        assert isinstance(gen_vec, np.ndarray)
+        if not (isinstance(gen_vec, np.ndarray)):
+            raise AssertionError
         gen_vec = np.atleast_2d(gen_vec)
-        assert (
+        if not (
             gen_vec.ndim == 2
             and gen_vec.shape[1] >= self.d
             and (gen_vec.shape[0] == 1 or gen_vec.shape[0] == self.replications)
-        ), "invalid gen_vec.shape = %s" % str(gen_vec.shape)
+        ):
+            raise AssertionError("invalid gen_vec.shape = %s" % str(gen_vec.shape))
         self.gen_vec = gen_vec[:, self.dvec].copy()
         self.order = str(order).upper().strip().replace("_", " ")
         if self.order == "GRAY CODE":
             self.order = "GRAY"
         if self.order == "NATURAL":
             self.order = "RADICAL INVERSE"
-        assert self.order in ["LINEAR", "RADICAL INVERSE", "GRAY"]
+        if not (self.order in ["LINEAR", "RADICAL INVERSE", "GRAY"]):
+            raise AssertionError
         self.randomize = str(randomize).upper()
         if self.randomize == "TRUE":
             self.randomize = "SHIFT"
@@ -295,14 +312,16 @@ class Lattice(AbstractLDDiscreteDistribution):
             self.randomize = "FALSE"
         if self.randomize == "NO":
             self.randomize = "FALSE"
-        assert self.randomize in ["SHIFT", "FALSE"]
+        if not (self.randomize in ["SHIFT", "FALSE"]):
+            raise AssertionError
         if self.randomize == "SHIFT":
             self.shift = self.rng.uniform(size=(self.replications, self.d))
         if self.randomize == "FALSE":
-            assert self.gen_vec.shape[0] == self.replications, (
-                "randomize='FALSE' but replications = %d does not equal the number of sets of generating vectors %d"
-                % (self.replications, self.gen_vec.shape[0])
-            )
+            if not (self.gen_vec.shape[0] == self.replications):
+                raise AssertionError(
+                    "randomize='FALSE' but replications = %d does not equal the number of sets of generating vectors %d"
+                    % (self.replications, self.gen_vec.shape[0])
+                )
 
     def _gen_samples(self, n_min, n_max, return_binary, warn):
         if return_binary:
@@ -318,14 +337,16 @@ class Lattice(AbstractLDDiscreteDistribution):
         n_start = np.uint64(n_min)
         x = np.empty((r_x, n, d), dtype=np.float64)
         if self.order == "LINEAR":
-            assert (
+            if not (
                 r_x == 1
-            ), "lattice linear currently requires there be only 1 generating matrix"
+            ):
+                raise AssertionError("lattice linear currently requires there be only 1 generating matrix")
             x = self._gail_linear(n_min, n_max)[None, :, :]
         elif self.order == "RADICAL INVERSE":
-            assert (n_min == 0 or (n_min & (n_min - 1)) == 0) and (
+            if not ((n_min == 0 or (n_min & (n_min - 1)) == 0) and (
                 n_max == 0 or (n_max & (n_max - 1)) == 0
-            ), "lattice in natural order requires n_min and n_max be 0 or powers of 2"
+            )):
+                raise AssertionError("lattice in natural order requires n_min and n_max be 0 or powers of 2")
             _ = qmctoolscl.lat_gen_natural(
                 r_x, n, d, n_start, self.gen_vec, x, backend="c"
             )
@@ -334,7 +355,8 @@ class Lattice(AbstractLDDiscreteDistribution):
                 r_x, n, d, n_start, self.gen_vec, x, backend="c"
             )
         else:
-            assert False, "invalid lattice order"
+            if not (False):
+                raise AssertionError("invalid lattice order")
         if self.randomize == "FALSE":
             xr = x
         elif self.randomize == "SHIFT":
@@ -352,7 +374,22 @@ class Lattice(AbstractLDDiscreteDistribution):
         x = np.outer(y, self.gen_vec) % 1
         return x
 
-    def calculate_y(self, m_low, m_high, y):
+    def calculate_y(self, m_low: int, m_high: int, y: np.ndarray) -> np.ndarray:
+        """Refine 1D interval midpoints from level `m_low` up to `m_high`.
+
+        At each level, interleaves the current midpoints `y` with the new
+        midpoints introduced at that level, doubling the length of `y` each
+        step. Used internally by `_gail_linear` to build up linear-order
+        lattice coordinates level-by-level.
+
+        Args:
+            m_low (int): Starting level (`y` must already hold the midpoints for this level).
+            m_high (int): Final level (exclusive) to refine up to.
+            y (np.ndarray): Interval midpoints at level `m_low`, shape `(2**(m_low-1), 1)`.
+
+        Returns:
+            np.ndarray: Interval midpoints at level `m_high`, shape `(2**(m_high-1), 1)`.
+        """
         for m in range(m_low, m_high):
             n = 2**m
             y_next = np.arange(1 / n, 1, 2 / n).reshape((int(n / 2), 1))
@@ -385,3 +422,91 @@ class Lattice(AbstractLDDiscreteDistribution):
             order=self.order,
             m_max=self.input_m_max,
         )
+
+    def expected_squared_periodic_discrepancies(
+        self,
+        n_max: int,
+        coord_weights: Union[None, np.ndarray] = None,
+        kernel: Union[None, Callable] = None,
+    ) -> np.ndarray:
+        """Returns the expected squared periodic discrepancies for each of the first n_max points of the lattice sequence.
+
+        Args:
+            n_max (int): Number of prefixes to evaluate, between 1 and `self.n_limit`.
+            coord_weights (Union[None, np.ndarray]): Coordinate weights for the discrepancy calculation. If None, uses weights gamma_j = j^(-2).
+            kernel (Union[None, Callable]): Kernel function for the discrepancy calculation. If None, uses the second bernoulli polynomial.
+        
+        Returns:
+            np.ndarray: Expected squared discrepancies for prefixes of length 1 through `n_max`.
+                Shape `(n_max,)` for one generating vector or `(g, n_max)` for `g` vectors.
+        """
+
+        if not isinstance(n_max, (int, np.integer)) or not 1 <= n_max <= self.n_limit:
+            raise ParameterError(f"n_max must be an integer between 1 and n_limit ({self.n_limit})")
+        if coord_weights is not None and len(coord_weights) < self.d:
+            raise ValueError("Length of coord_weights must be greater than or equal to the dimension of the lattice")
+        if coord_weights is None:
+            coord_weights = np.array([j**(-2) for j in range(1, self.d + 1)], dtype=np.float64)
+        if self.order == "LINEAR":
+            raise NotImplementedError("expected_squared_periodic_discrepancies not implemented for linear order")
+
+        if kernel is None:
+            kernel = lambda x: x * (x - 1) + 1/6
+
+        coord_weights = coord_weights[:self.d]
+
+        k_tilde = lambda x: np.prod(1 + coord_weights * kernel(x), axis=-1)
+        
+        # generate the vdc points without any random shift
+        r_x = np.uint64(self.gen_vec.shape[0])
+        m = (int(n_max) - 1).bit_length()
+        n = np.uint64(2**m)
+        d = np.uint64(self.d)
+        n_start = np.uint64(0)
+        x = np.empty((r_x, n, d), dtype=np.float64)
+        _ = qmctoolscl.lat_gen_natural(r_x, n, d, n_start, self.gen_vec, x, backend="c")
+        k_vector = k_tilde(x)
+        idx = np.arange(n_max)
+        k_const = -1 + k_vector[:, :1] / (idx + 1.0)
+
+        # For each generating vector, add the dyadic block sums for the set bits of each index.
+        w = np.zeros_like(k_const)
+        for i in range(m):
+            block = k_vector[:, 2**i : 2**(i + 1)].sum(axis=1, keepdims=True)
+            w += block * ((idx >> i) & 1)
+        discs = k_const + np.cumsum(2.0 * w, axis=1) / (idx + 1.0) ** 2
+        return discs[0] if r_x == 1 else discs
+
+
+    def wssd(
+        self,
+        n_max: int,
+        coord_weights: Union[None, np.ndarray] = None,
+        sample_weights: Union[None, np.ndarray] = None,
+        kernel: Union[None, Callable] = None,
+    ) -> Union[float, np.ndarray]:
+        """Returns the weighted sum of the expected squared periodic discrepancies for the first n_max points of the lattice sequence.
+
+        Args:
+            n_max (int): Number of prefixes to evaluate, between 1 and `self.n_limit`.
+            coord_weights (Union[None, np.ndarray]): Coordinate weights for the discrepancy calculation. If None, uses weights gamma_j = j^(-2).
+            sample_weights (Union[None, np.ndarray]): One weight per prefix, shape `(n_max,)`. If None, uses weights w_n = n.
+            kernel (Union[None, Callable]): Kernel function for the discrepancy calculation. If None, uses the second bernoulli polynomial.
+
+        Returns:
+            Union[float, np.ndarray]: A scalar for one generating vector or
+                an array of shape `(g,)` for `g` vectors.
+        """
+        if coord_weights is not None and len(coord_weights) < self.d:
+            raise ValueError("Length of coord_weights must be greater than or equal to the dimension of the lattice")
+        if coord_weights is not None:
+            coord_weights = coord_weights[:self.d]
+        if sample_weights is not None:
+            sample_weights = np.asarray(sample_weights)
+            if sample_weights.shape != (n_max,):
+                raise ValueError(f"sample_weights must have shape ({n_max},)")
+
+        discs = self.expected_squared_periodic_discrepancies(n_max, coord_weights=coord_weights, kernel=kernel)
+        if sample_weights is None:
+            sample_weights = np.arange(1, int(n_max) + 1, dtype=np.float64)
+        return discs @ sample_weights

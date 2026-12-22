@@ -1,3 +1,8 @@
+from ..discrete_distribution.abstract_discrete_distribution import (
+    AbstractDiscreteDistribution,
+)
+from ..true_measure.abstract_true_measure import AbstractTrueMeasure
+from typing import Union
 from .copula import (
     AbstractCopula,
     _clip_unit_interval,
@@ -10,12 +15,11 @@ from ..util import DimensionError, ParameterError
 from ..discrete_distribution import DigitalNetB2
 
 import numpy as np
-from scipy.stats import norm
+from scipy.special import ndtr, ndtri
 
 
 class GaussianCopula(AbstractCopula):
-    r"""
-    Gaussian copula transform with user supplied univariate marginals.
+    r"""Gaussian copula transform with user supplied univariate marginals.
 
     This TrueMeasure separates the dependence model from the marginal
     distributions:
@@ -26,9 +30,9 @@ class GaussianCopula(AbstractCopula):
     4. apply each marginal quantile function.
 
     SciPy calls the quantile function ``ppf``. The marginal objects must expose
-    this method. If they also expose
-    ``cdf`` and ``pdf`` or ``logpdf``, then ``_weight`` computes the Gaussian
-    copula joint density. Otherwise weights are treated as one with a warning.
+    this method. If they also expose ``cdf`` and ``pdf`` or ``logpdf``, then
+    ``_weight`` computes the Gaussian copula joint density. Otherwise weights
+    are treated as one with a warning.
 
     Examples:
         >>> import numpy as np
@@ -38,6 +42,11 @@ class GaussianCopula(AbstractCopula):
         >>> corr = [[1.0, 0.6], [0.6, 1.0]]
         >>> tm = GaussianCopula(sampler, marginals=marginals, correlation=corr)
         >>> x = tm(4)
+        >>> np.round(x, 7)
+        array([[ 0.3725672, 11.5224564],
+               [ 0.1236012,  3.32328  ],
+               [ 0.6874356,  4.9549521],
+               [ 0.2347616,  5.3863315]])
         >>> x.shape
         (4, 2)
         >>> bool(np.isfinite(x).all())
@@ -48,6 +57,9 @@ class GaussianCopula(AbstractCopula):
                              <...rv_continuous_frozen object at ...>]
             correlation     [[1.  0.6]
                              [0.6 1. ]]
+
+        With independent replications:
+
         >>> rep_marginals = [stats.beta(a=2, b=5), stats.gamma(a=3, scale=2), stats.expon()]
         >>> rep_corr = [[1.0, 0.6, 0.3],
         ...             [0.6, 1.0, 0.2],
@@ -58,33 +70,44 @@ class GaussianCopula(AbstractCopula):
         ...     correlation=rep_corr,
         ... )
         >>> samples = rep_tm(4)
+        >>> np.round(samples, 7)
+        array([[[0.159713 , 2.4663591, 1.0728149],
+                [0.3503251, 7.6028913, 0.678263 ],
+                [0.2564908, 7.6983817, 0.0980334],
+                [0.5288754, 6.7286759, 2.0286091]],
+        <BLANKLINE>
+               [[0.2427454, 8.303533 , 0.6942676],
+                [0.2803277, 2.1480346, 0.4113039],
+                [0.1536593, 2.9965801, 0.0505336],
+                [0.3913078, 7.6074511, 1.7143365]]])
         >>> samples.shape
         (2, 4, 3)
         >>> bool(np.isfinite(samples).all())
         True
+
+        Additional dimension and parameter checks:
+
         >>> GaussianCopula(DigitalNetB2(1, seed=7), marginals=[stats.norm()], correlation=[[1.0]])(4).shape
         (4, 1)
 
     **References:**
 
-    1.  Roger B. Nelsen. *An Introduction to Copulas*. Second Edition,
-        Springer Series in Statistics, Springer, 2006.
-        [doi:10.1007/0-387-28678-0](https://doi.org/10.1007/0-387-28678-0).
+    [1] R. B. Nelsen, *An Introduction to Copulas*, 2nd ed., Springer Series in Statistics. Springer, 2006. [Online]. Available: [https://doi.org/10.1007/0-387-28678-0](https://doi.org/10.1007/0-387-28678-0)
 
-    2.  Mathieu Cambou, Marius Hofert, and Christiane Lemieux.
-        "Quasi-random numbers for copula models."
-        [arXiv:1508.03483](https://arxiv.org/abs/1508.03483).
+    [2] M. Cambou, M. Hofert, and C. Lemieux, "Quasi-random numbers for copula models," arXiv preprint arXiv:1508.03483, 2015.
     """
 
-    def __init__(self, sampler, marginals, correlation):
-        r"""
+    def __init__(self, sampler: Union[AbstractDiscreteDistribution, AbstractTrueMeasure], marginals: list, correlation: np.ndarray) -> None:
+        r"""Initialize a GaussianCopula true measure.
+
         Args:
             sampler (Union[AbstractDiscreteDistribution, AbstractTrueMeasure]):
                 A sampler or transform whose range is the unit cube.
             marginals (list): Length d list of SciPy-like univariate
                 distributions implementing a quantile function, called ``ppf``
                 in SciPy.
-            correlation (np.ndarray): d x d positive definite correlation matrix.
+            correlation (np.ndarray): d x d positive definite correlation
+                matrix.
         """
         self.parameters = ["marginals", "correlation"]
         super(GaussianCopula, self).__init__(sampler=sampler, marginals=marginals)
@@ -110,7 +133,7 @@ class GaussianCopula(AbstractCopula):
 
         u = _clip_unit_interval(x)
         z_dep = self._gaussian_transform._transform(u)
-        return _clip_unit_interval(norm.cdf(z_dep))
+        return _clip_unit_interval(ndtr(z_dep))
 
 
     def _weight(self, x):
@@ -120,8 +143,8 @@ class GaussianCopula(AbstractCopula):
         except ParameterError:
             return self._unit_weight_with_warning(x)
 
-        z = norm.ppf(u)
-        quad = np.einsum("...i,ij,...j->...", z, self._corr_inv_minus_eye, z)
+        z = ndtri(u)
+        quad = ((z @ self._corr_inv_minus_eye) * z).sum(-1)
         log_copula_density = -0.5 * self._logdet_corr - 0.5 * quad
 
         return np.exp(log_copula_density + log_marginal_density)

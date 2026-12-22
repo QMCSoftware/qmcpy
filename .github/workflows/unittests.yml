@@ -11,6 +11,20 @@ on:
       - master
   workflow_dispatch:
 
+# CodeQL "Workflow does not contain permissions": restrict the GITHUB_TOKEN to
+# the minimum. These jobs only read the repo -- checkout, Python setup,
+# caching, and tests. Codecov uploads authenticate with CODECOV_TOKEN, not the
+# GITHUB_TOKEN, so no write scope is needed.
+permissions:
+  contents: read
+
+# pytest-xdist already runs tests concurrently. Limit nested numerical threads.
+env:
+  OPENBLAS_NUM_THREADS: '1'
+  OMP_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  VECLIB_MAXIMUM_THREADS: '1'
+
 concurrency:
   group: unittests-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -19,38 +33,37 @@ jobs:
   tests:
     name: Unit Tests on ${{ matrix.os }} (Python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
+    env:
+      # Restore pip's cache under --find-links without archiving a second copy of every wheel.
+      PIP_CACHE_DIR: ${{ github.workspace }}/.wheels/pip
     strategy:
+        fail-fast: false
         matrix:
+            # Floor is 3.10 -- the `test` extra needs pytest >= 9.0.3 and
+            # parsl >= 2026.01.05, which both require 3.10+. Older interpreters
+            # run in core-tests below. All Tests covers 3.13 on all three OSes.
             include:
-              - os: macos-latest
-                python-version: '3.5'
-              - os: macos-latest
-                python-version: '3.8'
               - os: macos-latest
                 python-version: '3.11'
               - os: macos-latest
                 python-version: '3.14'
               - os: ubuntu-latest
-                python-version: '3.6'
-              - os: ubuntu-latest
-                python-version: '3.9'
-              - os: ubuntu-latest
                 python-version: '3.12'
               - os: windows-latest
-                python-version: '3.7'
-              - os: windows-latest
                 python-version: '3.10'
-              - os: windows-latest
-                python-version: '3.13'
     steps:
       - uses: actions/checkout@v4
 
-      - uses: conda-incubator/setup-miniconda@v3
+      - uses: actions/setup-python@v6
+        id: python
         with:
-          miniconda-version: "latest"
-          auto-activate-base: true
-          conda-remove-defaults: true
-          use-only-tar-bz2: true
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Verify interpreter matches the matrix
+        run: |
+          python -c "import sys; print(sys.executable, sys.version); got='.'.join(map(str,sys.version_info[:2])); want='${{ matrix.python-version }}'; assert got==want, 'matrix says %s but interpreter is %s'%(want,got)"
 
       # -----------------------------------------------------------
       # Clean old coverage files
@@ -97,12 +110,6 @@ jobs:
           swapon --show
           free -h
 
-      - name: Add 12GB swap (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          sudo mkfile 12g /private/var/vm/tempswapfile
-          sudo chmod 600 /private/var/vm/tempswapfile
-
       - name: Configure pagefile (Windows) via CIM (12GB)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -134,28 +141,13 @@ jobs:
           "=== Pagefile settings ==="
           Get-CimInstance Win32_PageFileSetting | Format-Table Name,InitialSize,MaximumSize -Auto
 
-      - name: Free space (Linux)
+      - name: Free space for Linux dependencies if less than 20 GiB is available
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get clean
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
-          conda clean --all --yes
-          pip cache purge || true
-          df -h
-
-      - name: Free space (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          conda clean --all --yes
-          pip cache purge || true
-          df -h
-
-      - name: Free space (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          conda clean --all --yes || true
-          pip cache purge || true
-          Get-Volume | Select-Object DriveLetter, Size, SizeRemaining | Format-Table
+          if (( $(df -Pk . | awk 'NR == 2 {print $4}') < 20 * 1024 * 1024 )); then
+            sudo apt-get clean
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          fi
 
       - name: Show runner resources
         if: runner.os != 'Windows'
@@ -167,65 +159,163 @@ jobs:
       - name: Show runner resources
         if: runner.os == 'Windows'
         run: |
-          Get-WmiObject Win32_PageFileUsage | Select-Object Name, AllocatedBaseSize
-          Get-ComputerInfo -Property CsTotalPhysicalMemory
+          Get-CimInstance Win32_PageFileUsage | Select-Object Name, AllocatedBaseSize
+          Get-CimInstance Win32_ComputerSystem | Select-Object TotalPhysicalMemory
 
-      - name: Cache pip packages
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/pip
-            ~/.cache/pip/wheels
-            ~/Library/Caches/pip
-            ~/Library/Caches/pip/wheels
-            ~\AppData\Local\pip\Cache
-            ~\AppData\Local\pip\Cache\wheels
-          key: ${{ runner.os }}-pip-${{ hashFiles('pyproject.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-pip-
-
-      - name: Cache wheel files
-        uses: actions/cache@v4
-        with:
-          path: ./.wheels
-          key: ${{ runner.os }}-wheels-${{ hashFiles('pyproject.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-wheels-
-
-      - name: Build and cache wheels (Linux)
-        if: runner.os == 'Linux'
+      - name: Build wheels on cache miss (Linux)
+        if: runner.os == 'Linux' && steps.python.outputs.cache-hit != 'true'
+        shell: bash
         run: |
-          python -m pip wheel -w ./.wheels .[test,test_torch,test_gpytorch,test_botorch,test_umbridge] || true
+          python -m pip wheel -w ./.wheels ".[test,test_torch,test_gpytorch,test_botorch,test_umbridge,test_pymc]" || true
 
       - name: Install Python dependencies (Linux)
         if: runner.os == 'Linux'
+        shell: bash
         run: |
-          pip install --find-links ./.wheels -e ".[test,test_torch,test_gpytorch,test_botorch,test_umbridge]"
+          pip install --find-links ./.wheels -e ".[test,test_torch,test_gpytorch,test_botorch,test_umbridge,test_pymc]"
 
-      - name: Build and cache wheels (macOS)
-        if: runner.os == 'macOS'
+      - name: Build wheels on cache miss (macOS)
+        if: runner.os == 'macOS' && steps.python.outputs.cache-hit != 'true'
+        shell: bash
         run: |
-          python -m pip wheel -w ./.wheels .[test,test_torch,test_gpytorch,test_botorch] || true
+          EXTRAS=".[test,test_torch,test_gpytorch,test_botorch,test_pymc]"
+          # pymc >= 6.0.1 requires Python >= 3.12; drop it below that floor.
+          if [ "${{ matrix.python-version }}" = "3.11" ]; then
+            EXTRAS=".[test,test_torch,test_gpytorch,test_botorch]"
+          fi
+          python -m pip wheel -w ./.wheels "$EXTRAS" || true
 
       - name: Install Python dependencies (macOS)
         if: runner.os == 'macOS'
+        shell: bash
         run: |
-          pip install --find-links ./.wheels -e ".[test,test_torch,test_gpytorch,test_botorch]"
+          EXTRAS=".[test,test_torch,test_gpytorch,test_botorch,test_pymc]"
+          if [ "${{ matrix.python-version }}" = "3.11" ]; then
+            EXTRAS=".[test,test_torch,test_gpytorch,test_botorch]"
+          fi
+          pip install --find-links ./.wheels -e "$EXTRAS"
 
-      - name: Build and cache wheels (Windows)
-        if: runner.os == 'Windows'
+      - name: Build wheels on cache miss (Windows)
+        if: runner.os == 'Windows' && steps.python.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
-          python -m pip wheel -w ./.wheels .[test,test_torch,test_gpytorch,test_botorch] || Write-Host 'wheel build step completed'
+          $Extras = ".[test,test_torch,test_gpytorch,test_botorch,test_pymc]"
+          # pymc >= 6.0.1 requires Python >= 3.12; drop it below that floor.
+          if ("${{ matrix.python-version }}" -eq "3.10") {
+            $Extras = ".[test,test_torch,test_gpytorch,test_botorch]"
+          }
+          python -m pip wheel -w ./.wheels $Extras || Write-Host 'wheel build step completed'
 
       - name: Install Python dependencies (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          pip install --find-links ./.wheels -e '.[test,test_torch,test_gpytorch,test_botorch]'
+          $Extras = ".[test,test_torch,test_gpytorch,test_botorch,test_pymc]"
+          if ("${{ matrix.python-version }}" -eq "3.10") {
+            $Extras = ".[test,test_torch,test_gpytorch,test_botorch]"
+          }
+          pip install --find-links ./.wheels -e "$Extras"
 
       # -----------------------------------------------------------
       # Run unittests for Python source files
       # -----------------------------------------------------------
-      - name: Run unittests (parallel)
-        run: make unittests
+      # --durations=20 reports the 20 slowest pytest phases (setup, call, or teardown).
+      - name: Run unit tests
+        run: make unittests PYTEST_EXTRA_ARGS=--durations=20
+
+  # Exercise the supported 3.9 floor without the `test` extra's Python 3.10+
+  # dependencies. First verify the built wheel as a user would install it;
+  # then run test/test_*.py against the slim `test_core` extra. Modules needing
+  # an optional stack skip themselves via pytest.importorskip.
+  # The 3.9 support claim is OS-independent, so prove it on every OS we ship
+  # for. qmctoolscl publishes exactly one wheel (cp312, win_amd64), so all three
+  # legs build it from its sdist -- which is precisely the risk being covered.
+  core-tests:
+    name: Core Unit Tests on ${{ matrix.os }} (Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+        fail-fast: false
+        matrix:
+            os: [ubuntu-24.04, macos-latest, windows-latest]
+            python-version: ['3.9']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Verify interpreter matches the matrix
+        run: |
+          python -c "import sys; print(sys.executable, sys.version); got='.'.join(map(str,sys.version_info[:2])); want='${{ matrix.python-version }}'; assert got==want, 'matrix says %s but interpreter is %s'%(want,got)"
+
+      - name: Build and test the user wheel (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          python -m pip install build
+          python -m build --wheel
+          python -m pip install dist/*.whl
+          python -m pip check
+          python -c "import os,tempfile; os.chdir(tempfile.gettempdir()); import qmcpy; print(qmcpy.__file__)"
+
+      - name: Build and test the user wheel (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -m pip install build
+          python -m build --wheel
+          $wheel = (Get-ChildItem dist/*.whl | Select-Object -First 1).FullName
+          python -m pip install $wheel
+          python -m pip check
+          python -c "import os,tempfile; os.chdir(tempfile.gettempdir()); import qmcpy; print(qmcpy.__file__)"
+
+      - name: Install qmcpy and minimal test dependencies
+        run: python -m pip install -e ".[test_core]"
+
+      - name: Check workflow selection and Linux setup
+        if: runner.os == 'Linux'
+        run: make simulate_ci_scope simulate_ci_linux
+
+      - name: Run core unit tests
+        run: make unittests_core PYTEST_EXTRA_ARGS=--durations=20
+
+  prerelease-tests:
+    name: Core Unit Tests (Python ${{ matrix.python-version }}, pre-release)
+    runs-on: ubuntu-latest
+    # Never gate a merge on an unreleased interpreter.
+    continue-on-error: true
+    strategy:
+        fail-fast: false
+        matrix:
+            python-version: ['3.15.0-rc.1']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          allow-prereleases: true
+
+      - name: Report interpreter
+        run: python -VV
+
+      # Step-level continue-on-error is still needed: without it a failed
+      # install would skip the reporting step below.
+      - name: Install qmcpy and minimal test dependencies
+        id: install
+        continue-on-error: true
+        run: pip install -e ".[test_core]"
+
+      - name: Run core unit tests
+        if: steps.install.outcome == 'success'
+        run: make unittests_core
+
+      - name: Report pre-release ecosystem not ready
+        if: steps.install.outcome != 'success'
+        run: |
+          echo "::warning title=Python ${{ matrix.python-version }} not installable::\
+          qmcpy could not be installed on Python ${{ matrix.python-version }}. \
+          This is expected while the scientific stack lacks cp315 wheels (scipy \
+          and scikit-learn in particular). See the install log above; when this \
+          job passes, promote 3.15 into the tests matrix."
