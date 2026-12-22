@@ -17,6 +17,7 @@
   "demos/elliptic-pde.ipynb",
   "demos/gaussian_diagnostics/gaussian_diagnostics_demo.ipynb",
   "demos/iris.ipynb",
+  "demos/kernel_discrepancy.ipynb",
   "demos/korobov_hammersley_latinhypercube_demos.ipynb",
   "demos/lattice_kronecker_methods.ipynb",
   "demos/lattice_random_generator.ipynb",

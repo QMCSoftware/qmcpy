@@ -14,6 +14,7 @@ from .si_dsi_kernels import (
     KernelDigShiftInvarCombined,
 )
 from .multitask_kernel import KernelMultiTask, KernelMultiTaskDerivs
+from .discrepancy import squared_discrepancy
 
 KernelSI = KernelShiftInvar
 KernelSICombined = KernelShiftInvarCombined

@@ -477,6 +477,36 @@ class KernelShiftInvar(AbstractSIDSIKernel):
         else:
             self.lgamma = scipy.special.loggamma
 
+    def kernel_minus_constant(
+        self,
+        x0: Union[np.ndarray, torch.Tensor],
+        x1: Union[np.ndarray, torch.Tensor],
+    ) -> Union[np.ndarray, torch.Tensor]:
+        """Evaluate the scaled kernel remainder directly.
+
+        Args:
+            x0 (Union[np.ndarray, torch.Tensor]): First input, shape (..., d).
+            x1 (Union[np.ndarray, torch.Tensor]): Second input, shape (..., d).
+
+        Returns:
+            Union[np.ndarray, torch.Tensor]: The ordinary kernel value minus its
+                constant scale, with the same broadcasting as the kernel call.
+        """
+        return self(x0, x1, _return_remainder=True)
+
+    def parsed___call__(
+        self, x0, x1, beta0, beta1, c, batch_params, stable=False, *,
+        _return_remainder=False,
+    ):
+        """Dispatch the full kernel or the direct remainder on prepared inputs."""
+        if not _return_remainder:
+            return super().parsed___call__(x0, x1, beta0, beta1, c, batch_params, stable)
+        kparts = self.get_per_dim_components(x0, x1, beta0, beta1)
+        _, remainder = self.combine_per_dim_components_raw_m1(
+            kparts, beta0, beta1, c, batch_params, stable=True
+        )
+        return remainder
+
     def get_per_dim_components(self, x0, x1, beta0, beta1):
         """Per-dimension Bernoulli-polynomial components; see the class
         docstring for the kernel formula.
