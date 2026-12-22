@@ -13,14 +13,15 @@ Scope, and what is deliberately excluded:
   ``docs/AGENTS.md``, ``docs/CONTRIBUTING.md``, ``docs/community.md``,
   ``docs/demos/``, ``docs/paper/``); checking a generated copy would just
   duplicate (or, once it drifts, contradict) findings from its source.
-* ``demos/**/*.ipynb`` markdown cells.
+* ``demos/**/*.ipynb`` Markdown cells, including multi-cell bibliographies.
 * ``paper/paper.md`` and every ``*.bib`` file are OUT OF SCOPE on purpose:
   that paper is built by Pandoc from BibTeX keys (``[@key]``) resolved
   against ``paper/paper.bib`` under a citation-style-language template, a
   completely different (and already-correct) mechanism. Rewriting its prose
   citations here would not match what Pandoc actually renders.
 
-What is checked (informational by default; ``--strict`` fails the build):
+All checks are informational by default. With ``--strict``, only
+``unused-reference`` remains a warning because reading lists need no inline citations.
 
 * ``header-not-colon`` (docstrings only) -- ``References`` / ``**References**``
   instead of the canonical ``References:`` every other Google-style section
@@ -30,6 +31,12 @@ What is checked (informational by default; ``--strict`` fails the build):
 * ``numbering-not-sequential`` -- a section's bracket/dot numbers are not
   exactly ``1, 2, 3, ...`` in the order they appear.
 * ``missing-year`` -- an entry with no 4-digit year anywhere in its text.
+* ``undefined-citation`` (``*.md``/``*.ipynb`` only) -- a ``[N]`` cited in
+  the text has no matching ``[N]`` entry in that same document's References
+  section.
+* ``invalid-citation-range`` -- a citation range runs backwards.
+* ``unused-reference`` (``*.md``/``*.ipynb`` only) -- no citation was found
+  for an entry. Both ``[3, 4, 5]`` and ``[3]-[5]`` include ``[4]``.
 
 What ``--fix`` actually rewrites (only the unambiguous, purely presentational
 cases; everything else above is reported but left for a human, since blindly
@@ -39,26 +46,33 @@ this script cannot reliably parse):
 
 * ``**References**`` / ``References`` (bare header line) -> ``References:``
   in docstrings.
-* ``$[N]$`` -> ``[N]`` in markdown / notebooks (strips a LaTeX math-mode
-  wrapper some notebooks used around an otherwise-correct bracket number).
+* ``$[N]$`` -> ``[N]`` in Markdown and notebooks, preserving inline code,
+  fenced examples and HTML comments.
 
 Usage:
     python scripts/check_ref_style.py [PATH ...] [--strict] [--fix] [--quiet]
                                       [--diff [REF]]
 
 PATH defaults to the whole repository. ``--fix`` rewrites files in place and
-then reports what remains; combine with ``--strict`` to fail if anything is
-still flagged after fixing. ``--diff [REF]`` (REF defaults to ``develop``)
+then reports what remains. With ``--strict``, only unused references can
+remain without failing the check. ``--diff [REF]`` (REF defaults to ``develop``)
 restricts scanning/fixing to files that changed relative to REF -- committed
-on the branch, modified in the working tree, or untracked.
+on the branch, modified in the working tree, or untracked. A malformed Markdown
+cell reports its file and cell number. With ``--fix``, validation precedes all writes.
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+
+if __package__:
+    from .check_latex_math import _strip_math
+else:
+    from check_latex_math import _strip_math
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -74,8 +88,10 @@ _GENERATED_DIRS = (REPO_ROOT / "docs" / "demos", REPO_ROOT / "docs" / "paper")
 
 # A docstring/markdown/notebook line that *is* a References-type heading.
 _DOCSTRING_HEADER = re.compile(r"^\*{0,2}References:?\*{0,2}\s*$")
-_MD_HEADING = re.compile(r"^#{1,6}\s.*\bReferences\b", re.IGNORECASE)
-_MD_BOLD_HEADING = re.compile(r"^\*\*[^*]*\bReferences\b[^*]*\*\*\s*$", re.IGNORECASE)
+_MD_HEADING = re.compile(r"^#{1,6}\s.*\b(?:References|Bibliography)\b", re.IGNORECASE)
+_MD_BOLD_HEADING = re.compile(
+    r"^\*\*[^*]*\b(?:References|Bibliography)\b[^*]*\*\*\s*$", re.IGNORECASE
+)
 # Any other canonical Google docstring section that would end a References
 # block (kept in sync with check_docstring.py's GOOGLE_SECTIONS).
 _NEXT_DOCSTRING_SECTION = re.compile(
@@ -125,13 +141,13 @@ class Section:
             self.entries[-1][3] = f"{self.entries[-1][3]} {text}".strip()
 
 
-def _find_sections_in_lines(lines, is_docstring):
+def _find_sections_in_lines(lines, is_docstring, *, section_breaks=()):
     """Split `lines` (1-indexed access via enumerate below) into Sections.
 
     A section runs from a References-type header to the next header of the
     same kind (docstring: any canonical section; markdown: any heading line
     at or above the References heading's own level, approximated here by any
-    line starting with '#') or end of text.
+    line starting with '#'), a notebook section break, or end of text.
     """
     sections = []
     i = 0
@@ -149,7 +165,7 @@ def _find_sections_in_lines(lines, is_docstring):
         section = Section(i + 1, line.strip(), is_docstring)
         j = i + 1
         entry_open = False  # True right after a marker line, until a blank line
-        while j < n:
+        while j < n and j not in section_breaks:
             body_line = lines[j].rstrip("\n")
             stripped = body_line.strip()
             if is_docstring and _NEXT_DOCSTRING_SECTION.match(stripped):
@@ -224,8 +240,9 @@ def _check_section(path, section):
 def _fix_lines(lines, is_docstring):
     """Apply only the unambiguous fixes; return (new_lines, changed)."""
     changed = False
-    new_lines = []
-    for line in lines:
+    new_lines = list(lines)
+    visible = lines if is_docstring else _mask_fences(lines)
+    for i, line in enumerate(lines):
         stripped = line.rstrip("\n")
         newline_suffix = line[len(stripped):]
         fixed = stripped
@@ -237,10 +254,11 @@ def _fix_lines(lines, is_docstring):
                 fixed = f"{leading_ws}**{body[2:-2]}:**"
             else:
                 fixed = f"{leading_ws}{body}:"
-        fixed, n = re.subn(r"\$\[(\d+)\]\$", r"[\1]", fixed)
+        fixed = re.sub(r"\$(\[\d+\])\$",
+                       lambda m: m[1] if visible[i].startswith(m[0], m.start()) else m[0], fixed)
         if fixed != stripped:
+            new_lines[i] = fixed + newline_suffix
             changed = True
-        new_lines.append(fixed + newline_suffix)
     return new_lines, changed
 
 
@@ -266,10 +284,171 @@ def _iter_notebook_files(root):
 
 
 # --------------------------------------------------------------------------
+# Citation/entry key matching (cited [N] vs. defined [N], same document)
+# --------------------------------------------------------------------------
+
+# A prose citation is always preceded by whitespace/punctuation or
+# line-start ("following [2]", "[1] Author..."); require that so code-like
+# indexing (`s(1)[0]`, `w[0]`, `data['x'][-1]`) in a doctest/example line
+# doesn't get mistaken for citing reference [0].
+# Only positive numbers form a citation group. The two hyphens in [1 -- 3]
+# distinguish a range from a character class such as [0-9].
+_CITATION = re.compile(
+    r"(?<![\w)\]'\"])\[(?:(\d+)"
+    r"(?:(?:\]\s*(?:–|--?)\s*\[|\s*--\s*)(\d+))?"
+    r"|(?P<group>[1-9]\d*(?:\s*,\s*[1-9]\d*)+))\]"
+)
+_CODE_FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
+_MARKDOWN_TOKEN = re.compile(r"<!--|--!?>|`+")
+_BLOCK_HEADING = re.compile(r"^[ \t]*(?:#{1,6}(?:\s|$)|[=-]+\s*$)")
+_PARAGRAPH_START = re.compile(r"^[ \t]*(?:[-+*]|\d{1,9}[.)])\s")
+
+
+def _is_escaped(line, offset):
+    start = offset
+    while start and line[start - 1] == "\\":
+        start -= 1
+    return (offset - start) % 2 != 0
+
+
+def _inline_code_ends(lines, tokens):
+    """Find a matching backtick run within the same Markdown paragraph."""
+    ends = {}
+    next_run = {}
+    for index in range(len(lines) - 1, -1, -1):
+        line = lines[index]
+        if not line.strip() or _CODE_FENCE.match(line):
+            next_run.clear()
+            continue
+        heading = _BLOCK_HEADING.match(line)
+        if heading:
+            next_run.clear()
+        for token in reversed(tokens[index]):
+            if token[0].startswith("`"):
+                width = len(token[0])
+                start = token.start()
+                # An escape consumes the first backtick of an opener only.
+                opener_width = width - _is_escaped(line, start)
+                if opener_width in next_run:
+                    ends[index, start] = next_run[opener_width]
+                next_run[width] = (index, token.end())
+        if heading or _PARAGRAPH_START.match(line):
+            next_run.clear()
+    return ends
+
+
+def _mask_fences(lines):
+    """Mask code and HTML comments without shifting visible text."""
+    masked = []
+    tokens = [list(_MARKDOWN_TOKEN.finditer(line)) for line in lines]
+    code_ends = _inline_code_ends(lines, tokens)
+    fence = code_end = None
+    in_comment = False
+    for index, line in enumerate(lines):
+        match = _CODE_FENCE.match(line)
+        if fence is not None:
+            if match and match.group(1).startswith(fence) and not line[match.end():].strip():
+                fence = None
+            masked.append("")
+        elif match and not in_comment:
+            fence = match.group(1)
+            masked.append("")
+        else:
+            visible, start = list(line), 0
+            for token in tokens[index]:
+                marker = token[0]
+                if in_comment:
+                    if marker in {"-->", "--!>"}:
+                        visible[start:token.end()] = " " * (token.end() - start)
+                        in_comment = False
+                elif code_end is not None:
+                    if code_end == (index, token.end()):
+                        visible[start:token.end()] = " " * (token.end() - start)
+                        code_end = None
+                elif marker == "<!--" and not _is_escaped(line, token.start()):
+                    in_comment = True
+                    start = token.start()
+                elif marker.startswith("`"):
+                    start = token.start()
+                    code_end = code_ends.get((index, start))
+                    # Neutralize literal backticks for the downstream math scanner.
+                    visible[start:token.end()] = " " * (token.end() - start)
+            if in_comment or code_end is not None:
+                end = len(line.rstrip("\r\n"))
+                visible[start:end] = " " * (end - start)
+            masked.append("".join(visible))
+    return masked
+
+
+def _citation_key_findings(scan_lines, definitions):
+    """Cross-reference in-text ``[N]`` citations against defined entries.
+
+    Args:
+        scan_lines: ``[(loc, line_text), ...]`` for every line in the
+            document EXCEPT a References entry's own defining marker line
+            (those come in via `definitions` instead, so a definition is
+            never also counted as a self-citation).
+        definitions: ``[(loc, number), ...]``, one per ``[N] ...`` entry.
+
+    Returns:
+        list of ``(loc, category, detail)`` for undefined citations,
+        reversed ranges and unused references.
+    """
+    defined = {}
+    for loc, number in definitions:
+        defined.setdefault(number, loc)
+
+    cited, findings = {}, []
+    for loc, line in scan_lines:
+        for m in _CITATION.finditer(line):
+            if m["group"]:
+                for number in m["group"].split(","):
+                    cited.setdefault(int(number), loc)
+                continue
+            first = int(m[1])
+            last = int(m[2]) if m[2] else first
+            if last < first:
+                findings.append((loc, "invalid-citation-range", f"{m[0]} runs backwards"))
+                continue
+            # A typo such as [1]–[999999999] must not allocate a billion entries.
+            if last - first > len(defined):
+                findings.append((loc, "undefined-citation", f"{m[0]} spans more entries than defined"))
+                numbers = (n for n in defined if first <= n <= last)
+            else:
+                numbers = range(first, last + 1)
+            for number in numbers:
+                cited.setdefault(number, loc)
+
+    for number, loc in sorted(cited.items()):
+        if number not in defined:
+            findings.append((
+                loc, "undefined-citation",
+                f"[{number}] is cited here but no References entry defines it",
+            ))
+    for number, loc in sorted(defined.items()):
+        if number not in cited:
+            findings.append((
+                loc, "unused-reference",
+                f"no citation found for [{number}] in this document",
+            ))
+    return findings
+
+
+def _bracket_entries(section):
+    """This section's `[N] ...`-marker entries, as (lineno, number) pairs."""
+    return [
+        (lineno, number) for lineno, kind, number, _ in section.entries
+        if kind == "bracket" and number is not None
+    ]
+
+
+# --------------------------------------------------------------------------
 # Per-file-type check/fix
 # --------------------------------------------------------------------------
 
 def check_python_file(path):
+    # Docstrings often list sources for the whole algorithm without inline
+    # citations. Check entry formatting only.
     lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
     findings = []
     for section in _find_sections_in_lines(lines, is_docstring=True):
@@ -286,10 +465,69 @@ def fix_python_file(path):
 
 
 def check_markdown_file(path):
-    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    return _check_markdown(path, [path.read_text(encoding="utf-8").splitlines(keepends=True)])
+
+
+_REFERENCE_DETAILS = re.compile(
+    r'[,.(]["”]?\s*(?:19|20)\d{2}\b|\b(?:doi:\s*10\.\d+|https?://(?:dx\.)?doi\.org/10\.\d+)',
+    re.IGNORECASE,
+)
+_COMPACT_REFERENCE = re.compile(r"(?:[A-Z][\w'’-]*\.?\s+)+(?:19|20)\d{2}\.?")
+
+
+def _reference_continuation_end(lines):
+    """Return the end of leading bibliography entries in a new Markdown cell."""
+    i = 0
+    while i < len(lines):
+        line = lines[i].strip()
+        if not line:
+            i += 1
+            continue
+        marker = _classify_marker(line)
+        entry = i
+        if marker and marker[0] == "anchor" and not marker[2] and i + 1 < len(lines):
+            entry += 1
+            marker = _classify_marker(lines[entry].strip())
+        if not marker:
+            break
+
+        end = entry + 1
+        while end < len(lines):
+            line = lines[end].strip()
+            if not line or line.startswith("#") or _classify_marker(line):
+                break
+            end += 1
+        # Require bibliographic details to distinguish entries from prose or
+        # ordinary lists. Let _check_section report invalid markers.
+        details = " ".join([marker[2]] + [line.strip() for line in lines[entry + 1:end]])
+        if not (_REFERENCE_DETAILS.search(details) or _COMPACT_REFERENCE.fullmatch(details)):
+            break
+        i = end
+    return i
+
+
+def _check_markdown(path, blocks, *, interrupted_blocks=()):
+    """Scan text per cell and let bibliographies continue into adjacent cells."""
+    blocks = [_mask_fences(block) for block in blocks]
+    lines, section_breaks = [], set()
+    for index, block in enumerate(blocks):
+        if index in interrupted_blocks:
+            section_breaks.add(len(lines))
+        elif index:
+            continuation = _reference_continuation_end(block)
+            if continuation < len(block):
+                section_breaks.add(len(lines) + continuation)
+        lines.extend(block)
     findings = []
-    for section in _find_sections_in_lines(lines, is_docstring=False):
+    sections = _find_sections_in_lines(lines, is_docstring=False, section_breaks=section_breaks)
+    for section in sections:
         findings.extend(_check_section(path, section))
+
+    definitions = [pair for s in sections for pair in _bracket_entries(s)]
+    definition_linenos = {lineno for lineno, _ in definitions}
+    prose = (line for block in blocks for _, line in _strip_math(block))
+    scan_lines = [(i, line) for i, line in enumerate(prose, 1) if i not in definition_linenos]
+    findings.extend(_citation_key_findings(scan_lines, definitions))
     return findings
 
 
@@ -307,25 +545,62 @@ def _notebook_markdown_cells(notebook):
             yield idx, cell
 
 
+def _notebook_source_lines(cell):
+    """Normalize either notebook source representation to a list of lines."""
+    source = cell.get("source", [])
+    return (source if isinstance(source, str) else "".join(source)).splitlines(keepends=True)
+
+
+def validate_markdown_notebooks(paths):
+    """Report malformed notebook inputs before checking or rewriting files."""
+    for path in paths:
+        if path.suffix.lower() != ".ipynb":
+            continue
+        try:
+            with path.open(encoding="utf-8") as handle:
+                notebook = json.load(handle)
+            # Escaped lone surrogates parse as JSON but fail when either formatter writes UTF-8.
+            json.dumps(notebook, ensure_ascii=False).encode("utf-8")
+            if not isinstance(notebook, dict) or not isinstance(notebook.get("cells"), list):
+                raise ValueError("expected a notebook with a list of cells")
+            for idx, cell in enumerate(notebook["cells"]):
+                if not isinstance(cell, dict):
+                    raise ValueError(f"cell {idx} must be an object")
+                if cell.get("cell_type") == "markdown":
+                    source = cell.get("source", [])
+                    if not (isinstance(source, str) or isinstance(source, list)
+                            and all(isinstance(line, str) for line in source)):
+                        raise ValueError(f"cell {idx} source must be a string or list of strings")
+        except (OSError, ValueError) as exc:
+            print(f"error: invalid notebook {path}: {exc}", file=sys.stderr)
+            return False
+    return True
+
+
 def check_notebook_file(path):
     notebook = json.loads(path.read_text(encoding="utf-8"))
-    findings = []
+    blocks, locations = [], []
+    interrupted_blocks = set()
+    previous = -1
     for idx, cell in _notebook_markdown_cells(notebook):
-        lines = cell.get("source", [])
-        for section in _find_sections_in_lines(lines, is_docstring=False):
-            for lineno, cat, detail in _check_section(path, section):
-                findings.append((f"cell {idx}, line {lineno}", cat, detail))
-    return findings
+        if idx != previous + 1:
+            interrupted_blocks.add(len(blocks))
+        lines = _notebook_source_lines(cell)
+        blocks.append(lines)
+        locations.extend(f"cell {idx}, line {i}" for i in range(1, len(lines) + 1))
+        previous = idx
+    findings = _check_markdown(path, blocks, interrupted_blocks=interrupted_blocks)
+    return [(locations[n - 1], cat, detail) for n, cat, detail in findings]
 
 
 def fix_notebook_file(path):
     notebook = json.loads(path.read_text(encoding="utf-8"))
     changed = False
     for _, cell in _notebook_markdown_cells(notebook):
-        lines = cell.get("source", [])
+        lines = _notebook_source_lines(cell)
         new_lines, cell_changed = _fix_lines(lines, is_docstring=False)
         if cell_changed:
-            cell["source"] = new_lines
+            cell["source"] = "".join(new_lines) if isinstance(cell.get("source"), str) else new_lines
             changed = True
     if changed:
         # ensure_ascii=False: keep existing unicode bytes as-is (matches how
@@ -370,11 +645,11 @@ def _changed_files(ref):
     for cmd in commands:
         try:
             out = subprocess.run(
-                cmd, capture_output=True, text=True, check=True, cwd=REPO_ROOT,
+                [*cmd, "-z"], capture_output=True, check=True, cwd=REPO_ROOT,
             ).stdout
         except (OSError, subprocess.CalledProcessError) as exc:
             raise RuntimeError(f"`{' '.join(cmd)}` failed: {exc}") from exc
-        names.update(out.splitlines())
+        names.update(os.fsdecode(name) for name in out.split(b"\0") if name)
     return {(REPO_ROOT / n).resolve() for n in names}
 
 
@@ -438,10 +713,28 @@ def main(argv):
             changed = _changed_files(diff_ref)
         except RuntimeError as exc:
             print(f"--diff {diff_ref}: skipped ({exc})", file=sys.stderr)
+            changed = None
         else:
             py_files = [f for f in py_files if f.resolve() in changed]
             md_files = [f for f in md_files if f.resolve() in changed]
             nb_files = [f for f in nb_files if f.resolve() in changed]
+    elif paths:
+        changed = None  # Report unused entries in explicitly requested files too.
+    else:
+        # unused-reference is noisy on pre-existing bibliography-style
+        # References sections (e.g. community.md's publication list) that
+        # were never meant to be inline-cited. Always restrict that one
+        # category to files changed relative to develop, even when the
+        # whole repo is otherwise in scope (no --diff passed), so plain
+        # `make check`/`check_ref_style` stays quiet about files nobody's
+        # touching; --diff already does this for every category.
+        try:
+            changed = _changed_files("develop")
+        except RuntimeError:
+            changed = None
+
+    if not validate_markdown_notebooks(nb_files):
+        return 2
 
     checkers = (
         (py_files, check_python_file, fix_python_file),
@@ -463,6 +756,8 @@ def main(argv):
             except (SyntaxError, json.JSONDecodeError, UnicodeDecodeError) as exc:
                 print(f"{_display_path(f, root)}: skipped ({exc})", file=sys.stderr)
                 continue
+            if changed is not None and f.resolve() not in changed:
+                findings = [finding for finding in findings if finding[1] != "unused-reference"]
             if findings:
                 per_file[f] = findings
                 for _, cat, _ in findings:
@@ -479,12 +774,16 @@ def main(argv):
         print(f"  - fixed {n_fixed} file(s) (header colon / `$[N]$` -> `[N]`)")
     print("  - " + _summary(total, n_files, by_cat, f"{n_files} file(s) scanned"))
 
+    failed = strict and any(cat != "unused-reference" for cat in by_cat)
     if total == 0:
         print(f"clean  (0 of {n_files} files)")
     else:
-        prefix = "ERROR" if (strict and total) else "WARNING"
-        print(f"{prefix}: {len(per_file)} file(s) with issues  ({len(per_file)} of {n_files} files)")
-    return 1 if (strict and total) else 0
+        prefix = "ERROR" if failed else "WARNING"
+        print(
+            f"{prefix}: {len(per_file)} file(s) with issues  "
+            f"({len(per_file)} of {n_files} files)"
+        )
+    return int(failed)
 
 
 if __name__ == "__main__":

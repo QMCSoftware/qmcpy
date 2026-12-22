@@ -96,6 +96,12 @@ class TestArgonneHTTP(unittest.TestCase):
             timeout=60,
         )
 
+    @patch.dict(client.os.environ, QMCPY_BEAM_CLOSE="1")
+    def test_connection_close(self):
+        self.factory.return_value.headers = {}
+        self.model([[1.1]])
+        self.assertEqual(self.factory.return_value.headers["Connection"], "close")
+
     def test_threads(self):
         sessions = []
         barrier = Barrier(2)
