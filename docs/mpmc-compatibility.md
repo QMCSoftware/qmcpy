@@ -10,6 +10,8 @@
 
 ## Support Policy
 
+For package requirements, see PyTorch [2] and PyTorch Geometric [3]. The CPU wheel index for PyTorch 2.10.0 [4] shows which builds are available.
+
 | Python | Linux / macOS / Windows | MPMC status | Dependency guidance | CI expectation |
 |---|---|---|---|---|
 | `3.14` | Target | Supported | `torch >= 2.10, < 2.13`, `torch-geometric >= 2.6.1`, optional `pyg_lib >= 0.6.0` | Run MPMC doctests and unit tests |
@@ -78,7 +80,7 @@ compiled operator, as on hosted Ubuntu runners.
 
 ## Why `pyg_lib` Instead of `torch-cluster`?
 
-The current PyG installation guide says:
+The PyG installation guide [1] gives the following requirements.
 
 - PyG is available for Python `3.10` through `3.14`.
 - From PyG `2.3` onward, a basic install no longer needs external packages beyond PyTorch.
