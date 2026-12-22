@@ -44,6 +44,12 @@ class AbstractKernelGaussianSE(AbstractKernelScaleLengthscales):
         """
         return self(x0, x1, _return_remainder=True)
 
+    def parsed___call__(self, *args, _return_remainder=False, **kwargs):
+        """Evaluate the full kernel or its remainder on the prepared inputs."""
+        if _return_remainder:
+            return self._evaluate_remainder(*args, **kwargs)
+        return self._evaluate_kernel(*args, **kwargs)
+
     def _evaluate_remainder(self, x0, x1, batch_params):
         scale = batch_params["scale"][..., 0]
         lengthscales = batch_params["lengthscales"]
@@ -405,12 +411,10 @@ class KernelGaussian(AbstractKernelGaussianSE):
         True
     """
 
-    def parsed___call__(self, x0, x1, batch_params, *, _return_remainder=False):
+    def _evaluate_kernel(self, x0, x1, batch_params):
         """Gaussian / squared exponential kernel evaluation via a direct
         elementwise formula; see the class docstring for the formula.
         """
-        if _return_remainder:
-            return self._evaluate_remainder(x0, x1, batch_params)
         scale = batch_params["scale"][..., 0]
         lengthscales = batch_params["lengthscales"]
         k = scale * self.npt.exp(
@@ -508,12 +512,10 @@ class KernelSquaredExponential(AbstractKernelGaussianSE):
         torch.Size([4, 3, 6, 6, 5, 5])
     """
 
-    def parsed___call__(self, x0, x1, batch_params, *, _return_remainder=False):
+    def _evaluate_kernel(self, x0, x1, batch_params):
         """Gaussian / squared exponential kernel evaluation via the pairwise
         distance function; see the class docstring for the formula.
         """
-        if _return_remainder:
-            return self._evaluate_remainder(x0, x1, batch_params)
         scale = batch_params["scale"][..., 0]
         lengthscales = batch_params["lengthscales"]
         rdists = self.rel_pairwise_dist_func(x0, x1, lengthscales)

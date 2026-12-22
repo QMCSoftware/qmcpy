@@ -1,4 +1,5 @@
 from decimal import Decimal, localcontext
+from inspect import signature
 import unittest
 
 import numpy as np
@@ -28,6 +29,29 @@ class GaussianRemainderTest(unittest.TestCase):
                 )
                 scale = Decimal.from_float(float(self.scales[i, 0, 0]))
                 self.reference[i, j, left, right] = float(scale * (z.exp() - 1))
+
+    def test_parsed_call_arguments(self):
+        for kernel_class in (KernelGaussian, KernelSquaredExponential):
+            kernel = kernel_class(d=3)
+            # The override accepts both argument forms used by the base method.
+            # The numerical helpers still enforce the Gaussian input requirements.
+            sig = signature(kernel.parsed___call__)
+            sig.bind()
+            sig.bind(self.x0, self.x1, {}, None, extra=True)
+            params = kernel.get_batch_params(2)
+            for remainder in (False, True):
+                with self.subTest(kernel=kernel_class.__name__, remainder=remainder):
+                    call = kernel.parsed___call__
+                    expected = call(self.x0, self.x1, params, _return_remainder=remainder)
+                    actual = call(x0=self.x0, x1=self.x1, batch_params=params,
+                                  _return_remainder=remainder)
+                    np.testing.assert_array_equal(actual, expected)
+                    with self.assertRaises(TypeError):
+                        call(self.x0, self.x1, params, _return_remainder=remainder, typo=True)
+                    with self.assertRaises(TypeError):
+                        call(self.x0, self.x1, params, remainder)
+                    with self.assertRaises(TypeError):
+                        call(self.x0, self.x1, _return_remainder=remainder)
 
     def test_remainder_against_decimal_reference_with_batches(self):
         remainders = []
