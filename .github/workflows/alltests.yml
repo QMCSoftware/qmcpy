@@ -141,6 +141,10 @@ jobs:
           # and python pointing at different prefixes.
           activate-environment: qmcpy-ci
           conda-remove-defaults: true
+      - uses: actions/setup-python@v5
+        if: runner.os == 'Windows'
+        with:
+          python-version: ${{ matrix.python-version }}
 
       # Verify the matrix interpreter. Unix shells need the activated conda environment.
       - name: Verify interpreter matches the matrix (Unix)

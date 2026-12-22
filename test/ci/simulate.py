@@ -72,9 +72,9 @@ gh() {
         cases = [
             ("push", "ci_choi", [pr], "skip"),
             ("push", "topic", [dict(pr, baseRefName="master")], "skip"),
-            ("push", "ci_choi", [], "full"),
+            ("push", "ci_choi", [], "linux"),
             ("push", "topic", [], "linux"),
-            ("push", "ci_choi", None, "full"),
+            ("push", "ci_choi", None, "linux"),
             ("push", "develop", [pr], "full"),
             ("push", "master", [pr], "full"),
             ("push", "v2.5", [pr], "linux"),
