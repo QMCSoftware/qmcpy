@@ -5,12 +5,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 
+if __package__:
+    from .check_ref_style import validate_markdown_notebooks
+else:
+    from check_ref_style import validate_markdown_notebooks
+
 SUPPORTED_SUFFIXES = {".md", ".ipynb"}
+GENERATED_NOTEBOOK_DIRS = {".virtual_documents", ".ipynb_checkpoints"}
 FENCE_RE = re.compile(r"^\s*([`~]{3,})")
 LIST_RE = re.compile(r"^\s*(?:[-+*]|\d+[.)])\s+")
 REFERENCE_DEF_RE = re.compile(r"^\s*\[[^\]]+\]:\s+\S")
@@ -28,7 +35,7 @@ HTML_TAG_RE = re.compile(r"^</?[A-Za-z]")
 def _drop_git_ignored(paths: list[Path]) -> list[Path]:
     """Drop any path `git check-ignore` reports as ignored.
 
-    A directory walk via `rglob` has no notion of `.gitignore` on its own, so
+    A directory walk via `os.walk` has no notion of `.gitignore` on its own, so
     without this a repo-root scan wanders into build/cache output
     (`.pytest_cache/`, `site/`) and gitignored scratch files (`sc_*`) and
     rewrites them -- wasted work on files git will never see as changed, and
@@ -75,10 +82,15 @@ def iter_targets(paths: list[str]) -> tuple[list[Path], list[str]]:
                 continue
             files.append(path)
             continue
-        candidates = sorted(
-            child for child in path.rglob("*")
-            if child.is_file() and child.suffix.lower() in SUPPORTED_SUFFIXES
-        )
+        candidates = []
+        for root, dirs, names in os.walk(path):
+            dirs[:] = sorted(name for name in dirs if name not in GENERATED_NOTEBOOK_DIRS)
+            candidates.extend(
+                Path(root) / name for name in names
+                if Path(name).suffix.lower() in SUPPORTED_SUFFIXES
+                and (Path(root) / name).is_file()
+            )
+        candidates.sort()
         files.extend(_drop_git_ignored(candidates))
     return files, errors
 
@@ -358,6 +370,9 @@ def main() -> int:
         return 2
     if not targets:
         print("error: no .md or .ipynb files found", file=sys.stderr)
+        return 2
+
+    if not validate_markdown_notebooks(targets):
         return 2
 
     changed_paths = []
