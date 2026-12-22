@@ -24,6 +24,7 @@ nav:
       - Quickstart: demos/quickstart.ipynb
       - Pricing Options: demos/pricing_options.ipynb
       - Lebesgue Integration: demos/lebesgue_integration.ipynb
+      - Kernel Discrepancy: demos/kernel_discrepancy.ipynb
     - Resume and Iteration Logging:
       - Resume Feature Quickstart: demos/demo_resume_data/resume_examples.ipynb
       - Accuracy and Resume: demos/demo_resume_data/accuracy_and_resume.ipynb

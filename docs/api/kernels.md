@@ -68,6 +68,12 @@ jupyter:
 
 ::: qmcpy.kernel.multitask_kernel.KernelMultiTask
 
+## Squared discrepancy
+
+The [kernel discrepancy walkthrough](../demos/kernel_discrepancy.ipynb) compares the three normalizations, the one-column lattice calculation and memory-aware blocks. It also shows where the Gaussian discrepancy can still lose precision.
+
+::: qmcpy.kernel.discrepancy.squared_discrepancy
+
 ## UML Specific
 
 ![](./umls/kernel_specific.svg)

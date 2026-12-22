@@ -21,6 +21,7 @@ from .kernel import (
     KernelDSICombined,
     KernelMultiTask,
     KernelMultiTaskDerivs,
+    squared_discrepancy,
 )
 from .fast_transform import (
     fftbr,

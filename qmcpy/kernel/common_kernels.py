@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from math import factorial
 from typing import TYPE_CHECKING, Union, Tuple, Callable
 if TYPE_CHECKING:
     import torch
@@ -12,35 +13,166 @@ import scipy.special
 
 
 class AbstractKernelGaussianSE(AbstractKernelScaleLengthscales):
-    """Abstract base class for Gaussian / squared-exponential-family kernels.
+    r"""Abstract base class for Gaussian / squared-exponential-family kernels.
 
-    Provides the analytic `[0,1]^d` single and double integrals shared by
-    this whole kernel family; subclasses need only implement `parsed___call__`.
+    The single integral uses the error function or a Gaussian series for
+    coordinates in the unit interval and a normal CDF difference outside it.
+    The CDF difference can still lose precision at large lengthscales for
+    exterior coordinates. The double integral uses the coordinate factor
+    $\sqrt{\pi}\operatorname{erf}(q)/q+\operatorname{expm1}(-q^2)/q^2$,
+    where $q=1/(\sqrt{2}\lambda)$, and its series for small $q$.
+    Even accurate full products can round to the scale. The integral remainder
+    methods combine one-coordinate remainders directly.
     """
 
     AUTOGRADKERNEL = True
+
+    def kernel_minus_constant(
+        self,
+        x0: Union[np.ndarray, torch.Tensor],
+        x1: Union[np.ndarray, torch.Tensor],
+    ) -> Union[np.ndarray, torch.Tensor]:
+        """Evaluate the scaled kernel remainder directly.
+
+        Args:
+            x0 (Union[np.ndarray, torch.Tensor]): First input, shape (..., d).
+            x1 (Union[np.ndarray, torch.Tensor]): Second input, shape (..., d).
+
+        Returns:
+            Union[np.ndarray, torch.Tensor]: The ordinary kernel value minus its
+                constant scale, with the same broadcasting as the kernel call.
+        """
+        return self(x0, x1, _return_remainder=True)
+
+    def _evaluate_remainder(self, x0, x1, batch_params):
+        scale = batch_params["scale"][..., 0]
+        lengthscales = batch_params["lengthscales"]
+        scaled_difference = (x0 - x1) / (np.sqrt(2) * lengthscales)
+        z = -(scaled_difference**2).sum(-1)
+        return scale * self.npt.expm1(z)
+
+    def single_integral_minus_constant_01d(
+        self, x: Union[np.ndarray, torch.Tensor]
+    ) -> Union[np.ndarray, torch.Tensor]:
+        r"""Integrate $K(x,t)-C$ over the unit cube.
+
+        Args:
+            x (Union[np.ndarray, torch.Tensor]): Points in $[0,1]^d$ with shape
+                (..., d), using the kernel's array backend.
+
+        Returns:
+            Union[np.ndarray, torch.Tensor]: Scaled integral remainders with
+                the same batching and point axes as the single integral.
+
+        Raises:
+            AssertionError: If the input backend or shape is invalid.
+            ValueError: If a point is outside the unit cube or nonfinite.
+        """
+        if not isinstance(x, self.nptarraytype) or x.ndim == 0 or x.shape[-1] != self.d:
+            raise AssertionError("x must use the kernel backend and have shape (..., d)")
+        if not ((x >= 0) & (x <= 1)).all():
+            raise ValueError("x must contain finite points in the unit cube")
+        batch_params = self.get_batch_params(x.ndim - 1)
+        components = self._coordinate_integrals(batch_params["lengthscales"], x)
+        return self._combine_integral_remainders(components, batch_params["scale"][..., 0])
+
+    def double_integral_minus_constant_01d(self) -> Union[np.ndarray, torch.Tensor]:
+        r"""Double-integrate $K(x,t)-C$ over the unit cube.
+
+        Returns:
+            Union[np.ndarray, torch.Tensor]: Scaled double integral remainders
+                with the kernel parameter batch shape.
+        """
+        lengthscales = self.lengthscales
+        lengthscales = self.npt.broadcast_to(lengthscales, (*lengthscales.shape[:-1], self.d))
+        components = self._coordinate_integrals(lengthscales)
+        return self._combine_integral_remainders(components, self.scale[..., 0])
+
+    def _stable_double_integral_01d(self):
+        """Multiply full coordinate integrals into the kernel scale."""
+        factors = self._coordinate_integrals(self.lengthscales, remainder=False)
+        factors = self.npt.broadcast_to(factors, (*factors.shape[:-1], self.d))
+
+        # Accumulate into the scale so a tiny unscaled product need not underflow.
+        result = self.scale[..., 0]
+        for coordinate in range(self.d):
+            result = result * factors[..., coordinate]
+        return result
+
+    def _coordinate_integrals(self, lengthscales, x=None, *, remainder=True):
+        sqrt_two = np.sqrt(2)
+        use_series = lengthscales >= sqrt_two
+        # Both branches are evaluated, so give each safe widths outside its regime.
+        series_lengths = self.npt.where(use_series, lengthscales, 2.0)
+        a = ((1 / sqrt_two) / series_lengths)**2
+        width = sqrt_two * self.npt.where(use_series, 1.0, lengthscales)
+
+        # For a <= 1/4, the first omitted exponential term bounds the absolute
+        # error by a**17 / 17!, even before integrating the unit-mass moments.
+        series = 0.0
+        for k in range(16, 0, -1):
+            if x is None:
+                moment = 2 / ((2*k + 1) * (2*k + 2))
+            else:
+                moment = (x**(2*k + 1) + (1 - x)**(2*k + 1)) / (2*k + 1)
+            series = moment * (1 / factorial(k)) - a * series
+
+        erf = self.npt.erf if self.torchify else scipy.special.erf
+        # At argument 8, erf and expm1(-argument**2) are at their rounded
+        # limiting values. Cap arguments before dividing by a tiny width.
+        if x is None:
+            q = 1 / self.npt.clip(width, 1/8, None)
+            ordinary = np.sqrt(np.pi) * width * erf(q) + width**2 * self.npt.expm1(-q**2)
+        else:
+            left = self.npt.minimum(x, 8 * width) / width
+            right = self.npt.minimum(1 - x, 8 * width) / width
+            ordinary = (np.sqrt(np.pi) / 2) * width * (erf(left) + erf(right))
+        series_remainder = -a * series
+        if remainder:
+            return self.npt.where(use_series, series_remainder, ordinary - 1)
+        return self.npt.where(use_series, 1 + series_remainder, ordinary)
+
+    @staticmethod
+    def _combine_integral_remainders(components, scale):
+        remainder = components[..., 0]
+        for coordinate in range(1, components.shape[-1]):
+            component = components[..., coordinate]
+            remainder = remainder * (1 + component) + component
+        return scale * remainder
 
     def parsed_single_integral_01d(self, x: Union[np.ndarray, torch.Tensor], batch_params: dict) -> Union[np.ndarray, torch.Tensor]:
         """Analytic single integral of the Gaussian/SE-family kernel over `[0,1]^d`.
 
         Args:
-            x (Union[np.ndarray, torch.Tensor]): Points, shape `(...,d)`.
+            x (Union[np.ndarray, torch.Tensor]): Points of shape `(...,d)`,
+                possibly outside the unit cube.
             batch_params (dict): Batch-broadcast `scale`/`lengthscales`, from `get_batch_params`.
 
         Returns:
             Union[np.ndarray, torch.Tensor]: Shape `(...,)` integral kernel evaluations.
         """
-        s = batch_params["scale"][..., 0]
-        l = batch_params["lengthscales"]
-        lb = self.nptarray([0], **self.nptkwargs)
-        ub = self.nptarray([1], **self.nptkwargs)
-        if self.torchify:
-            norm = self.npt.distributions.Normal(x, l)
-            cdf_diff = norm.cdf(ub) - norm.cdf(lb)
-        else:
-            cdf_diff = scipy.special.ndtr((ub - x) / l) - scipy.special.ndtr((lb - x) / l)
-        kint = s * self.npt.prod(np.sqrt(2 * np.pi) * l * cdf_diff, -1)
-        return kint
+        lengthscales = batch_params["lengthscales"]
+        inside = (x >= 0) & (x <= 1)
+        # The series bound requires both distances to the endpoints to be <= 1.
+        factors = self._coordinate_integrals(
+            lengthscales, self.npt.where(inside, x, 0.0), remainder=False
+        )
+        if not inside.all():
+            # Keep the original CDF formula only for exterior coordinates.
+            widths = self.npt.where(inside, 1.0, lengthscales)
+            lb = self.nptarray([0], **self.nptkwargs)
+            ub = self.nptarray([1], **self.nptkwargs)
+            if self.torchify:
+                norm = self.npt.distributions.Normal(x, widths)
+                cdf_diff = norm.cdf(ub) - norm.cdf(lb)
+            else:
+                cdf_diff = scipy.special.ndtr((ub - x) / widths) - scipy.special.ndtr((lb - x) / widths)
+            factors = self.npt.where(inside, factors, np.sqrt(2 * np.pi) * widths * cdf_diff)
+
+        result = batch_params["scale"][..., 0]
+        for coordinate in range(self.d):
+            result = result * factors[..., coordinate]
+        return result
 
     def double_integral_01d(self) -> Union[np.ndarray, torch.Tensor]:
         """Analytic double integral of the Gaussian/SE-family kernel over `[0,1]^d x [0,1]^d`.
@@ -48,16 +180,7 @@ class AbstractKernelGaussianSE(AbstractKernelScaleLengthscales):
         Returns:
             Union[np.ndarray, torch.Tensor]: Double integral kernel evaluations.
         """
-        erf = self.npt.erf if self.torchify else scipy.special.erf
-        s = self.scale[..., 0]
-        l = self.lengthscales
-        nls = l.shape[-1]
-        kintint = s * self.npt.prod(
-            2 * (-1 + self.npt.exp(-1 / (2 * l**2))) * l**2
-            + np.sqrt(2 * np.pi) * l * erf(1 / (np.sqrt(2) * l)),
-            -1,
-        ) ** (self.d / nls)
-        return kintint
+        return self._stable_double_integral_01d()
 
 
 class KernelGaussian(AbstractKernelGaussianSE):
@@ -282,10 +405,12 @@ class KernelGaussian(AbstractKernelGaussianSE):
         True
     """
 
-    def parsed___call__(self, x0, x1, batch_params):
+    def parsed___call__(self, x0, x1, batch_params, *, _return_remainder=False):
         """Gaussian / squared exponential kernel evaluation via a direct
         elementwise formula; see the class docstring for the formula.
         """
+        if _return_remainder:
+            return self._evaluate_remainder(x0, x1, batch_params)
         scale = batch_params["scale"][..., 0]
         lengthscales = batch_params["lengthscales"]
         k = scale * self.npt.exp(
@@ -383,10 +508,12 @@ class KernelSquaredExponential(AbstractKernelGaussianSE):
         torch.Size([4, 3, 6, 6, 5, 5])
     """
 
-    def parsed___call__(self, x0, x1, batch_params):
+    def parsed___call__(self, x0, x1, batch_params, *, _return_remainder=False):
         """Gaussian / squared exponential kernel evaluation via the pairwise
         distance function; see the class docstring for the formula.
         """
+        if _return_remainder:
+            return self._evaluate_remainder(x0, x1, batch_params)
         scale = batch_params["scale"][..., 0]
         lengthscales = batch_params["lengthscales"]
         rdists = self.rel_pairwise_dist_func(x0, x1, lengthscales)
