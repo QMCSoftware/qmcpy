@@ -203,10 +203,22 @@ class SquaredDiscrepancyTest(unittest.TestCase):
             np.broadcast_to(1 / unit_diagonal, (2, 3)), rtol=1e-12, atol=0,
         )
 
+    def test_si_components_match_weighted_discrepancy(self):
+        x = np.array([[0.0], [0.5]])
+        weights = np.array([0.25, 0.75])
+        kernel = KernelShiftInvar(d=1, alpha=1, scale=2.5, weights=0.125)
+        constant, remainder = kernel(x[:, None, :], x[None, :, :], stable=True, return_components=True)
+        raw = weights @ remainder @ weights
+        # For these points R(0, 1/2) = -R(0, 0)/2, giving D^2 / R(0, 0) = 7/16.
+        for mode, expected in (("none", raw), ("empty", raw / constant.item()), ("one_iid", 7 / 16)):
+            with self.subTest(normalization=mode):
+                actual = squared_discrepancy(x, kernel, weights, normalization=mode)
+                np.testing.assert_allclose(actual, expected, rtol=1e-13, atol=0)
+
     def test_invalid_quadrature_weights(self):
         kernel = KernelShiftInvar(d=1)
         x = np.array([[0.0], [0.5]])
-        for weights in ([0.25, 0.25], [0.5, 0.50000001], [], [1.0], [[0.5, 0.5]],
+        for weights in ([0.25, 0.25], [0.4, 0.5], [0.5, 0.50000001], [], [1.0], [[0.5, 0.5]],
                         [np.nan, 1.0], [np.inf, 0.0], [0.5j, 1.0], ["0.5", "0.5"]):
             with self.subTest(weights=weights):
                 with self.assertRaisesRegex(ValueError, "quadrature weights"):

@@ -230,11 +230,22 @@ class KernelShiftInvar(AbstractSIDSIKernel):
     weights (lengthscales) $\boldsymbol{\gamma}$, and scale $S$:
 
     $$\begin{aligned} K(\boldsymbol{x},\boldsymbol{z}) &= S \prod_{j=1}^d
-    \left(1+ \gamma_j \tilde{K}_{\alpha_j}((x_j - z_j) \mod 1))\right), \\
+    \left(1+ \gamma_j \tilde{K}_{\alpha_j}((x_j - z_j) \mod 1)\right), \\
     \tilde{K}_\alpha(x) &= (-1)^{\alpha+1}\frac{(2 \pi)^{2 \alpha}}{(2\alpha)!}
     B_{2\alpha}(x) \end{aligned}$$
 
     where $B_n$ is the $n^\text{th}$ Bernoulli polynomial.
+
+    For ordinary values, `kernel(x0, x1, stable=True, return_components=True)`
+    returns the tuple `(C, R)` of scale and scaled remainder. The scale
+    $C=S$ retains singleton point axes and broadcasts against $R$. Both
+    components are NumPy arrays (scalars for an unbatched pair of points)
+    or Torch tensors. The inherited `__call__` annotation describes only
+    the usual single result, including `stable=True` alone.
+
+    For a product $K=S\prod_j(1+a_j)$, start at $r_0=0$ and update
+    $r_j=r_{j-1}(1+a_j)+a_j$. This gives $S r_d=K-S$ without subtracting
+    the scale from a rounded product.
 
     Examples:
         >>> from qmcpy import Lattice, fftbr, ifftbr
@@ -312,6 +323,30 @@ class KernelShiftInvar(AbstractSIDSIKernel):
         >>> kstable = kernel(x[:,None,:,None,:],x[None,:,None,:,:],stable=True)
         >>> np.abs(kfast-kstable).max()
         np.float64(4.440892098500626e-16)
+        >>> scale, remainder = kernel(x, x, stable=True, return_components=True)
+        >>> np.array_equal(scale + remainder, kernel(x, x, stable=True))
+        True
+        >>> np.array_equal(remainder, kernel.kernel_minus_constant(x, x))
+        True
+
+        At $\gamma=10^{-18}$, the default `tf_exp_eps_inv` takes
+        $\log(\gamma-\varepsilon)$ with a negative argument, producing
+        `NaN` before evaluation. The log/exp pair below uses $\log(\gamma)$
+        without the offset. The full kernel still rounds to $C$.
+
+        >>> import numpy as np
+        >>> from qmcpy import KernelShiftInvar
+        >>> from qmcpy.util.transforms import tf_exp, tf_exp_inv
+        >>> kernel = KernelShiftInvar(
+        ...     d=1, alpha=1, scale=2.5, weights=1e-18,
+        ...     tfs_weights=(tf_exp_inv, tf_exp),
+        ... )
+        >>> x0, x1 = np.array([[0.0], [0.5]]), np.array([0.0])
+        >>> C, R = kernel(x0, x1, stable=True, return_components=True)
+        >>> print(kernel(x0, x1, stable=True) - C)
+        [0. 0.]
+        >>> print(R)
+        [ 8.22467033e-18 -4.11233517e-18]
 
         Derivatives
 
@@ -496,16 +531,28 @@ class KernelShiftInvar(AbstractSIDSIKernel):
 
     def parsed___call__(
         self, x0, x1, beta0, beta1, c, batch_params, stable=False, *,
-        _return_remainder=False,
+        return_components=False, _return_remainder=False,
     ):
-        """Dispatch the full kernel or the direct remainder on prepared inputs."""
-        if not _return_remainder:
+        """Return the full kernel, its direct remainder or both stable components."""
+        if not isinstance(return_components, (bool, np.bool_)):
+            raise TypeError("return_components must be a boolean")
+        if return_components:
+            if _return_remainder:
+                raise ValueError("return_components and _return_remainder are mutually exclusive")
+            if not isinstance(stable, (bool, np.bool_)):
+                raise TypeError("stable must be a boolean when returning components")
+            if not stable:
+                raise ValueError("return_components requires stable=True")
+            if len(c) != 1 or c[0] != 1 or (beta0 != 0).any() or (beta1 != 0).any():
+                raise ValueError("return_components supports only ordinary kernel values")
+        elif not _return_remainder:
             return super().parsed___call__(x0, x1, beta0, beta1, c, batch_params, stable)
+
         kparts = self.get_per_dim_components(x0, x1, beta0, beta1)
-        _, remainder = self.combine_per_dim_components_raw_m1(
+        components = self.combine_per_dim_components_raw_m1(
             kparts, beta0, beta1, c, batch_params, stable=True
         )
-        return remainder
+        return components if return_components else components[1]
 
     def get_per_dim_components(self, x0, x1, beta0, beta1):
         """Per-dimension Bernoulli-polynomial components; see the class

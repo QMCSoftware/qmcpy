@@ -24,9 +24,122 @@ jupyter:
 
 ::: qmcpy.kernel.si_dsi_kernels.KernelShiftInvar
 
+### Getting the constant and remainder separately
+
+The scale $S$ above is the constant $C$ in $K=C+R$. For a coordinate weight of $10^{-18}$, the default inverse transform `tf_exp_eps_inv` takes $\log(\gamma-\varepsilon)$ with $\varepsilon\approx 2.22\times10^{-16}$. The argument is negative, so the weight becomes `NaN` before the recurrence starts. The explicit log/exp pair below uses $\log(\gamma)$ instead.
+
+```python
+import numpy as np
+from qmcpy import KernelShiftInvar
+from qmcpy.util.transforms import tf_exp, tf_exp_inv
+
+kernel = KernelShiftInvar(
+    d=1, alpha=1, scale=2.5, weights=1e-18,
+    tfs_weights=(tf_exp_inv, tf_exp),
+)
+x0, x1 = np.array([[0.0], [0.5]]), np.array([0.0])
+C, R = kernel(x0, x1, stable=True, return_components=True)
+print(kernel(x0, x1, stable=True) - C)  # [0. 0.]
+print(R)  # [ 8.22467033e-18 -4.11233517e-18]
+```
+
+Both full values round to 2.5. Returning `(C, R)` separately preserves the small remainder. `C` broadcasts over the two points and `R` equals `kernel.kernel_minus_constant(x0, x1)`.
+
+The inherited `__call__` annotation describes a single result, which is what `stable=True` alone returns. Only `stable=True, return_components=True` returns a tuple. Both components use the kernel's NumPy or Torch backend. This option excludes derivatives and coefficient combinations.
+
+The recurrence above uses the product form $K=C\prod_j(1+a_j)$, where $a_j=\gamma_j k_j(x_j,t_j)$. In two dimensions it gives $R=C[a_1(1+a_2)+a_2]$ directly, without subtracting $C$ from the full product.
+
 ## `KernelShiftInvarCombined` 
 
 ::: qmcpy.kernel.si_dsi_kernels.KernelShiftInvarCombined
+
+## `KernelCentered`
+
+::: qmcpy.kernel.product_kernels.KernelCentered
+    options:
+      inherited_members: [__init__, kernel_minus_constant, single_integral_01d, single_integral_minus_constant_01d, double_integral_01d, double_integral_minus_constant_01d]
+
+With unit scale, unit coordinate weights and equal quadrature weights, `squared_discrepancy(x, KernelCentered(d=x.shape[1]))` matches `scipy.stats.qmc.discrepancy(x, method="CD")`. The centered kernel uses the general pairwise calculation even on a lattice. Its diagonal varies with the point.
+
+For `one_iid`, QMCPy subtracts the double-integral remainder from the expected diagonal remainder. This keeps the denominator accurate when both full values round to the scale. If all coordinate weights are zero, the kernel is constant and this normalization is undefined.
+
+## `KernelSymmetric`
+
+::: qmcpy.kernel.product_kernels.KernelSymmetric
+    options:
+      inherited_members: [__init__, kernel_minus_constant, single_integral_01d, single_integral_minus_constant_01d, double_integral_01d, double_integral_minus_constant_01d]
+
+The unit-weight factor above comes from the published symmetric discrepancy. The coordinate-weight extension keeps the constant one and multiplies the rest by $g$. Setting $g=0$ removes the coordinate.
+
+The legacy code used $1+g(1-|x-t|)$ with the integrals for $1+g(1-2|x-t|)$. For two equally weighted points $1/4$ and $3/4$ at unit scale and weight, the missing factor of two raises the off-diagonal entries from $1$ to $3/2$. The mean of all four entries rises from $3/2$ to $7/4$. With the same integral terms, this changes $D^2$ from $1/12$ to $1/3$.
+
+Near opposite endpoints the full kernel can be very small. QMCPy uses $\min(x,t)+(1-\max(x,t))$ for the distance left over after subtracting $|x-t|$ from one. It evaluates the remainder separately, so small coordinate weights also retain their contribution.
+
+## `KernelWrapAround`
+
+::: qmcpy.kernel.product_kernels.KernelWrapAround
+    options:
+      inherited_members: [__init__, kernel_minus_constant, single_integral_01d, single_integral_minus_constant_01d, double_integral_01d, double_integral_minus_constant_01d]
+
+The single integral is constant and equals the double integral $J$. For unit total quadrature weight the two integral terms therefore combine to $-2J+J=-J$. Both integral methods return the actual positive integrals.
+
+## `KernelMixture`
+
+::: qmcpy.kernel.product_kernels.KernelMixture
+    options:
+      inherited_members: [__init__, kernel_minus_constant, single_integral_01d, single_integral_minus_constant_01d, double_integral_01d, double_integral_minus_constant_01d]
+
+For both kernels, `weights` in the constructor sets the coordinate weights $g$, while `weights` in `squared_discrepancy` sets the quadrature weights. Both use the general pairwise calculation, including on lattices. With unit scale, unit coordinate weights and equal quadrature weights, the raw results match SciPy's `WD` and `MD` respectively.
+
+```python
+import numpy as np
+from qmcpy import KernelMixture, KernelWrapAround, squared_discrepancy
+
+x = np.array([[0.5]])
+for kernel in (KernelWrapAround(d=1), KernelMixture(d=1)):
+    print([squared_discrepancy(x, kernel, normalization=m).item()
+           for m in ("none", "empty", "one_iid")])
+```
+
+For this midpoint the wrap-around results are $1/6$, $1/8$ and $1$. The mixture results are $1/8$, $3/38$ and $3/4$. As with the centered kernel, `one_iid` requires at least one positive coordinate weight in each parameter batch.
+
+## `KernelWeightedL2Star`
+
+::: qmcpy.kernel.product_kernels.KernelWeightedL2Star
+    options:
+      inherited_members: [__init__, kernel_minus_constant, single_integral_01d, single_integral_minus_constant_01d, double_integral_01d, double_integral_minus_constant_01d]
+
+Each factor contains a one, so the product includes contributions from subsets of the coordinates. A zero coordinate weight removes that coordinate. Use `weights` on the kernel to set these weights and `weights` on `squared_discrepancy` to weight the sample points.
+
+## `KernelUnanchored`
+
+::: qmcpy.kernel.product_kernels.KernelUnanchored
+    options:
+      inherited_members: [__init__, kernel_minus_constant, single_integral_01d, single_integral_minus_constant_01d, double_integral_01d, double_integral_minus_constant_01d]
+
+The legacy name refers here to the [Brownian bridge covariance](https://math.stanford.edu/~ryzhik/notes-spde-spr24.pdf#page=8) $\min(x,t)-xt$, which vanishes at both endpoints. Its integral in $t$ is $x(1-x)/2$. The [usual first-order unanchored Sobolev kernel](https://lirias.kuleuven.be/retrieve/63d43ffc-fee9-40c4-9ee4-ad050a0aa88c#page=5) has a different nonconstant term whose integral is zero.
+
+## `KernelWarnock`
+
+::: qmcpy.kernel.product_kernels.KernelWarnock
+    options:
+      inherited_members: [single_integral_01d]
+
+Warnock uses the full product without coordinate weights. It still accepts normalized quadrature weights through `squared_discrepancy`. Direct multiplication preserves small products that could be lost by subtracting and adding a constant. The empty-set denominator is $C/3^d$ and the one-IID-point denominator is $C(2^{-d}-3^{-d})$.
+
+For the midpoint in one dimension, the two star kernels give the same raw squared discrepancy at unit scale and weight. In two dimensions, the weighted kernel includes two extra one-dimensional contributions. SciPy's `L2-star` returns the square root of the Warnock result.
+
+```python
+import numpy as np
+from scipy.stats import qmc
+from qmcpy import KernelWarnock, KernelWeightedL2Star, squared_discrepancy
+
+x = np.array([[0.5, 0.5]])
+weighted = squared_discrepancy(x, KernelWeightedL2Star(d=2))
+warnock = squared_discrepancy(x, KernelWarnock(d=2))
+np.testing.assert_allclose([weighted, warnock], [71 / 288, 23 / 288])
+np.testing.assert_allclose(warnock, qmc.discrepancy(x, method="L2-star")**2)
+```
 
 ## `KernelDigShiftInvar` 
 
@@ -69,6 +182,10 @@ jupyter:
 ::: qmcpy.kernel.multitask_kernel.KernelMultiTask
 
 ## Squared discrepancy
+
+Coordinate weights $\gamma_j$ control how much each dimension contributes to the kernel. Quadrature weights $w_i$ specify how much each sample point contributes to the integral. For a nonempty set they must sum to one within floating-point tolerance. For example, `squared_discrepancy` rejects weights of 0.4 and 0.5 because they leave a constant contribution of $C(1-0.9)^2=0.01C$.
+
+With unit total weight, `KernelShiftInvar` gives $D^2=w^\top Rw$. The weighted product kernels, Gaussian and squared-exponential kernels also need the single and double integrals of $R$. Warnock uses the same calculation with $R=K$.
 
 The [kernel discrepancy walkthrough](../demos/kernel_discrepancy.ipynb) compares the three normalizations, the one-column lattice calculation and memory-aware blocks. It also shows where the Gaussian discrepancy can still lose precision.
 

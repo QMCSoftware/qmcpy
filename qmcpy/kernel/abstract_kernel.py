@@ -419,6 +419,8 @@ class AbstractKernelScaleLengthscales(AbstractKernel):
     transform) on top of `AbstractKernel`.
     """
 
+    _LENGTHSCALE_CONSTRAINT = "POSITIVE"
+
     def __init__(
         self,
         d: int,
@@ -493,7 +495,7 @@ class AbstractKernelScaleLengthscales(AbstractKernel):
             requires_grad_param=requires_grad_lengthscales,
             tfs_param=tfs_lengthscales,
             endsize_ops=[1, self.d],
-            constraints=["POSITIVE"],
+            constraints=[self._LENGTHSCALE_CONSTRAINT],
         )
         self.tfs_lengthscales = tfs_lengthscales
         self.batch_param_names.append("lengthscales")
@@ -512,3 +514,12 @@ class AbstractKernelScaleLengthscales(AbstractKernel):
         value via `tfs_lengthscales`'s inverse transform.
         """
         return self.tfs_lengthscales[1](self.raw_lengthscales)
+
+    @staticmethod
+    def _scaled_product_remainder(components, scale):
+        r"""Compute $C(\prod_j(1+a_j)-1)$ directly from the increments $a_j$."""
+        remainder = components[..., 0]
+        for coordinate in range(1, components.shape[-1]):
+            component = components[..., coordinate]
+            remainder = remainder * (1 + component) + component
+        return scale * remainder

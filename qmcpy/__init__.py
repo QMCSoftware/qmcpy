@@ -3,6 +3,13 @@ from .true_measure import *
 from .integrand import *
 from .stopping_criterion import *
 from .kernel import (
+    KernelCentered,
+    KernelWrapAround,
+    KernelMixture,
+    KernelSymmetric,
+    KernelWeightedL2Star,
+    KernelUnanchored,
+    KernelWarnock,
     KernelGaussian,
     KernelSquaredExponential,
     KernelRationalQuadratic,

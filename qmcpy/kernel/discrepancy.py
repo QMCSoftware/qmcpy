@@ -5,7 +5,18 @@ from typing import Optional, Sequence, Union
 import numpy as np
 
 from .common_kernels import KernelGaussian, KernelSquaredExponential
+from .product_kernels import (
+    KernelCentered,
+    KernelMixture,
+    KernelSymmetric,
+    KernelUnanchored,
+    KernelWarnock,
+    KernelWeightedL2Star,
+    KernelWrapAround,
+)
 from .si_dsi_kernels import KernelShiftInvar
+
+_WEIGHTED_PRODUCTS = (KernelCentered, KernelWrapAround, KernelMixture, KernelSymmetric, KernelWeightedL2Star, KernelUnanchored)
 
 
 def _is_rank_one_lattice(x):
@@ -35,9 +46,10 @@ def _is_rank_one_lattice(x):
 
 def _pair_block_size(x, kernel, weights, memory_budget_mib):
     """Estimate a square block side for the pairwise NumPy workspace."""
-    scale, lengths = kernel.scale, kernel.lengthscales
-    batches = np.broadcast(scale[..., 0], lengths[..., 0]).size
-    itemsize = np.result_type(x, weights, scale, lengths, np.float64).itemsize
+    # Warnock batches only the scale. Other kernels also batch coordinate parameters.
+    params = tuple(kernel.batch_params.values())
+    batches = np.broadcast(*(p[..., 0] for p in params)).size
+    itemsize = np.result_type(x, weights, *params, np.float64).itemsize
 
     # Allow four coordinate arrays (differences, components and arithmetic
     # temporaries) and four scalar arrays per pair for reduction and scaling.
@@ -59,7 +71,7 @@ def _pair_block_size(x, kernel, weights, memory_budget_mib):
 
 def squared_discrepancy(
     x: Union[np.ndarray, Sequence[Sequence[float]]],
-    kernel: Union[KernelShiftInvar, KernelGaussian, KernelSquaredExponential],
+    kernel: Union[KernelShiftInvar, KernelGaussian, KernelSquaredExponential, KernelCentered, KernelWrapAround, KernelMixture, KernelSymmetric, KernelWeightedL2Star, KernelUnanchored, KernelWarnock],
     weights: Optional[Union[np.ndarray, Sequence[float]]] = None,
     *,
     normalization: str = "none",
@@ -67,12 +79,15 @@ def squared_discrepancy(
 ) -> Union[np.floating, np.ndarray]:
     r"""Compute squared discrepancy against continuous unit-cube Uniform.
 
-    With $\sum_i w_i=1$, the constant contribution $C(\sum_i w_i-1)^2$
-    vanishes. The squared discrepancy is $w^\top Rw-2m_R^\top w+I_R$,
-    where $C$ is the kernel scale, $R=K-C$, and $m_R$ and $I_R$ are the
-    single and double integrals of $R$.
-    Both integral remainders are zero for the periodic shift-invariant
-    kernel. For this kernel and equal weights, a complete rank-1 lattice
+    Write $K=C+R$ and let $s=\sum_i w_i$ be the sum of the quadrature
+    weights. The constant contributes $Cs^2-2Cs+C=C(1-s)^2$. For example,
+    $s=0.9$ leaves $0.01C$, so such weights are rejected.
+
+    For $s=1$, $D^2=w^\top Rw-2m_R^\top w+I_R$, where $m_R$ and $I_R$
+    are the single and double integrals of $R$. This identity requires
+    those integrals but does not require a product kernel. Both integrals
+    vanish for `KernelShiftInvar`, giving $D^2=w^\top Rw$.
+    For this kernel and equal weights, a complete rank-1 lattice
     has identical column sums, so $D^2 = \sum_i R(x_i,x_0)/n$. A common
     shift and any point ordering are allowed. The check requires one
     coordinate visiting all $n$ grid positions and verifies the remaining
@@ -81,6 +96,9 @@ def squared_discrepancy(
     For other point sets, sum $w_P^\top R_{P,Q} w_Q$ over all ordered
     pairs of blocks, including the diagonal. One block gives the dense
     calculation. Smaller blocks can change the rounding order.
+    For `KernelWarnock` the removed constant is zero, so $R=K$. The
+    same sum uses the full kernel and its integrals directly, even when
+    the product is very small. The overall scale still multiplies $K$.
 
     An empty point set has squared discrepancy $N_0$, the full
     double integral of $K$. The final sum can lose relative accuracy when
@@ -89,7 +107,7 @@ def squared_discrepancy(
     Args:
         x (Union[np.ndarray, Sequence[Sequence[float]]]): One point set of
             shape ``(n, d)`` in $[0,1]^d$, including ``(0, d)`` for the empty set.
-        kernel (Union[KernelShiftInvar, KernelGaussian, KernelSquaredExponential]):
+        kernel (Union[KernelShiftInvar, KernelGaussian, KernelSquaredExponential, KernelCentered, KernelWrapAround, KernelMixture, KernelSymmetric, KernelWeightedL2Star, KernelUnanchored, KernelWarnock]):
             NumPy-backed kernel with dimension ``d``. Kernel parameter batches
             are supported.
         weights (Optional[Union[np.ndarray, Sequence[float]]]): Finite real
@@ -100,8 +118,13 @@ def squared_discrepancy(
             and are used as supplied.
         normalization (str): ``"none"`` returns $D^2$, ``"empty"`` divides by $N_0$,
             and ``"one_iid"`` divides by the expected squared discrepancy of one
-            uniform point. The latter denominator is $R(0,0)$ for the periodic
-            kernel and $-I_R$ for Gaussian and squared-exponential kernels.
+            uniform point. The latter denominator is $R(0,0)$ for `KernelShiftInvar`
+            and $-I_R$ for Gaussian and squared-exponential kernels.
+            For the weighted product kernels it is the mean
+            diagonal remainder minus $I_R$. This equals $C(\prod_j H_j-\prod_j J_j)$,
+            where $H_j$ and $J_j$ are the expected diagonal and double integral
+            factors for coordinate $j$. For `KernelWarnock` with scale $S$,
+            $N_0=S/3^d$ and the one-point denominator is $S(2^{-d}-3^{-d})$.
         memory_budget_mib (float): Positive, finite working-memory estimate
             in MiB for pairwise blocks. Defaults to 64. Block sizing accounts
             for dimension, promoted dtype, parameter batches and temporary
@@ -130,10 +153,12 @@ def squared_discrepancy(
         >>> np.isclose(blocked, squared_discrepancy(sample, kernel)).item()
         True
     """
-    gaussian = isinstance(kernel, (KernelGaussian, KernelSquaredExponential))
-    if (not gaussian and not isinstance(kernel, KernelShiftInvar)) or kernel.torchify:
-        raise TypeError("kernel must be a NumPy-backed KernelShiftInvar, KernelGaussian, "
-                        "or KernelSquaredExponential")
+    is_si = isinstance(kernel, KernelShiftInvar)
+    warnock = isinstance(kernel, KernelWarnock)
+    supported = (KernelShiftInvar, KernelGaussian, KernelSquaredExponential, *_WEIGHTED_PRODUCTS, KernelWarnock)
+    if not isinstance(kernel, supported) or kernel.torchify:
+        names = ", ".join(cls.__name__ for cls in supported)
+        raise TypeError(f"kernel must be a NumPy-backed instance of one of {names}")
     if not isinstance(normalization, str) or normalization not in ("none", "empty", "one_iid"):
         raise ValueError("normalization must be 'none', 'empty', or 'one_iid'")
 
@@ -146,7 +171,7 @@ def squared_discrepancy(
         raise ValueError(f"x must have shape (n, {kernel.d})")
     if x.dtype.kind not in "iuf" or not np.all((x >= 0) & (x <= 1)):
         raise ValueError("x must contain finite real points in the unit cube")
-    if gaussian and x.dtype.kind == "u":
+    if not is_si and x.dtype.kind == "u":
         # Pairwise differences between unsigned endpoints would wrap around.
         x = x.astype(float)
 
@@ -165,29 +190,43 @@ def squared_discrepancy(
     elif n:
         weights = np.full(n, 1.0 / n)
 
-    if gaussian and (n or normalization == "one_iid"):
-        double_remainder = kernel.double_integral_minus_constant_01d()
+    # Use the same block sum with no constant removed for Warnock.
+    if warnock:
+        pair = kernel
+        single = kernel.single_integral_01d
+        double_term = kernel.double_integral_01d()
+    else:
+        pair = kernel.kernel_minus_constant
+        if not is_si:
+            single = kernel.single_integral_minus_constant_01d
+            if n or normalization == "one_iid":
+                double_term = kernel.double_integral_minus_constant_01d()
     if normalization == "empty" or not n:
-        empty_value = kernel.double_integral_01d()
+        empty_value = double_term if warnock else kernel.double_integral_01d()
 
     denominator = None
     if normalization == "empty":
         denominator = empty_value
     elif normalization == "one_iid":
-        if gaussian:
-            denominator = -double_remainder
-        else:
+        if is_si:
             origin = np.zeros(kernel.d)
             denominator = kernel.kernel_minus_constant(origin, origin)
+        elif warnock:
+            denominator = kernel._expected_diagonal() - double_term
+        elif isinstance(kernel, _WEIGHTED_PRODUCTS):
+            # Subtract the two increments before either is rounded into the scale.
+            denominator = kernel._expected_diagonal_remainder() - double_term
+        else:
+            denominator = -double_term
 
     if denominator is not None and not np.all(np.isfinite(denominator) & (denominator > 0)):
         raise ValueError(f"the {normalization!r} normalization denominator must be finite and positive")
 
     if not n:
-        batch_shape = np.broadcast(empty_value, kernel.lengthscales[..., 0]).shape
+        batch_shape = np.broadcast(*(p[..., 0] for p in kernel.batch_params.values())).shape
         value = np.broadcast_to(empty_value, batch_shape)[()]
-    elif not gaussian and np.all(weights == 1.0 / n) and _is_rank_one_lattice(x):
-        value = kernel.kernel_minus_constant(x, x[0]).mean(axis=-1)
+    elif is_si and np.all(weights == 1.0 / n) and _is_rank_one_lattice(x):
+        value = pair(x, x[0]).mean(axis=-1)
     else:
         side = _pair_block_size(x, kernel, weights, memory_budget_mib)
         starts = range(0, n, side)
@@ -197,12 +236,12 @@ def squared_discrepancy(
             p = slice(i, i + side)
             for j in starts:
                 q = slice(j, j + side)
-                remainder = kernel.kernel_minus_constant(x[p, None, :], x[None, q, :])
+                remainder = pair(x[p, None, :], x[None, q, :])
                 value += weights[p] @ remainder @ weights[q]
                 del remainder
-            if gaussian:
-                single_term += kernel.single_integral_minus_constant_01d(x[p]) @ weights[p]
-        if gaussian:
-            value = value - 2 * single_term + double_remainder
+            if not is_si:
+                single_term += single(x[p]) @ weights[p]
+        if not is_si:
+            value = value - 2 * single_term + double_term
 
     return value if denominator is None else value / denominator

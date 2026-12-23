@@ -6,6 +6,15 @@ from .common_kernels import (
     KernelMatern32,
     KernelMatern52,
 )
+from .product_kernels import (
+    KernelCentered,
+    KernelMixture,
+    KernelSymmetric,
+    KernelUnanchored,
+    KernelWarnock,
+    KernelWeightedL2Star,
+    KernelWrapAround,
+)
 from .si_dsi_kernels import (
     KernelShiftInvar,
     KernelShiftInvarCombined,

@@ -82,6 +82,49 @@ class KernelsTest(unittest.TestCase):
         np.testing.assert_allclose(remainder, full - constant, rtol=1e-13, atol=1e-15)
         np.testing.assert_allclose(kernel(x0, x1, stable=True), full, rtol=1e-13, atol=1e-15)
 
+    def test_si_components_with_broadcast_parameter_batches(self):
+        x0 = np.array([[0.0, 0.25], [0.5, 0.75]])[:, None, :]
+        x1 = np.array([[0.25, 0.0], [0.75, 0.25], [0.0, 0.5]])[None, :, :]
+        scales = np.array([2.5, 0.75])[:, None, None]
+        gamma = np.array([[0.125, 0.25], [0.25, 0.125], [0.5, 0.25]])
+        kernel = KernelShiftInvar(d=2, alpha=1, scale=scales, weights=gamma)
+        constant, remainder = kernel(x0, x1, stable=True, return_components=True)
+
+        # Expand the two factors independently using the order-two Bernoulli polynomial.
+        u = (x0 - x1) % 1
+        terms = 2 * np.pi**2 * gamma[:, None, None, :] * (u**2 - u + 1 / 6)
+        a, b = terms[..., 0], terms[..., 1]
+        expected = scales[..., None] * (a + b + a * b)
+        self.assertEqual(constant.shape, (2, 1, 1, 1))
+        self.assertEqual(remainder.shape, (2, 3, 2, 3))
+        np.testing.assert_allclose(constant, scales[..., None], rtol=1e-14, atol=0)
+        np.testing.assert_allclose(remainder, expected, rtol=1e-13, atol=1e-15)
+        np.testing.assert_array_equal(remainder, kernel.kernel_minus_constant(x0, x1))
+        np.testing.assert_array_equal(constant + remainder, kernel(x0, x1, stable=True))
+        np.testing.assert_allclose(kernel(x0, x1), constant + expected, rtol=1e-13, atol=1e-15)
+
+    def test_si_components_require_stable_ordinary_values(self):
+        kernel = KernelShiftInvar(d=1, alpha=2)
+        x, y = np.array([0.25]), np.array([0.0])
+        with self.assertRaisesRegex(ValueError, "stable=True"):
+            kernel(x, y, return_components=True)
+        with self.assertRaisesRegex(TypeError, "return_components"):
+            kernel(x, y, stable=True, return_components="yes")
+        with self.assertRaisesRegex(TypeError, "stable"):
+            kernel(x, y, stable="yes", return_components=True)
+        for kwargs in (dict(beta0=[1]), dict(beta1=[1]), dict(c=[2.0]),
+                       dict(beta0=[[0], [0]], beta1=[[0], [0]], c=[0.5, 0.5])):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaisesRegex(ValueError, "ordinary"):
+                    kernel(x, y, stable=True, return_components=True, **kwargs)
+        with self.assertRaisesRegex(ValueError, "_return_remainder"):
+            kernel(x, y, stable=True, return_components=True, _return_remainder=True)
+        np.testing.assert_allclose(
+            kernel(x, y, beta0=[1], stable=True), kernel(x, y, beta0=[1]), rtol=1e-13, atol=0
+        )
+        with self.assertRaises(TypeError):
+            KernelShiftInvarCombined(d=1)(x, y, stable=True, return_components=True)
+
     def test_si_remainder_preserves_tiny_weights(self):
         weight, scale = 1e-18, 2.5
         x0 = np.array([[0.0], [0.5]])
@@ -92,7 +135,11 @@ class KernelsTest(unittest.TestCase):
 
         # The alpha=1 component is 2*pi**2 * B2(u), with B2(0)=1/6 and B2(1/2)=-1/12.
         expected = scale * weight * np.pi**2 * np.array([1 / 3, -1 / 6])
+        constant, remainder = kernel(x0, x1, stable=True, return_components=True)
         np.testing.assert_array_equal(kernel(x0, x1, stable=True) - kernel.scale[0], [0, 0])
+        np.testing.assert_allclose(constant, scale, rtol=1e-14, atol=0)
+        np.testing.assert_allclose(remainder, expected, rtol=1e-13, atol=0)
+        np.testing.assert_array_equal(constant + remainder, kernel(x0, x1, stable=True))
         np.testing.assert_allclose(
             kernel.kernel_minus_constant(x0, x1), expected, rtol=1e-13, atol=0
         )
@@ -152,6 +199,14 @@ class KernelsTest(unittest.TestCase):
         remainder = kernel.kernel_minus_constant(x0, x1)
         self.assertEqual(remainder.shape, (2, 2, 3))
         torch.testing.assert_close(remainder, expected, rtol=1e-13, atol=0)
+        constant, direct = kernel(x0, x1, stable=True, return_components=True)
+        torch.testing.assert_close(constant, scale[..., None], rtol=1e-13, atol=0)
+        torch.testing.assert_close(direct, remainder, rtol=0, atol=0)
+        torch.testing.assert_close(constant + direct, kernel(x0, x1, stable=True), rtol=0, atol=0)
+        gradients = torch.autograd.grad(constant.sum() + direct.sum(),
+                                        (kernel.raw_scale, kernel.raw_lengthscales))
+        for gradient in gradients:
+            self.assertTrue(torch.isfinite(gradient).all().item())
         remainder.sum().backward()
         for parameter in (kernel.raw_scale, kernel.raw_lengthscales):
             self.assertIsNotNone(parameter.grad)

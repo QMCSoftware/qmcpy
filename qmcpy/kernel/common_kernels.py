@@ -80,7 +80,7 @@ class AbstractKernelGaussianSE(AbstractKernelScaleLengthscales):
             raise ValueError("x must contain finite points in the unit cube")
         batch_params = self.get_batch_params(x.ndim - 1)
         components = self._coordinate_integrals(batch_params["lengthscales"], x)
-        return self._combine_integral_remainders(components, batch_params["scale"][..., 0])
+        return self._scaled_product_remainder(components, batch_params["scale"][..., 0])
 
     def double_integral_minus_constant_01d(self) -> Union[np.ndarray, torch.Tensor]:
         r"""Double-integrate $K(x,t)-C$ over the unit cube.
@@ -92,7 +92,7 @@ class AbstractKernelGaussianSE(AbstractKernelScaleLengthscales):
         lengthscales = self.lengthscales
         lengthscales = self.npt.broadcast_to(lengthscales, (*lengthscales.shape[:-1], self.d))
         components = self._coordinate_integrals(lengthscales)
-        return self._combine_integral_remainders(components, self.scale[..., 0])
+        return self._scaled_product_remainder(components, self.scale[..., 0])
 
     def _stable_double_integral_01d(self):
         """Multiply full coordinate integrals into the kernel scale."""
@@ -137,14 +137,6 @@ class AbstractKernelGaussianSE(AbstractKernelScaleLengthscales):
         if remainder:
             return self.npt.where(use_series, series_remainder, ordinary - 1)
         return self.npt.where(use_series, 1 + series_remainder, ordinary)
-
-    @staticmethod
-    def _combine_integral_remainders(components, scale):
-        remainder = components[..., 0]
-        for coordinate in range(1, components.shape[-1]):
-            component = components[..., coordinate]
-            remainder = remainder * (1 + component) + component
-        return scale * remainder
 
     def parsed_single_integral_01d(self, x: Union[np.ndarray, torch.Tensor], batch_params: dict) -> Union[np.ndarray, torch.Tensor]:
         """Analytic single integral of the Gaussian/SE-family kernel over `[0,1]^d`.
