@@ -3,6 +3,7 @@ import warnings
 from ..util import MethodImplementationError, _univ_repr, ParameterError
 from ..true_measure.abstract_true_measure import AbstractTrueMeasure
 from ..true_measure.importance_sampling import ImportanceSampling
+from ..true_measure.mixture import Mixture
 from ..discrete_distribution.abstract_discrete_distribution import (
     AbstractDiscreteDistribution,
 )
@@ -275,7 +276,10 @@ class AbstractIntegrand(object):
         i = (None,) * d_indv_ndim + (...,)
 
         transformed_shape = batch_shape + (self.true_measure.d,)
-        if isinstance(self.true_measure, ImportanceSampling):
+        _is_IS = isinstance(self.true_measure, ImportanceSampling) or \
+            (isinstance(self.true_measure, Mixture) and \
+             self.true_measure.multiple_importance_sampling)
+        if _is_IS:
             xtf, importance_weights = (
                 self.true_measure._importance_sampling_transform_r(xp)
             )

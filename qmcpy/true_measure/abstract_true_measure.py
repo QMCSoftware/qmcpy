@@ -317,6 +317,7 @@ class AbstractTrueMeasure(object):
                     x=x, return_weights=return_weights
                 )
                 t = self._transform(t_sub)
+        t = self._post_process(t)
         if return_weights:
             return t, jac
         else:
@@ -330,6 +331,11 @@ class AbstractTrueMeasure(object):
             self,
             "_transform. Use ImportanceSampling(target=..., proposal=...) for importance sampling.",
         )
+
+    def _post_process(self, x: np.ndarray) -> np.ndarray:
+        r"""Post process method for samples after drawing samples.
+        """
+        return x
 
     def _weight(self, x: np.ndarray) -> np.ndarray:
         r"""Non-negative weight function. This is often a PDF, but is not

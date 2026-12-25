@@ -258,6 +258,42 @@ class ImportanceSampling(AbstractTrueMeasure):
         )
         return 0.5 * np.sum(log_var_ratio - delta_z * (z_t + z_p), axis=-1)
 
+    def _gbm_importance_sampling_transform_r(self, x):
+        assert isinstance(self.proposal, GeometricBrownianMotion)
+        batch_shape = x.shape[:-1]
+        price_error = "GBM importance sampling requires finite, positive proposal prices"
+        try:
+            # A subnormal price may still be positive after rounding.
+            with np.errstate(under="ignore", over="raise", invalid="raise"):
+                proposal_samples, fluctuations = self.proposal._transform_with_fluctuations(x)
+        except FloatingPointError as error:
+            raise ParameterError(price_error) from error
+        if proposal_samples.shape != x.shape or fluctuations.shape != x.shape:
+            raise AssertionError
+        if not (np.isfinite(proposal_samples) & (proposal_samples > 0)).all():
+            raise ParameterError(price_error)
+        if not np.isfinite(fluctuations).all():
+            raise ParameterError("GBM importance sampling requires finite Brownian fluctuations")
+        weight_error = (
+            "GBM importance weight is outside the positive float64 range. "
+            "Try a proposal with better overlap with the target."
+        )
+        # Inspect the actual result so positive subnormal weights survive
+        # under strict NumPy settings.
+        try:
+            with np.errstate(over="raise", invalid="raise", divide="raise", under="ignore"):
+                log_ratio = self._gbm_log_ratio(fluctuations)
+                if not np.isfinite(log_ratio).all():
+                    raise ParameterError(weight_error)
+                importance_weights = np.exp(log_ratio)
+        except FloatingPointError as error:
+            raise ParameterError(weight_error) from error
+        if importance_weights.shape != batch_shape:
+            raise AssertionError
+        if not (np.isfinite(importance_weights) & (importance_weights > 0)).all():
+            raise ParameterError(weight_error)
+        return proposal_samples, importance_weights
+
     def _importance_sampling_transform_r(self, x):
         """Return proposal samples and their importance weights."""
         if x.ndim < 1 or x.shape[-1] != self.d:
@@ -272,38 +308,7 @@ class ImportanceSampling(AbstractTrueMeasure):
             and self.proposal.transform is self.proposal
             and self.discrete_distrib.mimics == "StdUniform"
         ):
-            price_error = "GBM importance sampling requires finite, positive proposal prices"
-            try:
-                # A subnormal price may still be positive after rounding.
-                with np.errstate(under="ignore", over="raise", invalid="raise"):
-                    proposal_samples, fluctuations = self.proposal._transform_with_fluctuations(x)
-            except FloatingPointError as error:
-                raise ParameterError(price_error) from error
-            if proposal_samples.shape != x.shape or fluctuations.shape != x.shape:
-                raise AssertionError
-            if not (np.isfinite(proposal_samples) & (proposal_samples > 0)).all():
-                raise ParameterError(price_error)
-            if not np.isfinite(fluctuations).all():
-                raise ParameterError("GBM importance sampling requires finite Brownian fluctuations")
-            weight_error = (
-                "GBM importance weight is outside the positive float64 range. "
-                "Try a proposal with better overlap with the target."
-            )
-            # Inspect the actual result so positive subnormal weights survive
-            # under strict NumPy settings.
-            try:
-                with np.errstate(over="raise", invalid="raise", divide="raise", under="ignore"):
-                    log_ratio = self._gbm_log_ratio(fluctuations)
-                    if not np.isfinite(log_ratio).all():
-                        raise ParameterError(weight_error)
-                    importance_weights = np.exp(log_ratio)
-            except FloatingPointError as error:
-                raise ParameterError(weight_error) from error
-            if importance_weights.shape != batch_shape:
-                raise AssertionError
-            if not (np.isfinite(importance_weights) & (importance_weights > 0)).all():
-                raise ParameterError(weight_error)
-            return proposal_samples, importance_weights
+         return self._gbm_importance_sampling_transform_r(x)
 
         pdf = self.discrete_distrib.pdf(x)
         if not (pdf.shape == batch_shape):
