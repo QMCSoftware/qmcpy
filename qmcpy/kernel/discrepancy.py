@@ -5,6 +5,7 @@ from typing import Optional, Sequence, Union
 import numpy as np
 
 from .common_kernels import KernelGaussian, KernelSquaredExponential
+from .gram_matrix import _periodic_distance
 from .product_kernels import (
     KernelCentered,
     KernelMixture,
@@ -190,17 +191,22 @@ def squared_discrepancy(
     elif n:
         weights = np.full(n, 1.0 / n)
 
-    # Use the same block sum with no constant removed for Warnock.
-    if warnock:
+    if is_si:
+        origin = np.zeros(kernel.d)
+
+        def pair(x0, x1):
+            return kernel.kernel_minus_constant(_periodic_distance(x0, x1), origin)
+
+    elif warnock:
+        # Use the same block sum with no constant removed for Warnock.
         pair = kernel
         single = kernel.single_integral_01d
         double_term = kernel.double_integral_01d()
     else:
         pair = kernel.kernel_minus_constant
-        if not is_si:
-            single = kernel.single_integral_minus_constant_01d
-            if n or normalization == "one_iid":
-                double_term = kernel.double_integral_minus_constant_01d()
+        single = kernel.single_integral_minus_constant_01d
+        if n or normalization == "one_iid":
+            double_term = kernel.double_integral_minus_constant_01d()
     if normalization == "empty" or not n:
         empty_value = double_term if warnock else kernel.double_integral_01d()
 
@@ -209,7 +215,6 @@ def squared_discrepancy(
         denominator = empty_value
     elif normalization == "one_iid":
         if is_si:
-            origin = np.zeros(kernel.d)
             denominator = kernel.kernel_minus_constant(origin, origin)
         elif warnock:
             denominator = kernel._expected_diagonal() - double_term

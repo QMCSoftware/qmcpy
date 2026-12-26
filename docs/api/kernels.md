@@ -181,6 +181,39 @@ np.testing.assert_allclose(warnock, qmc.discrepancy(x, method="L2-star")**2)
 
 ::: qmcpy.kernel.multitask_kernel.KernelMultiTask
 
+## Gram matrices
+
+A full Gram matrix stores the kernel value for every pair of points, including each point paired with itself. For a kernel $K=C+R$, the constant $C$ contributes to every entry.
+
+$$G_K=C\mathbf{1}\mathbf{1}^\top+G_R,\qquad (G_R)_{ij}=R(x_i,x_j).$$
+
+Use `component="remainder"` to evaluate $G_R$ directly. This preserves small entries that can disappear when the full kernel rounds to $C$.
+
+```python
+import numpy as np
+from qmcpy import KernelCentered, gram_matrix
+
+x = np.array([[0.25], [0.5]])
+kernel = KernelCentered(d=1, scale=1.0, weights=1.0)
+
+G_K = gram_matrix(x, kernel)
+G_R = gram_matrix(x, kernel, component="remainder")
+
+np.testing.assert_array_equal(G_K, [[1.25, 1.0], [1.0, 1.0]])
+np.testing.assert_array_equal(G_R, [[0.25, 0.0], [0.0, 0.0]])
+print(np.linalg.matrix_rank(G_K), np.linalg.matrix_rank(G_R))  # 2 1
+```
+
+For this centered kernel, the midpoint contributes only the constant. Removing it leaves a zero row and column. The remainder matrix is singular, but its eigenvalues are $0$ and $1/4$, so it is still positive semidefinite. Repeated points can also make the full matrix singular.
+
+You can multiply a singular matrix by a vector, evaluate a quadratic form or compute its eigenvalues. Its determinant is zero and it has no finite log determinant. An inverse or a unique solution of a square linear system requires a nonsingular matrix. Standard Cholesky factorization requires positive definiteness.
+
+Both components are available for `KernelCentered`, `KernelSymmetric`, `KernelWrapAround`, `KernelMixture`, `KernelWeightedL2Star`, `KernelUnanchored` and `KernelShiftInvar`. Each matrix uses $n^2$ entries per parameter batch.
+
+Use the full matrix for `KernelWarnock`, whose scale multiplies the product and has no separate additive term. For `KernelGaussian` and `KernelSquaredExponential`, subtracting the scale gives a zero diagonal and negative off-diagonal entries for distinct points. The resulting two-point matrix has one negative eigenvalue. These remainders remain useful in `squared_discrepancy`, which also includes the integral terms.
+
+::: qmcpy.kernel.gram_matrix.gram_matrix
+
 ## Squared discrepancy
 
 Coordinate weights $\gamma_j$ control how much each dimension contributes to the kernel. Quadrature weights $w_i$ specify how much each sample point contributes to the integral. For a nonempty set they must sum to one within floating-point tolerance. For example, `squared_discrepancy` rejects weights of 0.4 and 0.5 because they leave a constant contribution of $C(1-0.9)^2=0.01C$.

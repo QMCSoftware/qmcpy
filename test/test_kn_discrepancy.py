@@ -11,6 +11,7 @@ from qmcpy import (
     KernelShiftInvar,
     KernelSquaredExponential,
     Lattice,
+    gram_matrix,
     squared_discrepancy,
 )
 from qmcpy.util.transforms import tf_exp, tf_exp_inv
@@ -47,6 +48,41 @@ class SquaredDiscrepancyTest(unittest.TestCase):
                 )
                 if gamma == 1e-18:
                     self.assertEqual(kernel(x[0], x[0], stable=True) - kernel.scale[0], 0.0)
+
+    def test_periodic_lattice_precision(self):
+        # The unit-weight diagonal is 2*zeta(2*alpha). Only frequencies
+        # divisible by n survive the average over a complete grid.
+        ratios = ((1, 3), (1, 45), (2, 945), (1, 4725), (2, 93555))
+        for alpha, (num, den) in enumerate(ratios, start=1):
+            # Use a smaller grid when n**(-2*alpha) approaches roundoff.
+            n = 64 if alpha <= 3 else 4
+            kernel = KernelShiftInvar(d=1, alpha=alpha, weights=1., scale=1.)
+            with localcontext() as context:
+                context.prec = 80
+                diagonal = PI**(2 * alpha) * num / den
+                expected = float(diagonal / n**(2 * alpha))
+            # The rounding scale is the size of the entries being averaged.
+            tol = 8 * np.finfo(float).eps * float(diagonal)
+            w = np.full(n, 1 / n)
+            for dtype in (np.float16, np.float32, np.float64):
+                with self.subTest(alpha=alpha, dtype=dtype):
+                    x = (np.arange(n) / n).astype(dtype)[:, None]
+                    # Too small for a single pair if the lattice shortcut is lost.
+                    actual = squared_discrepancy(x, kernel, memory_budget_mib=1e-6)
+                    matrix = gram_matrix(x, kernel, component="remainder")
+                    np.testing.assert_allclose(actual, expected, rtol=0, atol=tol)
+                    np.testing.assert_allclose(actual, w @ matrix @ w, rtol=0, atol=tol)
+
+    def test_periodic_integer_endpoints(self):
+        kernel = KernelShiftInvar(d=1, alpha=3, weights=1., scale=1.)
+        # Both endpoints represent the same point on the circle.
+        diagonal = 2 * np.pi**6 / 945
+        for dtype in (np.uint8, np.int64):
+            x = np.array([[0], [1]], dtype=dtype)
+            for mode, expected in (("none", diagonal), ("empty", diagonal), ("one_iid", 1.)):
+                with self.subTest(dtype=dtype, mode=mode):
+                    actual = squared_discrepancy(x, kernel, normalization=mode)
+                    np.testing.assert_allclose(actual, expected, rtol=1e-14, atol=0)
 
     def test_lattice_orders_shifts_and_permutations_use_one_column(self):
         n, d = 16, 3
@@ -134,8 +170,10 @@ class SquaredDiscrepancyTest(unittest.TestCase):
                 with patch.object(kernel, "kernel_minus_constant",
                                   wraps=kernel.kernel_minus_constant) as evaluate:
                     actual = squared_discrepancy(points, kernel, weights)
-                left, right = evaluate.call_args.args
-                self.assertEqual((left.shape, right.shape), ((n, 1, 2), (1, n, 2)))
+                evaluate.assert_called_once()
+                distance, origin = evaluate.call_args.args
+                self.assertEqual(distance.shape, (n, n, 2))
+                np.testing.assert_array_equal(origin, np.zeros(2))
                 np.testing.assert_allclose(actual, w @ matrix @ w, rtol=1e-13, atol=0)
 
     def test_nonuniform_quadrature_with_decaying_coordinate_weights(self):
@@ -262,6 +300,37 @@ class SquaredDiscrepancyTest(unittest.TestCase):
 
 class BlockedDiscrepancyTest(unittest.TestCase):
 
+    def test_periodic_blocks_with_unequal_weights_against_decimal(self):
+        scales = np.array([0.75, 2.5])[:, None]
+        gamma = np.array([0.125, 1e-18])
+        kernel = KernelShiftInvar(
+            d=1, alpha=2, scale=scales[..., None], weights=gamma[:, None],
+            tfs_weights=(tf_exp_inv, tf_exp),
+        )
+        w = np.array([1, 2, 3, 4, 6]) / 16
+        for dtype in (np.float16, np.float32, np.float64):
+            x = np.array([[0.], [0.000109], [0.72], [1.], [0.72]], dtype=dtype)
+            # Evaluate B4 on the actual stored points, without folding distances.
+            with localcontext() as context:
+                context.prec = 80
+                points = [Decimal.from_float(float(z)) for z in x[:, 0]]
+                weights = list(map(Decimal.from_float, w))
+                total = Decimal(0)
+                for a, u in zip(weights, points):
+                    for b, v in zip(weights, points):
+                        r = abs(u - v)
+                        total += a * b * (Decimal(1) / 30 - r**2 * (1 - r)**2)
+                expected = scales * gamma * float(2 * PI**4 * total / 3)
+                diagonal = scales * gamma * float(PI**4 / 45)
+
+            matrix = gram_matrix(x, kernel, component="remainder")
+            for mode, divisor in (("none", 1.), ("empty", scales), ("one_iid", diagonal)):
+                with self.subTest(dtype=dtype, mode=mode):
+                    # Four parameter combinations leave room for 2x2 blocks.
+                    actual = squared_discrepancy(x, kernel, w, normalization=mode, memory_budget_mib=0.004)
+                    np.testing.assert_allclose(actual, expected / divisor, rtol=5e-14, atol=0)
+                    np.testing.assert_allclose(actual, (w @ matrix @ w) / divisor, rtol=5e-14, atol=0)
+
     def test_partial_blocks_cover_each_ordered_pair_once(self):
         x = np.random.default_rng(7).random((7, 2))
         weights = np.arange(1, 8) / 28
@@ -271,15 +340,14 @@ class BlockedDiscrepancyTest(unittest.TestCase):
             actual = squared_discrepancy(x, kernel, weights, memory_budget_mib=0.002)
 
         # Three blocks per axis, with a final single point on each edge.
-        visits = np.zeros((7, 7), dtype=int)
-        indices = {tuple(point): i for i, point in enumerate(x)}
+        blocks = [x[i:i + 3] for i in range(0, len(x), 3)]
         self.assertEqual(evaluate.call_count, 9)
-        for call in evaluate.call_args_list:
-            left, right = call.args
-            rows = [indices[tuple(point)] for point in left[:, 0]]
-            columns = [indices[tuple(point)] for point in right[0]]
-            visits[np.ix_(rows, columns)] += 1
-        np.testing.assert_array_equal(visits, np.ones_like(visits))
+        for i, rows in enumerate(blocks):
+            for j, columns in enumerate(blocks):
+                distance, origin = evaluate.call_args_list[i * len(blocks) + j].args
+                direct = np.abs(rows[:, None, :] - columns[None, :, :])
+                np.testing.assert_array_equal(distance, np.minimum(direct, 1 - direct))
+                np.testing.assert_array_equal(origin, np.zeros(2))
         np.testing.assert_allclose(actual, weights @ matrix @ weights, rtol=1e-13, atol=0)
 
     def test_batched_kernels_weights_and_normalizations(self):
@@ -332,7 +400,8 @@ class BlockedDiscrepancyTest(unittest.TestCase):
         evaluate.assert_called_once()
         left, right = evaluate.call_args.args
         self.assertEqual((left.shape, right.shape), ((32, 3), (3,)))
-        self.assertEqual(actual, kernel.kernel_minus_constant(x, x[0]).mean())
+        column = gram_matrix(x, kernel, component="remainder")[:, 0]
+        self.assertEqual(actual, column.copy().mean())
 
     def test_budget_validation_and_empty_set(self):
         kernel = KernelGaussian(d=2)

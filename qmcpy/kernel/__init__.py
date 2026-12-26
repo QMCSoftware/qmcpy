@@ -24,6 +24,7 @@ from .si_dsi_kernels import (
 )
 from .multitask_kernel import KernelMultiTask, KernelMultiTaskDerivs
 from .discrepancy import squared_discrepancy
+from .gram_matrix import gram_matrix
 
 KernelSI = KernelShiftInvar
 KernelSICombined = KernelShiftInvarCombined

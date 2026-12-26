@@ -28,6 +28,7 @@ from .kernel import (
     KernelDSICombined,
     KernelMultiTask,
     KernelMultiTaskDerivs,
+    gram_matrix,
     squared_discrepancy,
 )
 from .fast_transform import (
