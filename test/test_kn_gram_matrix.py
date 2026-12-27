@@ -65,6 +65,11 @@ class GramMatrixTest(unittest.TestCase):
                 active = cls(2, weights=[0., 0.5])
                 np.testing.assert_array_equal(gram_matrix(x, active),
                                               gram_matrix(x[:, 1:], cls(1, weights=0.5)))
+                for product in (kernel, active):
+                    constant, remainder = product(x[:, None], x[None], stable=True, return_components=True)
+                    np.testing.assert_array_equal(remainder, gram_matrix(x, product, component="remainder"))
+                    self.assertLess(np.linalg.matrix_rank(remainder), len(x))
+                    np.testing.assert_array_equal(constant + remainder, gram_matrix(x, product))
 
     def test_signed_singular_remainder(self):
         x = np.array([[0.], [1.]])
@@ -102,6 +107,12 @@ class GramMatrixTest(unittest.TestCase):
                         rem = gram_matrix(x, kernel, component="remainder")
                         self.assertEqual(rem.shape, (2, 3, 2, 2))
                         self.assertEqual(full.shape, rem.shape)
+                        if cls in PRODUCTS:
+                            constant, direct = kernel(x[:, None], x[None], stable=True, return_components=True)
+                            self.assertEqual(constant.shape, (2, 1, 1, 1))
+                            np.testing.assert_array_equal(constant, kernel.scale[..., None])
+                            np.testing.assert_array_equal(direct, rem)
+                            np.testing.assert_array_equal(kernel(x[:, None], x[None], stable=True), full)
                         factors = [prod(1 + Decimal.from_float(g) * term for g in row)
                                    for row in weights]
                         expected = np.array([[float(Decimal.from_float(s) * (f - 1))
@@ -181,6 +192,10 @@ class GramMatrixTest(unittest.TestCase):
                     self.assertEqual(full[0, 1], float(exact))
                     self.assertEqual(rem[0, 1], float(exact - 1))
                     np.testing.assert_array_equal(rem, rem.T)
+                    constant, direct = kernel(x[:, None], x[None], stable=True, return_components=True)
+                    np.testing.assert_array_equal(direct, rem)
+                    np.testing.assert_array_equal(kernel(x[:, None], x[None], stable=True), full)
+                    self.assertEqual(constant.item(), 1.)
 
     def test_full_only_kernels(self):
         x = np.array([[0], [1]], dtype=np.uint8)

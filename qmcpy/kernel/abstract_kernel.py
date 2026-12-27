@@ -197,6 +197,10 @@ class AbstractKernel(object):
                 p,
                 str(tuple(c.shape)),
             ))
+        return self._call_validated(x0, x1, beta0, beta1, c, **kwargs)
+
+    def _call_validated(self, x0, x1, beta0, beta1, c, **kwargs):
+        """Dispatch after checking point shapes, derivative orders and coefficients."""
         if not self.AUTOGRADKERNEL:
             batch_params = self.get_batch_params(max(x0.ndim - 1, x1.ndim - 1))
             k = self.compiled_parsed___call__(
@@ -261,7 +265,7 @@ class AbstractKernel(object):
                 batch_params = self.get_batch_params(max(x0.ndim - 1, x1.ndim - 1))
                 k = 0.0
                 k_base = self.compiled_parsed___call__(x0g, x1g, batch_params, **kwargs)
-                for l in range(p):
+                for l in range(len(c)):
                     if (beta0[l] > 0).any() or (beta1[l] > 0).any():
                         k_part = k_base.clone()
                         for j0 in range(self.d):

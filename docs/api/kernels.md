@@ -53,6 +53,25 @@ The recurrence above uses the product form $K=C\prod_j(1+a_j)$, where $a_j=\gamm
 
 ::: qmcpy.kernel.si_dsi_kernels.KernelShiftInvarCombined
 
+## Weighted product kernels
+
+`KernelCentered`, `KernelSymmetric`, `KernelWrapAround`, `KernelMixture`, `KernelWeightedL2Star` and `KernelUnanchored` use the same component convention. For $K=C\prod_j(1+\gamma_j q_j)$, the constant $C$ is the scale and $R=K-C$ is the scaled remainder. Ordinary calls and `stable=True` alone return $K$.
+
+```python
+import numpy as np
+from qmcpy import KernelCentered, gram_matrix
+
+x = np.array([[0.25], [0.5]])
+kernel = KernelCentered(d=1, scale=2.5, weights=1e-18)
+x0, x1 = x[:, None, :], x[None, :, :]
+K = kernel(x0, x1)
+C, R = kernel(x0, x1, stable=True, return_components=True)
+print(K[0, 0], (K - C)[0, 0], R[0, 0])  # 2.5 0.0 6.25e-19
+np.testing.assert_array_equal(R, gram_matrix(x, kernel, component="remainder"))
+```
+
+The full entry rounds to $2.5$, so subtracting the scale gives zero. The tuple keeps the same direct remainder as `kernel.kernel_minus_constant(x0, x1)`. The scale has singleton point axes and broadcasts over the matrix. Component returns require ordinary values with no derivatives and a single unit coefficient.
+
 ## `KernelCentered`
 
 ::: qmcpy.kernel.product_kernels.KernelCentered

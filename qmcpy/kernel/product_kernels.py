@@ -33,7 +33,13 @@ def _validate_points(x):
 
 
 class _ProductKernel(AbstractKernelScaleLengthscales):
-    """Shared unit-cube evaluation and integration for discrepancy products."""
+    r"""Shared unit-cube evaluation and integration for discrepancy products.
+
+    Ordinary calls, including `stable=True`, return the full product.
+    With `stable=True, return_components=True`, the result is the compact
+    scale $C$ and the directly evaluated remainder $R=K-C$. The scale
+    retains singleton point axes and broadcasts over the remainder.
+    """
 
     AUTOGRADKERNEL = True
     _LENGTHSCALE_CONSTRAINT = "NON-NEGATIVE"
@@ -75,6 +81,31 @@ class _ProductKernel(AbstractKernelScaleLengthscales):
         )
         if not self.npt.isfinite(self.raw_lengthscales).all():
             raise ValueError("coordinate weights must be finite")
+
+    def _call_validated(
+        self, x0, x1, beta0, beta1, c, *, stable=False, return_components=False, **kwargs
+    ):
+        """Return ordinary components before autograd combines derivative terms."""
+        if not isinstance(return_components, (bool, np.bool_)):
+            raise TypeError("return_components must be a boolean")
+        if not isinstance(stable, (bool, np.bool_)):
+            raise TypeError("stable must be a boolean")
+        if not return_components:
+            # The full call already uses each kernel's preferred product formula.
+            return super()._call_validated(x0, x1, beta0, beta1, c, **kwargs)
+        if kwargs.get("_return_remainder", False):
+            raise ValueError("return_components and _return_remainder are mutually exclusive")
+        if not stable:
+            raise ValueError("return_components requires stable=True")
+        if len(c) != 1 or c[0] != 1 or (beta0 != 0).any() or (beta1 != 0).any():
+            raise ValueError("return_components supports only ordinary kernel values")
+
+        batch_params = self.get_batch_params(max(x0.ndim, x1.ndim) - 1)
+        kwargs["_return_remainder"] = True
+        remainder = self.compiled_parsed___call__(x0, x1, batch_params, **kwargs)
+        # Keep the gradient of an explicit unit coefficient on both terms.
+        coefficient = c.sum()
+        return coefficient * batch_params["scale"][..., 0], coefficient * remainder
 
     def parsed___call__(self, *args, _return_remainder=False, **kwargs):
         """Evaluate the full kernel or its remainder on the prepared inputs."""
@@ -181,6 +212,9 @@ class KernelCentered(_ProductKernel):
     unit cube. The scale uses a log/exp transform without an epsilon offset
     so positive scales smaller than machine epsilon are supported.
 
+    Use `stable=True, return_components=True` to keep the scale and the
+    centered product remainder separate, even when the full value rounds to $C$.
+
     Examples:
         >>> import numpy as np
         >>> from qmcpy import KernelCentered, squared_discrepancy
@@ -217,6 +251,10 @@ class KernelSymmetric(_ProductKernel):
     $1+2gx(1-x)$, the double integral factor is $1+g/3$ and the expected
     diagonal factor is $1+g$. Multiply the factors across coordinates
     and apply the scale once.
+
+    With `stable=True, return_components=True` the result is $(C, R)$.
+    Near opposite endpoints, use the full call for $K$ because adding
+    $C$ and $R$ can round a small nonzero product to zero.
 
     Examples:
         >>> import numpy as np
@@ -289,6 +327,9 @@ class KernelWrapAround(_ProductKernel):
     integral factors are $1+g/3$. The diagonal factor is $1+g/2$.
     Multiply the coordinate factors and apply the scale once.
 
+    With `stable=True, return_components=True`, the constant is the
+    kernel scale $C$, even though the uniform integral is also constant.
+
     Examples:
         >>> import numpy as np
         >>> from qmcpy import KernelWrapAround, squared_discrepancy
@@ -322,6 +363,9 @@ class KernelMixture(_ProductKernel):
     $1+g[2/3-h(x)/4-h(x)^2/4]$. The double integral factor is $1+7g/12$
     and the expected diagonal factor is $1+3g/4$. Multiply the coordinate
     factors and apply the scale once.
+
+    Use `stable=True, return_components=True` to obtain the scale $C$
+    and the directly evaluated mixture remainder $R=K-C$.
 
     Examples:
         >>> import numpy as np
@@ -361,6 +405,9 @@ class KernelWeightedL2Star(_ProductKernel):
     discrepancy. Use `KernelWarnock` for the classical full-dimensional
     $L_2$-star discrepancy.
 
+    With `stable=True, return_components=True`, the remainder includes
+    all nonempty coordinate subsets and the constant is the scale $C$.
+
     Examples:
         >>> import numpy as np
         >>> from qmcpy import KernelWeightedL2Star, squared_discrepancy
@@ -389,6 +436,9 @@ class KernelUnanchored(_ProductKernel):
     Under the continuous uniform target the single integral factor is
     $1+gx(1-x)/2$, the double integral factor is $1+g/12$ and the expected
     diagonal factor is $1+g/6$. Multiply the factors and apply the scale once.
+
+    Use `stable=True, return_components=True` to obtain the scale $C$
+    and the directly evaluated remainder $R=K-C$.
 
     Examples:
         >>> import numpy as np

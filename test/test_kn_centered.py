@@ -51,8 +51,9 @@ class CenteredKernelTest(unittest.TestCase):
                     call(x, y, params, direct)
                 with self.assertRaises(TypeError):
                     call(x, y, _return_remainder=direct)
+        self.assertEqual(kernel(x, y, stable=True), kernel(x, y))
         with self.assertRaises(TypeError):
-            kernel(x, y, stable=True)
+            kernel(x, y, stable=True, typo=True)
 
     def _check_point_validation(self, kernel):
         y = kernel.nptarray([0.75])

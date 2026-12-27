@@ -8,7 +8,10 @@ import numpy as np
 from scipy.integrate import quad
 from scipy.stats import qmc
 
-from qmcpy import KernelMixture, KernelWrapAround, squared_discrepancy
+from qmcpy import (
+    KernelCentered, KernelMixture, KernelSymmetric, KernelUnanchored,
+    KernelWeightedL2Star, KernelWrapAround, gram_matrix, squared_discrepancy,
+)
 
 
 CASES = ((KernelWrapAround, "WD"), (KernelMixture, "MD"))
@@ -51,6 +54,109 @@ def _reference(method, x, w, gamma, scale):
             diagonal = prod(1 + 3 * a / 4 for a in g)
             raw = total - 2 * mean + double
         return [float(c * raw), float(raw / double), float(raw / (diagonal - double))]
+
+
+class ProductComponentTest(unittest.TestCase):
+
+    kernels = (KernelCentered, KernelSymmetric, KernelWrapAround, KernelMixture,
+               KernelWeightedL2Star, KernelUnanchored)
+
+    def test_scalar_and_vector_components(self):
+        x = np.array([[0.125, 0.5], [0.75, 0.625]])
+        for cls in self.kernels:
+            kernel = cls(2, scale=2.5, weights=[0.125, 0.5])
+            for a, b in ((x[0], x[1]), (x, x[0]), (x[0], x)):
+                with self.subTest(kernel=cls, shapes=(a.shape, b.shape)):
+                    full = kernel(a, b)
+                    np.testing.assert_array_equal(kernel(a, b, stable=True), full)
+                    constant, direct = kernel(a, b, stable=np.bool_(True), return_components=True)
+                    self.assertEqual(constant.shape, (1,) * full.ndim)
+                    self.assertEqual(constant.item(), kernel.scale.item())
+                    np.testing.assert_array_equal(direct, kernel.kernel_minus_constant(a, b))
+                    np.testing.assert_allclose(constant + direct, full, rtol=1e-14, atol=0)
+
+    def test_component_validation(self):
+        x, y = np.array([0.125]), np.array([0.25])
+        for cls in self.kernels:
+            kernel = cls(1)
+            with self.subTest(kernel=cls):
+                with self.assertRaisesRegex(ValueError, "stable=True"):
+                    kernel(x, y, return_components=True)
+                with self.assertRaisesRegex(TypeError, "stable"):
+                    kernel(x, y, stable=1, return_components=True)
+                with self.assertRaisesRegex(TypeError, "return_components"):
+                    kernel(x, y, stable=True, return_components="yes")
+                with self.assertRaisesRegex(ValueError, "_return_remainder"):
+                    kernel(x, y, stable=True, return_components=True, _return_remainder=True)
+                with self.assertRaises(TypeError):
+                    kernel(x, y, stable=True, return_components=True, typo=True)
+                with self.assertRaisesRegex(ValueError, "unit cube"):
+                    kernel(x, np.array([np.nan]), stable=True, return_components=True)
+                for options in (dict(beta0=[1]), dict(beta1=[1]), dict(c=[2.]),
+                                dict(beta0=[[0], [0]], beta1=[[0], [0]], c=[0.5, 0.5])):
+                    with self.assertRaisesRegex(ValueError, "ordinary"):
+                        kernel(x, y, stable=True, return_components=True, **options)
+                self.assertEqual(kernel(x, y, c=[2.], stable=True), 2 * kernel(x, y))
+
+    def test_symmetric_full_value_near_opposite_endpoints(self):
+        kernel = KernelSymmetric(1)
+        x, y = np.array([1e-18]), np.array([1.])
+        constant, remainder = kernel(x, y, stable=True, return_components=True)
+        self.assertEqual(constant + remainder, 0.)
+        self.assertEqual(kernel(x, y, stable=True), 2e-18)
+        self.assertEqual(kernel(x, y), 2e-18)
+
+    def test_torch_full_derivatives_and_unit_coefficient(self):
+        try:
+            import torch
+        except ImportError:
+            self.skipTest("Torch is unavailable")
+        x, t = torch.tensor([[0.25], [0.125]], dtype=torch.float64)
+        # At x > t below the midpoint the six factors have these x derivatives.
+        for cls, slope in ((KernelCentered, -1.), (KernelSymmetric, -2.),
+                           (KernelWrapAround, -0.75), (KernelMixture, -0.375),
+                           (KernelWeightedL2Star, -1.), (KernelUnanchored, -0.125)):
+            with self.subTest(kernel=cls):
+                kernel = cls(1, torchify=True)
+                full = kernel(x, t)
+                combined = kernel(x, t, beta0=[[0], [1]], beta1=[[0], [0]], c=[2., 3.], stable=True)
+                torch.testing.assert_close(combined, 2 * full + 3 * slope, rtol=0, atol=0)
+                c = torch.ones(1, dtype=x.dtype, requires_grad=True)
+                constant, direct = kernel(x, t, c=c, stable=True, return_components=True)
+                dc = torch.autograd.grad(constant + direct, c)[0]
+                torch.testing.assert_close(dc[0], full, rtol=0, atol=0)
+
+    def test_torch_components_and_gradients(self):
+        try:
+            import torch
+        except ImportError:
+            self.skipTest("Torch is unavailable")
+        x = torch.tensor([[0.125], [0.25], [0.25]], dtype=torch.float64, requires_grad=True)
+        scales = torch.tensor([2.5, 1e-18], dtype=x.dtype)[:, None, None]
+        weights = torch.tensor([[0.], [0.125], [1e-18]], dtype=x.dtype)
+        for cls in self.kernels:
+            with self.subTest(kernel=cls):
+                kernel = cls(1, scale=scales, weights=weights, torchify=True)
+                a, b = x[:, None], x[None]
+                constant, direct = kernel(a, b, stable=True, return_components=True)
+                self.assertEqual(constant.shape, (2, 1, 1, 1))
+                self.assertEqual(direct.shape, (2, 3, 3, 3))
+                torch.testing.assert_close(constant, kernel.scale[..., None], rtol=0, atol=0)
+                torch.testing.assert_close(direct, gram_matrix(x, kernel, component="remainder"), rtol=0, atol=0)
+                torch.testing.assert_close(direct[:, 0], torch.zeros_like(direct[:, 0]), rtol=0, atol=0)
+                self.assertTrue((direct[:, 2, 0, 1] > 0).all().item())
+                full = kernel(a, b)
+                torch.testing.assert_close(kernel(a, b, stable=True), full, rtol=0, atol=0)
+                torch.testing.assert_close(constant + direct, full, rtol=1e-14, atol=0)
+                # Use a pair away from the kinks of the coordinate factors.
+                inputs = (x, kernel.raw_scale, kernel.raw_lengthscales)
+                for value, reference in ((constant + direct, full), (direct, kernel.kernel_minus_constant(a, b))):
+                    actual = torch.autograd.grad(value[..., 0, 1].sum(), inputs, retain_graph=True)
+                    expected = torch.autograd.grad(reference[..., 0, 1].sum(), inputs)
+                    for grad, ref in zip(actual, expected):
+                        torch.testing.assert_close(grad, ref, rtol=1e-13, atol=0)
+                with self.assertRaisesRegex(ValueError, "ordinary"):
+                    kernel(a, b, beta0=[1], stable=True, return_components=True)
 
 
 class ProductKernelTest(unittest.TestCase):
