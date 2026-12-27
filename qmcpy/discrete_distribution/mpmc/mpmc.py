@@ -27,8 +27,11 @@ _DISCREPANCY = {
 }
 
 class MPMC(AbstractLDDiscreteDistribution):
-    r"""Low-discrepancy generator trained by MPMC. Produces `nbatch` independent
-    pointsets of size `n` in $[0,1]^d$.
+    r"""Generate low-discrepancy point sets with Message Passing Monte Carlo.
+
+    For `r` batches of `n` points, samples have shape `(r, n, dimension)`.
+    Pretrained batches reuse one point set with a separate random shift
+    per batch by default. Without randomization, they are identical.
 
     Requires PyTorch and PyTorch Geometric. Install with:
 
@@ -39,6 +42,9 @@ class MPMC(AbstractLDDiscreteDistribution):
     https://pytorch.org/get-started/locally/
 
     Examples:
+        >>> MPMC(replications=3, seed=7).replications
+        3
+
         >>> mpmc = MPMC(
         ...     dimension=2,
         ...     randomize='false',
@@ -71,7 +77,7 @@ class MPMC(AbstractLDDiscreteDistribution):
         randomize: str = 'shift',
         seed: Union[None, int, np.random.SeedSequence] = None,
         dimension: int = 2,
-        replications: int = 1,
+        replications: Union[None, int] = 1,
         d_max: Union[None, int] = None,
         lr: float = 1e-3,
         nlayers: int = 3,
@@ -80,7 +86,7 @@ class MPMC(AbstractLDDiscreteDistribution):
         epochs: int = 50_000,
         start_reduce: int = 40_000,
         radius: float = 0.35,
-        nbatch: int = 1,
+        nbatch: Union[None, int] = None,
         loss_fn: str = 'L2star',
         weights: Union[None, list, np.ndarray, torch.Tensor] = None,
         use_pretrained: bool = True,
@@ -96,8 +102,8 @@ class MPMC(AbstractLDDiscreteDistribution):
             seed (Union[None, int, np.random.SeedSequence]): Seed the random
                 number generator for reproducibility.
             dimension (int): Dimension of the generated pointsets.
-            replications (int): Number of independent pointsets to
-                generate. Ignored if `nbatch` is set.
+            replications (Union[None, int]): Positive number of batches.
+                The default and `None` both give one batch.
             d_max (Union[None, int]): Unused; kept for backward compatibility.
                 `self.d_max` always mirrors `dimension`.
             lr (float): Learning rate for the MPMC network optimizer.
@@ -110,8 +116,8 @@ class MPMC(AbstractLDDiscreteDistribution):
             start_reduce (int): Epoch at which learning-rate reduction
                 begins.
             radius (float): Radius parameter for the discrepancy loss.
-            nbatch (int): Number of independent pointsets to train and
-                generate (overrides `replications` when not `None`).
+            nbatch (Union[None, int]): Legacy batch count. An explicit
+                integer overrides `replications`.
             loss_fn (str): Name of the discrepancy loss to train against; one
                 of the keys in `qmcpy.discrete_distribution.mpmc.utils`'s
                 discrepancy registry (e.g. `'L2star'`), optionally suffixed
@@ -122,7 +128,7 @@ class MPMC(AbstractLDDiscreteDistribution):
                 weighted variant automatically).
             use_pretrained (bool): If `True`, load a pretrained pointset
                 generator instead of training a new one, when one is
-                available for the requested `dimension`/`nbatch`.
+                available for the requested dimension and sample size.
             pretrained_local_dir (Union[None, str]): Local directory to search for (and
                 cache) pretrained generators. Defaults to a package cache
                 directory when `None`.
@@ -149,7 +155,10 @@ class MPMC(AbstractLDDiscreteDistribution):
         self.start_reduce = int(start_reduce)
         self.radius = float(radius)
         self.loss_fn = str(loss_fn)
-        self.nbatch = int(nbatch) if nbatch is not None else int(replications)
+        batches = replications if nbatch is None else nbatch
+        self.nbatch = 1 if batches is None else int(batches)
+        if self.nbatch < 1:
+            raise ParameterError("The number of MPMC batches must be positive")
         self.d_max = self.dim  # kept for compat
         self.use_pretrained = bool(use_pretrained)
         self.pretrained_local_dir = pretrained_local_dir

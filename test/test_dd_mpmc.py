@@ -130,6 +130,27 @@ class TestDiscreteDistributionMPMC(unittest.TestCase):
         with self.assertRaises(ParameterError):
             MPMC(dimension=2, randomize="bad-mode", use_pretrained=False)
 
+    def test_replications_control_batch_count(self):
+        self.assertEqual(MPMC(seed=7).replications, 1)
+        self.assertEqual(MPMC(seed=7, replications=None).replications, 1)
+        for nbatch, expected in ((None, 16), (1, 1), (3, 3)):
+            m = MPMC(seed=7, replications=16, nbatch=nbatch)
+            self.assertEqual((m.replications, m.nbatch), (expected, expected))
+        for count in (0, -1):
+            with self.assertRaises(ParameterError):
+                MPMC(seed=7, replications=count)
+
+    def test_pretrained_shifts(self):
+        m = MPMC(seed=7, replications=3)
+        points = np.arange(32).reshape(16, 2) / 32
+        with patch.object(m, "_load_pretrained_array", return_value=points):
+            with self.assertWarnsRegex(UserWarning, "same pre-trained"):
+                samples = m(16)
+        shifts = MPMC(seed=7, nbatch=3).shift
+        np.testing.assert_allclose(samples, (points + shifts[:, None, :]) % 1)
+        self.assertFalse(np.array_equal(samples[0], samples[1]))
+        self.assertEqual(m.spawn()[0].replications, 3)
+
     def test_gen_samples_validation(self):
         m = MPMC(dimension=2, randomize="false", use_pretrained=False)
         with self.assertRaises(ParameterError):
@@ -179,7 +200,7 @@ class TestDiscreteDistributionMPMC(unittest.TestCase):
         with patch.object(m2, "_load_pretrained_array", lambda n: good):
             with self.assertWarns(UserWarning):
                 loaded2 = m2._try_load_pretrained(16)
-        self.assertEqual(loaded2.shape, (3, 16, 2))
+        np.testing.assert_array_equal(loaded2, np.repeat(good[None], 3, axis=0))
 
     def test_load_pretrained_array_local_file(self):
         pts = np.arange(12, dtype=float).reshape(6, 2)
@@ -217,8 +238,6 @@ class TestDiscreteDistributionMPMC(unittest.TestCase):
         self.assertTrue(child.loss_fn.endswith("_weighted"))
 
     def test_train_path_without_real_training(self):
-        m = MPMC(dimension=2, randomize="false", use_pretrained=False)
-        with patch.object(m, "_try_load_pretrained", lambda n: None), \
-             patch.object(m, "_train", lambda args: np.zeros((m.nbatch, args.nsamples, m.dim), dtype=float)):
-            out = m._gen_samples(0, 5, False, warn=False)
-        self.assertEqual(out.shape, (m.nbatch, 5, m.dim))
+        m = MPMC(dimension=2, replications=16, seed=7, randomize="false", use_pretrained=False)
+        with patch.object(m, "_train", lambda args: np.zeros((args.nbatch, args.nsamples, args.dim))):
+            self.assertEqual(m(5).shape, (16, 5, 2))
