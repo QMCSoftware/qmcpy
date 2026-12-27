@@ -56,8 +56,8 @@ Contributors are individuals who actively participate in the development of the 
 
 The contributors to our GitHub are:
 
-<a href="https://github.com/QMCSoftware/QMCSoftware/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=QMCSoftware/QMCSoftware" width=600/>
+<a href="https://github.com/QMCSoftware/qmcpy/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=QMCSoftware/qmcpy" width=600/>
 </a>
 
 For a list of contributors to [QMCPY.org](https://qmcpy.org), please refer to [https://qmcpy.org/contributors/](https://qmcpy.org/contributors/).
@@ -78,15 +78,15 @@ Once the thresholds and approvers are in place, anyone may nominate themselves o
 
 - **[Illinois Tech](https://www.iit.edu)**
 
-  <img src="https://raw.githubusercontent.com/QMCSoftware/QMCSoftware/refs/heads/gh-pages/assets/logos/illinois-institute-of-technology-vector-logo.jpg?raw=true" width="300" height="150">
+  <img src="https://raw.githubusercontent.com/QMCSoftware/qmcpy/refs/heads/gh-pages/assets/logos/illinois-institute-of-technology-vector-logo.jpg?raw=true" width="300" height="150">
 
 - **[Kamakura Corporation](http://www.kamakuraco.com), acquired by [SAS Institute Inc.](https://www.sas.com) in June 2022**
 
-  <img src="https://raw.githubusercontent.com/QMCSoftware/QMCSoftware/refs/heads/gh-pages/assets/logos/kamakura-corporation-vector-logo.png?raw=true" width="300" height="150"/>
+  <img src="https://raw.githubusercontent.com/QMCSoftware/qmcpy/refs/heads/gh-pages/assets/logos/kamakura-corporation-vector-logo.png?raw=true" width="300" height="150"/>
 
 - **[SigOpt, Inc.](https://sigopt.com)**
 
-  <img src="https://raw.githubusercontent.com/QMCSoftware/QMCSoftware/refs/heads/gh-pages/assets/logos/SigOpt_Logo_Files/Horz/Blue/SigoOpt-Horz-Blue.jpg?raw=true" width="300" height="100"/>
+  <img src="https://raw.githubusercontent.com/QMCSoftware/qmcpy/refs/heads/gh-pages/assets/logos/SigOpt_Logo_Files/Horz/Blue/SigoOpt-Horz-Blue.jpg?raw=true" width="300" height="100"/>
 
 ## Reading Guide
 

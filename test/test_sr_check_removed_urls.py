@@ -91,6 +91,13 @@ class TestCheckRemovedUrls(unittest.TestCase):
             (["", "good_practices/"], ["https://example.test/other/"]),
         )
 
+    def test_legacy_sitemap(self):
+        paths = ["", "CONTRIBUTING/", "api/stopping_criteria/"]
+        self.assertEqual(
+            cru.published_paths(_sitemap(*paths), "https://qmcsoftware.org/qmcpy/"),
+            (paths, []),
+        )
+
     def test_http_status_falls_back_to_get_when_head_is_unsupported(self):
         url = "https://example.test"
         error = urllib.error.HTTPError(url, 405, "test response", {}, None)
