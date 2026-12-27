@@ -1,6 +1,7 @@
 import types
 import tempfile
 import unittest
+from io import BytesIO
 from unittest.mock import patch
 
 import numpy as np
@@ -143,9 +144,18 @@ class TestDiscreteDistributionMPMC(unittest.TestCase):
     def test_pretrained_shifts(self):
         m = MPMC(seed=7, replications=3)
         points = np.arange(32).reshape(16, 2) / 32
-        with patch.object(m, "_load_pretrained_array", return_value=points):
+        response = BytesIO()
+        np.save(response, points[None])  # LDData stores one batch.
+        response.seek(0)
+        with patch("qmcpy.discrete_distribution.mpmc.mpmc.urlopen", return_value=response) as fetch, \
+             patch.object(m, "_train", side_effect=AssertionError("Unexpected training")):
             with self.assertWarnsRegex(UserWarning, "same pre-trained"):
                 samples = m(16)
+        self.assertEqual(
+            fetch.call_args.args[0],
+            "https://raw.githubusercontent.com/QMCSoftware/LDData/main/"
+            "pregenerated_pointsets/mpmc/mpmc_d2_n16_L2star.npy",
+        )
         shifts = MPMC(seed=7, nbatch=3).shift
         np.testing.assert_allclose(samples, (points + shifts[:, None, :]) % 1)
         self.assertFalse(np.array_equal(samples[0], samples[1]))
@@ -174,7 +184,7 @@ class TestDiscreteDistributionMPMC(unittest.TestCase):
         self.assertTrue(np.all((xr >= 0) & (xr < 1)))
 
     def test_try_load_pretrained_branching(self):
-        m = MPMC(dimension=2, randomize="false", use_pretrained=True, nbatch=1)
+        m = MPMC(dimension=2, randomize="false", use_pretrained=True, replications=None, seed=7)
 
         m.use_pretrained = False
         self.assertIsNone(m._try_load_pretrained(16))
@@ -193,7 +203,7 @@ class TestDiscreteDistributionMPMC(unittest.TestCase):
 
         good = np.zeros((16, 2), dtype=float)
         with patch.object(m, "_load_pretrained_array", lambda n: good):
-            loaded = m._try_load_pretrained(16)
+            loaded = m.gen_samples(16)
         self.assertEqual(loaded.shape, (1, 16, 2))
 
         m2 = MPMC(dimension=2, randomize="false", use_pretrained=True, nbatch=3)

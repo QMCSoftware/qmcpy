@@ -91,7 +91,7 @@ class MPMC(AbstractLDDiscreteDistribution):
         weights: Union[None, list, np.ndarray, torch.Tensor] = None,
         use_pretrained: bool = True,
         pretrained_local_dir: Union[None, str] = None,
-        pretrained_base_url: str = 'https://github.com/QMCSoftware/LDData/tree/main/pregenerated_pointsets/mpmc',
+        pretrained_base_url: str = 'https://raw.githubusercontent.com/QMCSoftware/LDData/main/pregenerated_pointsets/mpmc',
         prompt_on_missing: bool = True,
     ) -> None:
         """Initialize an MPMC discrete distribution.
@@ -103,7 +103,7 @@ class MPMC(AbstractLDDiscreteDistribution):
                 number generator for reproducibility.
             dimension (int): Dimension of the generated pointsets.
             replications (Union[None, int]): Positive number of batches.
-                The default and `None` both give one batch.
+                The default and `None` both retain the batch axis with size 1.
             d_max (Union[None, int]): Unused; kept for backward compatibility.
                 `self.d_max` always mirrors `dimension`.
             lr (float): Learning rate for the MPMC network optimizer.
@@ -126,14 +126,10 @@ class MPMC(AbstractLDDiscreteDistribution):
                 coordinate weights, required when `loss_fn` names a weighted
                 discrepancy (or supplying them switches `loss_fn` to its
                 weighted variant automatically).
-            use_pretrained (bool): If `True`, load a pretrained pointset
-                generator instead of training a new one, when one is
-                available for the requested dimension and sample size.
-            pretrained_local_dir (Union[None, str]): Local directory to search for (and
-                cache) pretrained generators. Defaults to a package cache
-                directory when `None`.
-            pretrained_base_url (str): Base URL to download pretrained
-                generators from when not already cached locally.
+            use_pretrained (bool): Load a pretrained point set when available.
+            pretrained_local_dir (Union[None, str]): Optional directory to
+                search for `.npy` point sets before downloading.
+            pretrained_base_url (str): Base URL for pretrained point sets.
             prompt_on_missing (bool): If `True`, prompt interactively before
                 training a new generator when no pretrained one is found.
         """
@@ -294,9 +290,12 @@ class MPMC(AbstractLDDiscreteDistribution):
             return None
 
         pts = np.asarray(pts, dtype=float)
+        if pts.shape == (1, n, self.dim):
+            pts = pts[0]
         if pts.shape != (n, self.dim):
             warnings.warn(
-                f"Pre-trained file has shape {pts.shape}, expected {(n, self.dim)}; training from scratch.",
+                f"Pre-trained file has shape {pts.shape}, expected {(n, self.dim)} "
+                f"or {(1, n, self.dim)}; training from scratch.",
                 stacklevel=1,
             )
             return None
