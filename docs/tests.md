@@ -128,7 +128,7 @@ Runs all doctests including Docker-dependent UMBridge and markdown validation.
 - **Use when**: Full docstring validation with Docker available
 
 #### `make doctests_minimal` (Building Block)
-Skips PyTorch, GPyTorch, BoTorch, PyMC and UM-Bridge doctests. Python 3.14 may need PyTorch for discovery.
+Core doctests excluding all optional dependencies (PyTorch, GPyTorch, BoTorch, UMBridge).
 - **Modules tested**: Main qmcpy modules
 - **Time**: ~5–10 seconds
 - **Note**: Usually called via `doctests_no_docker` or `doctests`; rarely used standalone
@@ -150,9 +150,6 @@ Doctests for BoTorch integration.
 - **Modules tested**: `qmcpy/integrand/hartmann6d.py`
 - **Time**: ~2–3 seconds
 - **Note**: Usually called via `doctests_no_docker`; rarely used standalone
-
-#### `make doctests_pymc`
-Tests `PyMCWrapper` with the `pymc` extra. Composite targets include it when PyMC and PyTensor are installed.
 
 #### `make doctests_umbridge`
 Doctests for UMBridge wrapper (requires Docker).
@@ -559,27 +556,13 @@ A second workflow, `.github/workflows/unittests.yml`, runs a matrix across Pytho
 
 **Windows LaTeX setup or EPS export fails**
 
-All Tests reuses the MiKTeX cache across unrelated workflow edits. Windows
-setup waits 20 seconds before the second attempt and 40 before the third.
-If a download still times out, rerun the failed job.
+All Tests reuses the MiKTeX cache across unrelated workflow edits. Windows setup waits 20 seconds before the second attempt and 40 before the third. If a download still times out, rerun the failed job.
 
-Check the `Cache MiKTeX` and `Install minimal LaTeX` logs in All Tests. A usable
-cache needs the data directory, `latex`, `kpsewhich`, `miktex` and `initexmf`.
-If any is missing, setup reinstalls MiKTeX. Otherwise, setup points MiKTeX at
-the restored directories for package repairs and EPS export. A complete
-cache skips database refreshes. If a file is missing, setup logs its package,
-attempts a repair and checks again. For example, `dvips.exe` needs the separate
-`tex.pro` header from the `dvips` package. The next step tests a small Matplotlib
-EPS export with LaTeX enabled. To reproduce the Argonne export locally, run
-`python -m pytest -q tb_Argonne_2023_Talk_Figures.py` from `test/booktests/`.
+Check the `Cache MiKTeX` and `Install minimal LaTeX` logs in All Tests. A usable cache needs the data directory, `latex`, `kpsewhich`, `miktex` and `initexmf`. If any is missing, setup reinstalls MiKTeX. Otherwise, setup points MiKTeX at the restored directories for package repairs and EPS export. A complete cache skips database refreshes. If a file is missing, setup logs its package, attempts a repair and checks again. For example, `dvips.exe` needs the separate `tex.pro` header from the `dvips` package. The next step tests a small Matplotlib EPS export with LaTeX enabled. To reproduce the Argonne export locally, run `python -m pytest -q tb_Argonne_2023_Talk_Figures.py` from `test/booktests/`.
 
 **Floating-point errors in `matmul` with Apple Accelerate**
 
-In a local Python 3.9 run with NumPy 2.0.2, 12 core tests failed with
-Apple Accelerate and passed with OpenBLAS. [NumPy 2.3.1](https://numpy.org/doc/stable/release/2.3.1-notes.html)
-fixed a related warning and requires Python 3.11 or later.
-To try OpenBLAS for one run in an active Apple Silicon Python 3.9 `test_core`
-environment, use the macOS 11 wheel from a temporary directory.
+In a local Python 3.9 run with NumPy 2.0.2, 12 core tests failed with Apple Accelerate and passed with OpenBLAS. [NumPy 2.3.1](https://numpy.org/doc/stable/release/2.3.1-notes.html) fixed a related warning and requires Python 3.11 or later. To try OpenBLAS for one run in an active Apple Silicon Python 3.9 `test_core` environment, use the macOS 11 wheel from a temporary directory.
 
 ```bash
 numpy_dir=$(mktemp -d) &&
