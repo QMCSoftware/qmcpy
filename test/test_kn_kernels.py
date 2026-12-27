@@ -1,4 +1,5 @@
 from decimal import Decimal, localcontext
+from io import BytesIO
 from math import prod
 
 from qmcpy import (
@@ -11,7 +12,9 @@ from qmcpy import (
 )
 from qmcpy.kernel.si_dsi_kernels import AbstractSIDSIKernel
 from qmcpy.util import MethodImplementationError
-from qmcpy.util.transforms import tf_exp, tf_exp_eps, tf_exp_eps_inv, tf_exp_inv
+from qmcpy.util.transforms import (
+    EPS64, tf_exp, tf_exp_eps, tf_exp_eps_inv, tf_exp_inv, tf_identity, tf_square, tf_square_inv,
+)
 import numpy as np
 import unittest
 
@@ -68,6 +71,95 @@ class KernelsTest(unittest.TestCase):
                     requires_grad_weights = True,
                     requires_grad_lengthscales = True,
                 )
+
+    def test_si_weight_domain_and_default_representation(self):
+        above = np.nextafter(EPS64, np.inf)
+        with np.errstate(invalid="raise", divide="raise"):
+            for g in (0., 1e-18, np.nextafter(EPS64, 0.), EPS64):
+                with self.subTest(weight=g):
+                    with self.assertRaisesRegex(ValueError, "EPS64.*tf_exp_inv.*tf_identity.*tf_square_inv"):
+                        KernelShiftInvar(2, weights=[0.125, g])
+                    with self.assertRaisesRegex(ValueError, "EPS64"):
+                        KernelShiftInvar(1, lengthscales=g, tfs_weights=(tf_exp_eps_inv, tf_exp_eps))
+            for g in (-1., 1j, np.inf, -np.inf, np.nan):
+                with self.subTest(weight=g), self.assertRaisesRegex(ValueError, "finite, real and nonnegative"):
+                    KernelShiftInvar(2, weights=[g, 0.125], tfs_weights=(tf_square_inv, tf_square))
+            for transforms in ((tf_exp_inv, tf_exp), (np.log, np.exp)):
+                with self.assertRaisesRegex(ValueError, "strictly positive"):
+                    KernelShiftInvar(1, weights=0., tfs_lengthscales=transforms)
+
+        g = np.array([above, 0.125])
+        kernel = KernelShiftInvar(2, weights=g)
+        np.testing.assert_array_equal(kernel.raw_lengthscales, np.log(g - EPS64))
+        np.testing.assert_allclose(kernel.lengthscales, g, rtol=1e-15, atol=0)
+        default = KernelShiftInvar(3, shape_weights=[2, 1])
+        np.testing.assert_array_equal(default.raw_lengthscales, np.full((2, 1), np.log(2**(1/3) - 1 - EPS64)))
+
+    def test_si_weight_transforms_and_aliases(self):
+        g = np.array([[0., 0.125], [1e-18, 0.]])
+        for transforms in ((tf_identity, tf_identity), (tf_square_inv, tf_square),
+                           (lambda v: 2 * v, lambda v: v / 2)):
+            a = KernelShiftInvar(2, weights=g, tfs_lengthscales=transforms)
+            b = KernelShiftInvar(2, lengthscales=g, tfs_weights=transforms)
+            np.testing.assert_array_equal(a.raw_lengthscales, b.raw_lengthscales)
+            np.testing.assert_allclose(a.lengthscales, g, rtol=1e-15, atol=0)
+            self.assertIs(a.tfs_lengthscales, transforms)
+        for bad in (np.nan, np.inf):
+            with self.assertRaisesRegex(ValueError, "finite raw"):
+                KernelShiftInvar(1, weights=0., tfs_weights=(lambda v: np.full_like(v, bad), tf_identity))
+        # Nonnegative weights are specific to the ordinary SI class.
+        for cls in (KernelShiftInvarCombined, KernelDigShiftInvar,
+                    KernelDigShiftInvarCombined, KernelDigShiftInvarAdaptiveAlpha):
+            with self.subTest(kernel=cls), self.assertRaisesRegex(AssertionError, "positive"):
+                cls(d=2, weights=0., tfs_weights=(tf_identity, tf_identity))
+
+    def test_si_torch_weight_domains_gradients_and_checkpoints(self):
+        try:
+            import torch
+        except ImportError:
+            self.skipTest("torch not installed")
+
+        for g in (0., np.nextafter(EPS64, 0.), EPS64, -1., np.inf, np.nan, 1j):
+            with self.subTest(weight=g), self.assertRaises(ValueError):
+                KernelShiftInvar(1, weights=torch.tensor([g]), torchify=True)
+        with self.assertRaisesRegex(ValueError, "strictly positive"):
+            KernelShiftInvar(1, weights=0., tfs_weights=(tf_exp_inv, tf_exp), torchify=True)
+        for g in (-1e-50, [-1e-50]):
+            with self.assertRaises(ValueError):
+                KernelShiftInvar(1, weights=g, tfs_weights=(tf_identity, tf_identity), torchify=True)
+        if torch.get_default_dtype() == torch.float32:
+            with self.assertRaisesRegex(ValueError, "torch.float64"):
+                KernelShiftInvar(1, weights=1e-50, tfs_weights=(tf_square_inv, tf_square), torchify=True)
+        above = torch.tensor([np.nextafter(EPS64, np.inf)], dtype=torch.float64)
+        kernel = KernelShiftInvar(1, weights=above, torchify=True)
+        torch.testing.assert_close(kernel.raw_lengthscales, (above - EPS64).log(), rtol=0, atol=0)
+        frozen = KernelShiftInvar(3, weights=0., shape_lengthscales=[2, 1], requires_grad_weights=False,
+                                  tfs_weights=(tf_identity, tf_identity), torchify=True)
+        self.assertFalse(frozen.raw_lengthscales.requires_grad)
+        self.assertEqual(frozen.lengthscales.shape, (2, 1))
+
+        x = torch.zeros(2, dtype=torch.float64)
+        for transforms, values in ((None, [[0.125, 0.25], [0.5, 1.]]),
+                                   ((tf_square_inv, tf_square), [[0., 0.], [0., 1e-18]])):
+            g = torch.tensor(values, dtype=x.dtype)
+            options = dict(torchify=True, alpha=torch.ones_like(x), tfs_weights=transforms)
+            kernel = KernelShiftInvar(2, weights=g, **options)
+            constant, remainder = kernel(x, x, stable=True, return_components=True)
+            torch.testing.assert_close(kernel.lengthscales, g, rtol=1e-14, atol=0)
+            torch.testing.assert_close(constant + remainder, kernel(x, x), rtol=1e-14, atol=0)
+            if transforms is not None:
+                # At x=t, q=pi^2/3. Only one coordinate is active in the second batch.
+                q = np.pi**2 / 3
+                torch.testing.assert_close(remainder, g[:, 1] * q, rtol=1e-14, atol=0)
+                grad = torch.autograd.grad(remainder.sum(), kernel.raw_lengthscales)[0]
+                torch.testing.assert_close(grad, 2 * g.sqrt() * q, rtol=1e-14, atol=0)
+            checkpoint = BytesIO()
+            torch.save(kernel.state_dict(), checkpoint)
+            checkpoint.seek(0)
+            restored = KernelShiftInvar(2, lengthscales=torch.ones_like(g), **options)
+            restored.load_state_dict(torch.load(checkpoint, weights_only=True), strict=True)
+            torch.testing.assert_close(restored.raw_lengthscales, kernel.raw_lengthscales, rtol=0, atol=0)
+            torch.testing.assert_close(restored.kernel_minus_constant(x, x), remainder, rtol=0, atol=0)
 
     def test_si_remainder_matches_full_kernel_with_batches(self):
         x0 = np.array([[0.0, 0.0], [0.25, 0.75]])[:, None, :]

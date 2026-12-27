@@ -26,7 +26,7 @@ jupyter:
 
 ### Getting the constant and remainder separately
 
-The scale $S$ above is the constant $C$ in $K=C+R$. For a coordinate weight of $10^{-18}$, the default inverse transform `tf_exp_eps_inv` takes $\log(\gamma-\varepsilon)$ with $\varepsilon\approx 2.22\times10^{-16}$. The argument is negative, so the weight becomes `NaN` before the recurrence starts. The explicit log/exp pair below uses $\log(\gamma)$ instead.
+The scale $S$ above is the constant $C$ in $K=C+R$. The default weight transform stores $\log(\gamma-\varepsilon)$, where $\varepsilon$ is `EPS64` (about $2.22\times10^{-16}$). A finite logarithm requires $\gamma>\varepsilon$. For smaller, strictly positive weights, select the log/exp pair explicitly.
 
 ```python
 import numpy as np
@@ -48,6 +48,41 @@ Both full values round to 2.5. Returning `(C, R)` separately preserves the small
 The inherited `__call__` annotation describes a single result, which is what `stable=True` alone returns. Only `stable=True, return_components=True` returns a tuple. Both components use the kernel's NumPy or Torch backend. This option excludes derivatives and coefficient combinations.
 
 The recurrence above uses the product form $K=C\prod_j(1+a_j)$, where $a_j=\gamma_j k_j(x_j,t_j)$. In two dimensions it gives $R=C[a_1(1+a_2)+a_2]$ directly, without subtracting $C$ from the full product.
+
+### Zero coordinate weights
+
+A zero weight makes $1+\gamma_j q_j=1$, so changing that coordinate has no effect. For fixed NumPy weights, the identity transform accepts both zero and tiny positive values.
+
+```python
+import numpy as np
+from qmcpy import KernelShiftInvar
+from qmcpy.util.transforms import tf_identity
+
+kernel = KernelShiftInvar(
+    2, alpha=1, weights=[0., 1e-18], tfs_weights=(tf_identity, tf_identity),
+)
+x = np.array([[0., 0.], [0.75, 0.]])
+R = kernel.kernel_minus_constant(x, np.zeros(2))
+print(R)  # [3.28986813e-18 3.28986813e-18]
+```
+
+With all weights zero, $K=C$ and $R=0$. For a nonempty point set with normalized quadrature weights, the raw and empty-normalized squared discrepancies are zero. The `one_iid` denominator is zero, so that normalization is undefined.
+
+For trainable Torch weights, squaring the raw parameter keeps the weights nonnegative. Pass a `torch.float64` tensor if the default Torch dtype would round a weight to zero.
+
+```python
+import torch
+from qmcpy import KernelShiftInvar
+from qmcpy.util.transforms import tf_square, tf_square_inv
+
+options = dict(torchify=True, tfs_weights=(tf_square_inv, tf_square))
+kernel = KernelShiftInvar(2, weights=[0., 0.125], **options)
+restored = KernelShiftInvar(2, **options)
+restored.load_state_dict(kernel.state_dict())
+torch.testing.assert_close(restored.lengthscales, kernel.lengthscales)
+```
+
+For $\gamma=\theta^2$, the derivative $2\theta$ is zero at $\theta=0$. Start with a positive weight if the coordinate should learn from gradients. Reuse the same transforms when restoring a checkpoint. The state dictionary stores raw parameters and omits the transform functions.
 
 ## `KernelShiftInvarCombined` 
 

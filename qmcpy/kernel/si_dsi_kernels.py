@@ -5,7 +5,10 @@ if TYPE_CHECKING:
     import torch
 
 from .abstract_kernel import AbstractKernelScaleLengthscales
-from ..util.transforms import tf_exp_eps, tf_exp_eps_inv, tf_identity
+from ..util.transforms import (
+    EPS64, tf_exp_eps, tf_exp_eps_inv, tf_exp_inv, tf_explinear_eps_inv,
+    tf_explinear_inv, tf_identity, tf_square_eps_inv,
+)
 from ..util.shift_invar_ops import BERNOULLIPOLYSDICT, bernoulli_poly
 from ..util.dig_shift_invar_ops import (
     to_bin,
@@ -236,6 +239,12 @@ class KernelShiftInvar(AbstractSIDSIKernel):
 
     where $B_n$ is the $n^\text{th}$ Bernoulli polynomial.
 
+    Coordinate weights must be finite and nonnegative. A zero weight
+    makes its factor one, so that coordinate does not affect the kernel.
+    The default transform stores $\log(\gamma_j-\varepsilon)$ and requires
+    $\gamma_j>\varepsilon$ (`EPS64`). Choose a compatible transform
+    explicitly for smaller weights.
+
     For ordinary values, `kernel(x0, x1, stable=True, return_components=True)`
     returns the tuple `(C, R)` of scale and scaled remainder. The scale
     $C=S$ retains singleton point axes and broadcasts against $R$. Both
@@ -329,10 +338,9 @@ class KernelShiftInvar(AbstractSIDSIKernel):
         >>> np.array_equal(remainder, kernel.kernel_minus_constant(x, x))
         True
 
-        At $\gamma=10^{-18}$, the default `tf_exp_eps_inv` takes
-        $\log(\gamma-\varepsilon)$ with a negative argument, producing
-        `NaN` before evaluation. The log/exp pair below uses $\log(\gamma)$
-        without the offset. The full kernel still rounds to $C$.
+        The log/exp pair uses $\log(\gamma)$ without the offset, so it
+        accepts $10^{-18}$ but still requires strictly positive weights.
+        The full kernel rounds to $C$ at both points.
 
         >>> import numpy as np
         >>> from qmcpy import KernelShiftInvar
@@ -347,6 +355,22 @@ class KernelShiftInvar(AbstractSIDSIKernel):
         [0. 0.]
         >>> print(R)
         [ 8.22467033e-18 -4.11233517e-18]
+
+        Use the identity transform for fixed weights that include zero.
+        Changing the first coordinate below leaves the remainder unchanged.
+
+        >>> from qmcpy.util.transforms import tf_identity
+        >>> k = KernelShiftInvar(2, alpha=1, weights=[0., 1e-18],
+        ...                      tfs_weights=(tf_identity, tf_identity))
+        >>> a = np.array([[0., 0.], [0.75, 0.]])
+        >>> r = k.kernel_minus_constant(a, np.zeros(2))
+        >>> bool(r[0] == r[1] and r[0] > 0)
+        True
+
+        With Torch, `tfs_weights=(tf_square_inv, tf_square)` keeps
+        trainable weights nonnegative. For $\gamma=\theta^2$, the gradient
+        $2\theta$ vanishes at zero. Restore a Torch state dictionary with
+        the same transforms because it stores the raw parameters.
 
         Derivatives
 
@@ -413,6 +437,47 @@ class KernelShiftInvar(AbstractSIDSIKernel):
     [1] V. Kaarnioja, F. Y. Kuo, and I. H. Sloan, "Lattice-based kernel approximation and serendipitous weights for parametric PDEs in very high dimensions," in *International Conference on Monte Carlo and Quasi-Monte Carlo Methods in Scientific Computing*. Cham: Springer International Publishing, 2022.
     """
 
+    _LENGTHSCALE_CONSTRAINT = "NON-NEGATIVE"
+
+    @staticmethod
+    def _validate_weights(weights, transforms, torchify):
+        """Check coordinate weights before the parser applies the inverse transform."""
+        if torchify:
+            import torch
+
+            # Scalar parameters are broadcast using the default Torch dtype.
+            values = weights * torch.ones(()) if np.isscalar(weights) else torch.as_tensor(weights)
+            real = not values.is_complex() and values.dtype != torch.bool
+            npt = torch
+        else:
+            values = np.asarray(weights)
+            real = values.dtype.kind in "iuf"
+            npt = np
+        if not real or not (npt.isfinite(values) & (values >= 0)).all():
+            raise ValueError("coordinate weights must be finite, real and nonnegative")
+
+        if transforms is not None and len(transforms) != 2:
+            return  # The shared parser reports malformed transform pairs.
+        inverse = tf_exp_eps_inv if transforms is None else transforms[0]
+        if inverse is tf_exp_eps_inv or inverse is tf_explinear_eps_inv:
+            if (values <= EPS64).any():
+                raise ValueError(
+                    f"coordinate weights must exceed EPS64 ({EPS64}) for this transform. "
+                    "Use tfs_weights=(tf_exp_inv, tf_exp) for strictly positive weights, "
+                    "or (tf_identity, tf_identity) or (tf_square_inv, tf_square) to allow zero."
+                )
+        elif inverse is tf_exp_inv or inverse is npt.log or inverse is tf_explinear_inv:
+            if (values == 0).any():
+                raise ValueError("log transforms require strictly positive coordinate weights")
+        elif inverse is tf_square_eps_inv and (values < EPS64).any():
+            raise ValueError("tf_square_eps_inv requires coordinate weights at least EPS64")
+
+        # A Python scalar or list can underflow in the default Torch dtype.
+        # A rounded zero would silently disable that coordinate.
+        if torchify and not isinstance(weights, npt.Tensor):
+            if npt.count_nonzero(values) != np.count_nonzero(weights):
+                raise ValueError("a coordinate weight rounded to zero. Pass weights as a torch.float64 tensor")
+
     def __init__(
         self,
         d: int,
@@ -439,8 +504,9 @@ class KernelShiftInvar(AbstractSIDSIKernel):
         Args:
             d (int): Dimension.
             scale (Union[float, np.ndarray, torch.Tensor]): Scaling factor $S$.
-            lengthscales (Union[None, np.ndarray, torch.Tensor]): Product weights
-                $(\gamma_1,\dots,\gamma_d)$.
+            lengthscales (Union[None, np.ndarray, torch.Tensor]): Finite nonnegative product
+                weights $(\gamma_1,\dots,\gamma_d)$. A zero weight ignores that coordinate.
+                The default transform requires every weight to exceed `EPS64`.
             alpha (Union[float, np.ndarray, torch.Tensor]): Smoothness parameters
                 $(\alpha_1,\dots,\alpha_d)$ where $\alpha_j \geq 1$ for
                 $j=1,\dots,d$.
@@ -473,6 +539,10 @@ class KernelShiftInvar(AbstractSIDSIKernel):
             requires_grad_weights (Union[None, bool]): Alias for
                 `requires_grad_lengthscales`.
         """
+        coordinate_weights = weights if weights is not None else lengthscales
+        if coordinate_weights is not None:
+            transforms = tfs_weights if tfs_weights is not None else tfs_lengthscales
+            self._validate_weights(coordinate_weights, transforms, torchify)
         if shape_scale is None:
             shape_scale = [1]
         if compile_call_kwargs is None:
@@ -501,6 +571,8 @@ class KernelShiftInvar(AbstractSIDSIKernel):
             tfs_weights=tfs_weights,
             requires_grad_weights=requires_grad_weights,
         )
+        if not self.npt.isfinite(self.raw_lengthscales).all():
+            raise ValueError("coordinate weight transform must produce finite raw parameters")
         if not (self.alpha.shape == (self.d,)):
             raise AssertionError
         if not (all(int(alphaj) in BERNOULLIPOLYSDICT for alphaj in self.alpha)):

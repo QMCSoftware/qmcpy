@@ -14,7 +14,7 @@ from qmcpy import (
     gram_matrix,
     squared_discrepancy,
 )
-from qmcpy.util.transforms import tf_exp, tf_exp_inv
+from qmcpy.util.transforms import tf_exp, tf_exp_inv, tf_identity
 
 
 PI = Decimal("3.141592653589793238462643383279502884197169399375105820974944592307816406286209")
@@ -48,6 +48,40 @@ class SquaredDiscrepancyTest(unittest.TestCase):
                 )
                 if gamma == 1e-18:
                     self.assertEqual(kernel(x[0], x[0], stable=True) - kernel.scale[0], 0.0)
+
+    def test_si_zero_coordinate_removes_a_dimension(self):
+        x = np.arange(8)[:, None] * [1, 3, 5] % 8 / 8
+        active = x[:, [0, 2]]
+        transforms = (tf_identity, tf_identity)
+        kernel = KernelShiftInvar(3, scale=2.5, weights=[0.125, 0., 0.2], tfs_weights=transforms)
+        reduced = KernelShiftInvar(2, scale=2.5, weights=[0.125, 0.2], tfs_weights=transforms)
+        for component in ("full", "remainder"):
+            np.testing.assert_array_equal(gram_matrix(x, kernel, component=component),
+                                          gram_matrix(active, reduced, component=component))
+        np.testing.assert_array_equal(kernel(x, x[0], beta0=[0, 1, 0]), 0.)
+        # The first budget cannot fit even one pair. Unequal weights force blocks.
+        w = np.array([1, 2, 3, 1, 2, 3, 1, 3]) / 16
+        for weights, budget in ((None, 1e-6), (w, 0.002)):
+            for mode in ("none", "empty", "one_iid"):
+                options = dict(weights=weights, normalization=mode, memory_budget_mib=budget)
+                np.testing.assert_allclose(squared_discrepancy(x, kernel, **options),
+                                           squared_discrepancy(active, reduced, **options), rtol=1e-13, atol=0)
+
+    def test_si_all_zero_weights(self):
+        x = np.arange(8)[:, None] / 8
+        kernel = KernelShiftInvar(1, scale=2.5, weights=0., tfs_weights=(tf_identity, tf_identity))
+        constant, direct = kernel(x[:, None], x[None], stable=True, return_components=True)
+        self.assertEqual(constant.item(), 2.5)
+        np.testing.assert_array_equal(direct, np.zeros((8, 8)))
+        np.testing.assert_array_equal(gram_matrix(x, kernel), np.full((8, 8), 2.5))
+        np.testing.assert_array_equal(gram_matrix(x, kernel, component="remainder"), direct)
+        for points, weights, raw, normalized in ((x, None, 0., 0.), (x, np.arange(1, 9) / 36, 0., 0.),
+                                                (x[:0], None, 2.5, 1.)):
+            options = dict(weights=weights, memory_budget_mib=0.001)
+            self.assertEqual(squared_discrepancy(points, kernel, **options), raw)
+            self.assertEqual(squared_discrepancy(points, kernel, normalization="empty", **options), normalized)
+            with self.assertRaisesRegex(ValueError, "denominator"):
+                squared_discrepancy(points, kernel, normalization="one_iid", **options)
 
     def test_periodic_lattice_precision(self):
         # The unit-weight diagonal is 2*zeta(2*alpha). Only frequencies
