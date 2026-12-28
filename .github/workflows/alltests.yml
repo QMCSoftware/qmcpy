@@ -168,16 +168,8 @@ jobs:
       # -----------------------------------------------------------
       # Clean old coverage files
       # -----------------------------------------------------------
-      - name: Remove old coverage data (Unix)
-        if: runner.os != 'Windows'
-        run: |
-          rm -f .coverage* coverage.json || true
-      - name: Remove old coverage data (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          Remove-Item -Path .coverage* -Force -ErrorAction SilentlyContinue -Confirm:$false
-          Remove-Item -Path coverage.json -Force -ErrorAction SilentlyContinue -Confirm:$false
+      - name: Remove old coverage data
+        run: make clean_coverage
       # -----------------------------------------------------------
       # macOS manages swap automatically.
       # -----------------------------------------------------------
@@ -683,25 +675,6 @@ jobs:
         run: *macos_memory
 
       # -----------------------------------------------------------
-      # Upload doctest + unittest coverage BEFORE booktests wipe artifacts/
-      # -----------------------------------------------------------
-      - name: Upload pre-booktest coverage to Codecov
-        if: always()
-        uses: codecov/codecov-action@v5
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          flags: alltests
-          fail_ci_if_error: false
-          files: >-
-            ./artifacts/coverage/unit/coverage.json,
-            ./artifacts/coverage/doctests/minimal/coverage.json,
-            ./artifacts/coverage/doctests/mpmc/coverage.json,
-            ./artifacts/coverage/doctests/torch/coverage.json,
-            ./artifacts/coverage/doctests/gpytorch/coverage.json,
-            ./artifacts/coverage/doctests/botorch/coverage.json,
-            ./artifacts/coverage/doctests/pymc/coverage.json
-
-      # -----------------------------------------------------------
       # Free disk + conda cache before booktests (OS-specific)
       # -----------------------------------------------------------
       - name: Free space (Linux)
@@ -740,13 +713,56 @@ jobs:
       # -----------------------------------------------------------
       # Upload coverage to Codecov
       # -----------------------------------------------------------
+      - name: Save coverage reports
+        if: ${{ !cancelled() && (success() || hashFiles('artifacts/coverage/**/coverage.json') != '') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: all-coverage-${{ runner.os }}-py${{ matrix.python-version }}-${{ github.run_attempt }}
+          path: artifacts/coverage/**/coverage.json
+          if-no-files-found: error
+
+      - name: Collect coverage reports
+        id: coverage
+        shell: python
+        env:
+          REPORT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          import json
+          from os import environ as env
+          from pathlib import Path
+
+          root = Path("artifacts/coverage")
+          suites = "minimal mpmc torch gpytorch botorch pymc".split()
+          reports = [root / "unit/coverage.json"] + [root / f"doctests/{s}/coverage.json" for s in suites]
+          reports.extend(root.glob("doctests/umbridge/coverage.json"))
+          if env["RUNNER_OS"] == "Windows" and env["RUN_BOOKTESTS"] == "true":
+              reports.append(root / "booktests/coverage.json")
+          for report in reports:
+              if not report.is_file() or not report.stat().st_size:
+                  raise SystemExit(f"Missing or empty coverage report: {report}")
+          unit = json.loads(reports[0].read_bytes())["totals"]["percent_covered"]
+          sha = env["REPORT_SHA"]
+          url = f"https://app.codecov.io/gh/{env['GITHUB_REPOSITORY']}/commit/{sha}"
+          with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              print(f"Unit coverage **{unit:.2f}%** for `{env['GITHUB_SHA']}` | [Codecov `{sha}`]({url})", file=summary)
+          with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print("files=" + ",".join(p.as_posix() for p in reports), file=output)
+
       - name: Upload coverage to Codecov
-        if: always() && env.RUN_BOOKTESTS == 'true'
+        id: codecov
+        continue-on-error: true
         uses: codecov/codecov-action@v5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
+          slug: ${{ github.repository }}
           flags: alltests
-          fail_ci_if_error: false
-          files: ./artifacts/coverage/booktests/coverage.json
+          files: ${{ steps.coverage.outputs.files }}
+          disable_search: true
+          fail_ci_if_error: true
+
+      - name: Report Codecov upload failure
+        if: steps.codecov.outcome == 'failure'
+        shell: bash
+        run: echo "::warning title=Codecov upload failed::Check access to $GITHUB_REPOSITORY. See run artifacts for reports."
 
 # For success reports, see https://github.com/QMCSoftware/QMCSoftware/actions?query=is%3Asuccess+workflow%3AAll+Tests

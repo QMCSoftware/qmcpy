@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -104,6 +105,44 @@ gh() {
                     full = expected == "full"
                     self.assertCountEqual(json.loads(values["os-matrix"]), RUNNERS.values() if full else ["ubuntu-latest"])
                     self.assertEqual(json.loads(values["run-booktests"]), full)
+
+    def test_coverage(self):
+        """Archive reports and upload each once, with unit coverage shown separately."""
+        job = ALL["tests"]
+        for matrix in [job, *UNIT.values()]:
+            (save,) = [s for s in matrix["steps"] if s.get("uses", "").startswith("actions/upload-artifact@")]
+            folder = "**" if matrix is job else "unit"
+            self.assertEqual(save["with"]["path"], f"artifacts/coverage/{folder}/coverage.json")
+        (upload,) = [s for s in job["steps"] if s.get("uses", "").startswith("codecov/")]
+        inputs = upload["with"]
+        self.assertTrue(upload["continue-on-error"] and inputs["disable_search"] and inputs["fail_ci_if_error"])
+        self.assertEqual(inputs["files"], "${{ steps.coverage.outputs.files }}")
+        self.assertEqual(inputs["slug"], "${{ github.repository }}")
+
+        command = (sys.executable, "-c", step(job, "Collect coverage reports")["run"])
+        summary = self.work / "summary"
+        env = dict(GITHUB_STEP_SUMMARY=str(summary), GITHUB_SHA="7" * 40, RUN_BOOKTESTS="true",
+                   REPORT_SHA="6" * 40, GITHUB_REPOSITORY="QMCSoftware/qmcpy")
+        base = ["unit"] + ["doctests/" + s for s in "minimal mpmc torch gpytorch botorch pymc".split()]
+        extra = {"macOS": [], "Linux": ["doctests/umbridge"], "Windows": ["booktests"]}
+        (self.work / "coverage.json").write_text("{}")  # Ignore unrelated reports.
+        for runner, optional in extra.items():
+            files = [f"artifacts/coverage/{s}/coverage.json" for s in base + optional]
+            for name in files:
+                path = self.work / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps({"totals": {"percent_covered": 82 if name == files[0] else 37}}))
+            output = self.work / runner
+            self._run(*command, RUNNER_OS=runner, GITHUB_OUTPUT=str(output), **env)
+            self.assertEqual(output.read_text().strip(), "files=" + ",".join(files), runner)
+            if optional:
+                (self.work / files[-1]).unlink()
+        for value in ("82.00%", env["GITHUB_SHA"], "QMCSoftware/qmcpy/commit/" + env["REPORT_SHA"]):
+            self.assertEqual(summary.read_text().count(value), len(extra))
+        for runner, missing in (("Windows", "booktests"), ("Linux", "unit")):
+            name = f"artifacts/coverage/{missing}/coverage.json"
+            (self.work / name).unlink(missing_ok=True)
+            self.assertIn(name, self._run(*command, RUNNER_OS=runner, status=1, **env))
 
     def _runner(self, os_name, versions):
         """Check unit coverage, cache guards and notebook selection for one OS."""

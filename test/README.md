@@ -442,7 +442,7 @@ make tests_no_docker        # Sequential, safe (60–120s)
 ## Coverage Report Strategy
 
 ### Overview
-QMCSoftware uses a **multi-platform unified coverage report** approach in GitHub Actions CI. Coverage data from all test types (doctests, unittests, booktests) running on all platforms (Ubuntu, macOS, Windows) is combined into a single coverage percentage.
+Codecov combines unit, doctest and available notebook reports. For the official unit percentage and commit, see **Verify coverage** in `docs/ci-testing.md`.
 
 ### Official Coverage Metric (Unit Tests Only)
 
@@ -487,31 +487,27 @@ This policy ensures that coverage metrics remain **meaningful, reproducible, and
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│  Matrix Job: tests (windows-latest, macos-latest, ubuntu-latest)  │
+│  All Tests on each selected OS                          │
 ├─────────────────────────────────────────────────────────┤
 │  1. Clean old coverage files (.coverage*, coverage.json)│
 │  2. Run doctests (with --cov-append)                    │
-│  3. Run unittests (with --cov-append)                   │
-│  4. Run booktests (with --cov-append)                   │
-│  5. Upload .coverage & coverage.json as artifacts       │
+│  3. Run unit tests with a fresh report                  │
+│  4. Run notebook tests on full sweeps                   │
+│  5. Save JSON artifacts and upload once to Codecov      │
 └─────────────────────────────────────────────────────────┘
 ```
 
 ### Key Syntax & Configuration
 
-#### 1. Coverage Configuration (`.coveragerc`)
-Cross-platform coverage combining requires relative paths to handle different OS path formats (Windows `C:\`, macOS `/Users/`, Ubuntu `/home/`):
-
-**`.coveragerc` settings:**
-- `relative_files = True` – Store paths relative to project root
-- `[paths]` section maps all OS path variants to common source location
+#### 1. Coverage files
+Under `artifacts/coverage/`, each suite writes its own `coverage.json` in `unit/`, `doctests/<suite>/` or `booktests/` (Windows pytest only).
 
 #### 2. Makefile Test Targets (Coverage Append Mode)
-All test targets use `--cov-append` (pytest) or `coverage run --append` to accumulate coverage within each OS runner:
+Doctest and notebook targets can append data within each suite.
 
 **Doctest targets:** `doctests_minimal`, `doctests_torch`, `doctests_gpytorch`, `doctests_botorch`, `doctests_umbridge` – all use `--cov-append`
 
-**Unit test target:** `unittests` – uses `--cov-append`
+**Unit test targets:** `unittests` and `unittests_core` write fresh reports.
 
 **Notebook test targets:**
 - `booktests_no_docker` – uses `coverage run --append`
@@ -527,7 +523,7 @@ All test targets use `--cov-append` (pytest) or `coverage run --append` to accum
 
 #### 3. GitHub Actions Workflow
 
-- **Clean coverage at start of each matrix job:**
+- Each matrix job starts with `make clean_coverage`.
 
 ## CI & Coverage (summary)
 
@@ -535,22 +531,21 @@ All test targets use `--cov-append` (pytest) or `coverage run --append` to accum
 
     _Note_: The project CI is configured to upload coverage to Codecov.
 
-A second workflow, `.github/workflows/unittests.yml`, runs a matrix across Python versions and is triggered by updates to `develop` and `master` branches only.
+`.github/workflows/unittests.yml` saves unit coverage per OS and Python version.
 
 ### Local Coverage Workflow
 
 **Run tests and view coverage locally:**
 
-- Clean old coverage
-- Run tests (accumulates coverage with --cov-append)
+- Run `make unittests` followed by `make coverage`.
 
 
 ### Benefits
 
 1. **Comprehensive test coverage** – Includes doctests, unittests, and notebook tests
-2. **Artifact persistence** – HTML and XML reports available 
+2. **Artifact persistence** – Download JSON reports by run attempt.
 3. **Incremental local testing** – `--cov-append` allows building coverage across multiple test runs
-4. **CI/CD integration ready** – XML output compatible with Codecov, Coveralls, etc.
+4. **Traceability** – All Tests links the tested commit to Codecov.
 
 ### Troubleshooting
 

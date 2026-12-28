@@ -36,6 +36,14 @@ There is no nightly CI schedule.
 - MPMC steps in `alltests.yml` are **not** OS-gated: they run on every OS the matrix selects. See [MPMC Coverage by OS](#mpmc-coverage-by-os).
 - `workflow_dispatch` means manually triggered workflow.
 
+## Verify coverage
+
+The **All Tests** summary shows unit coverage for the tested commit and links to Codecov. For PRs, GitHub tests the temporary merge commit and Codecov uses the PR head. For pushes to `develop` or `master`, both should match the pushed commit.
+
+Under **Artifacts**, select the OS, Python version and attempt. Compare `totals.percent_covered` for the same workflow and environment. Unit Tests saves `unit-coverage-*` per job. All Tests saves `unit/coverage.json` and doctest reports in `all-coverage-*`. Only Windows full sweeps add `booktests/coverage.json`.
+
+Each successful All Tests job uploads once to Codecov. Missing required reports fail the job. Upload failures warn and preserve the artifacts. For stale badges or missing commits, check the upload log. For `Repository not found`, ask a maintainer to check Codecov access to `QMCSoftware/qmcpy` and the `CODECOV_TOKEN` configuration.
+
 ## Simulate workflows locally
 
 On macOS or Linux, run `make simulate_ci` from a trusted checkout. The tests read
@@ -46,6 +54,7 @@ responses and package managers. No GitHub token, Docker or TeX installation is n
 | Command | What it checks |
 |---|---|
 | `make simulate_ci_scope` | Runner selection for pushes, pull requests and manual runs, including duplicate pushes and failed PR lookups |
+| `make simulate_ci_coverage` | Report selection, missing reports and unit coverage on all three OSes, offline |
 | `make simulate_ci_linux` | Linux TeX packages and disk cleanup below 20 GiB |
 | `make simulate_ci_macos` | BasicTeX installation, recovery on retry and failure after three attempts |
 | `make simulate_ci_windows` | MiKTeX cache reuse, repairs, retries, error messages and exit codes |
@@ -54,8 +63,8 @@ responses and package managers. No GitHub token, Docker or TeX installation is n
 The simulations use PyYAML (included in `test_core`). The scope check also
 needs `jq` and the Windows check needs PowerShell 7 (`pwsh`). Use
 `make simulate_ci_windows PWSH=/path/to/pwsh` for a custom installation.
-The Python 3.9 core job on Ubuntu 24.04 runs `make simulate_ci_scope simulate_ci_linux`
-to catch changes to the matrices and cache conditions. The other simulations are opt-in.
+The Python 3.9 core job on Ubuntu 24.04 runs `make simulate_ci_scope simulate_ci_coverage simulate_ci_linux`
+to check the matrices, coverage reports and cache conditions. The other simulations are opt-in.
 Use `make unittests` for real tests on your machine. GitHub-hosted runs
 remain necessary to verify native installations, test results and timing on each OS.
 
