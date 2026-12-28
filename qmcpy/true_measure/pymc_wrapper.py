@@ -654,6 +654,9 @@ class PyMCWrapper(AbstractTrueMeasure):
 
         super(PyMCWrapper, self).__init__()
 
+    # this must be defined to be able to use inside ImportanceSampling
+    def _map_effective_range(self, input_range):
+        return self.range
     # ------------------------------------------------------------------
     # Core AbstractTrueMeasure interface
     # ------------------------------------------------------------------

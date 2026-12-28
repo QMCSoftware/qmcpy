@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import ArrayLike
 from scipy import sparse
-from scipy.special import softmax
+from scipy.special import logsumexp
 
 from .abstract_true_measure import AbstractTrueMeasure
 from .importance_sampling import ImportanceSampling
@@ -68,16 +68,16 @@ class MISHeuristic(ABC):
 @dataclass
 class BalanceHeuristic(MISHeuristic):
     def _get_modifiers(self, weights, selections, logpdfs) -> np.ndarray:
-        denominators = softmax(np.log(weights[:,None]) + logpdfs, axis=0) # [proposal, samples]
-        log_modifiers = logpdfs - np.log(denominators) # [proposal, samples]
+        log_denominators = logsumexp(np.log(weights[:,None]) + logpdfs, axis=0, keepdims=True) # [proposal, samples]
+        log_modifiers = np.log(weights[:,None]) + logpdfs - log_denominators # [proposal, samples]
         return self._modifier_vector_from_matrix(log_modifiers, selections)
 
 @dataclass
 class PowerHeuristic(MISHeuristic):
     beta: float
     def _get_modifiers(self, weights, selections, logpdfs) -> np.ndarray:
-        denominators = softmax(self.beta * (np.log(weights[:,None]) + logpdfs), axis=0) # [proposal, samples]
-        log_modifiers = logpdfs - np.log(denominators) # [proposal, samples]
+        log_denominators = logsumexp(self.beta * (np.log(weights[:,None]) + logpdfs), axis=0, keepdims=True) # [proposal, samples]
+        log_modifiers = logpdfs - log_denominators # [proposal, samples]
         return self._modifier_vector_from_matrix(log_modifiers, selections)
 
 @dataclass
@@ -86,8 +86,8 @@ class CutoffHeuristic(MISHeuristic):
     def _get_modifiers(self, weights, selections, logpdfs) -> np.ndarray:
         bare_log_weights = np.log(weights[:,None]) + logpdfs # [proposal, samples]
         log_weights = np.logical_and.reduce(bare_log_weights[:,None,:] >= self.alpha * bare_log_weights[None,:,:], axis=1).astype(logpdfs.dtype)
-        denominators = softmax(log_weights, axis=0) # [proposal, samples]
-        log_modifiers = log_weights - np.log(denominators) # [proposal, samples]
+        log_denominators = logsumexp(log_weights, axis=0, keepdims=True) # [proposal, samples]
+        log_modifiers = log_weights - log_denominators # [proposal, samples]
         return self._modifier_vector_from_matrix(log_modifiers, selections)
 
 #### main mixture TrueMeasure class
@@ -259,12 +259,9 @@ class Mixture(AbstractTrueMeasure):
         IS_indicators = [isinstance(component, ImportanceSampling)
                          for component in self.components]
         if any(IS_indicators) and not all(IS_indicators):
-            raise ParameterError("Either all or none of the components must be importance"+
+            raise ParameterError("Either all or none of the components must be importance "+
                                  "sampling measures, but found a mixture of which")
         self.multiple_importance_sampling = all(IS_indicators)
-        if self.multiple_importance_sampling and not self.return_indicators:
-            raise ParameterError("Multiple importance sampling detected but "+
-                                 "return_indicators was set to False")
         self.heuristic = BalanceHeuristic() if heuristic is None else heuristic
 
     @staticmethod
@@ -426,8 +423,10 @@ class Mixture(AbstractTrueMeasure):
         return self._standard_deviation_cache
 
     def _transform(self, x):
+        pass_indicators = self.multiple_importance_sampling or self.return_indicators
         x = np.asarray(x, dtype=float)
         sampler_dimension = self.d + 1 if not self.return_indicators else self.d # components dimension + 1 in both cases
+        out_dim = sampler_dimension if pass_indicators else self.d
         if x.ndim == 0 or x.shape[-1] != sampler_dimension:
             received = None if x.ndim == 0 else x.shape[-1]
             raise DimensionError(
@@ -440,9 +439,8 @@ class Mixture(AbstractTrueMeasure):
             self._cumulative_probabilities, flat_x[:, 0], side="right"
         )
         selections = np.minimum(selections, len(self.components) - 1)
-        transformed = np.empty((len(flat_x), self.d), dtype=float)
+        transformed = np.empty((len(flat_x), out_dim), dtype=float)
 
-        pass_indicators = self.multiple_importance_sampling or self.return_indicators
         for component_index, component in enumerate(self.components):
             selected = selections == component_index
             if np.any(selected):
@@ -453,13 +451,13 @@ class Mixture(AbstractTrueMeasure):
         if pass_indicators:
             transformed[:,0] = selections
 
-        return transformed.reshape(*leading_shape, self.d)
+        return transformed.reshape(*leading_shape, out_dim)
 
     def _weight_MIS(self, x) -> np.ndarray:
         self.components: list[ImportanceSampling]
-        flat_x = x.reshape(-1, self.d)
+        flat_x = x.reshape(-1, self.discrete_distrib.d)
         logpdfs = np.zeros((len(self.components), len(flat_x)), dtype=float)
-        target_weights = self.components[0].target._weight(flat_x[:, 1:])
+        target_log_weights = np.log(self.components[0].target._weight(flat_x[:, 1:]))
         for i, evaluating_component in enumerate(self.components):
             logpdfs[i,:] = np.log(evaluating_component.proposal._weight(
                 flat_x[:, 1:]
@@ -468,7 +466,7 @@ class Mixture(AbstractTrueMeasure):
         log_weight = np.empty(flat_x.shape[0], dtype=flat_x.dtype)
         for i in range(len(self.components)):
             log_weight[flat_x[:,0] == i] = -logpdfs[i, flat_x[:,0] == i]
-        log_weight += target_weights
+        log_weight += target_log_weights
         # modifiers due to MIS
         log_modifiers = self.heuristic.get_modifiers(self.probabilities, flat_x[:,0], logpdfs)
         log_weight = log_weight + log_modifiers 
@@ -492,14 +490,18 @@ class Mixture(AbstractTrueMeasure):
 
     def _weight(self, x):
         x = np.asarray(x, dtype=float)
-        if x.ndim == 0 or x.shape[-1] != self.d:
-            received = None if x.ndim == 0 else x.shape[-1]
-            raise DimensionError(
-                f"Mixture expected last axis {self.d}, got {received}."
-            )
+        received = None if x.ndim == 0 else x.shape[-1]
         if self.multiple_importance_sampling:
+            if x.ndim == 0 or x.shape[-1] != self.d+1:
+                raise DimensionError(
+                    f"Mixture expected last axis {self.d+1}, got {received}."
+                )
             return self._weight_MIS(x)
         else:
+            if x.ndim == 0 or x.shape[-1] != self.d:
+                raise DimensionError(
+                    f"Mixture expected last axis {self.d}, got {received}."
+                )
             return self._weight_mixture(x)
 
     def _post_process(self, x: np.ndarray) -> np.ndarray:
