@@ -33,6 +33,7 @@
   "demos/pricing_options.ipynb",
   "demos/product_measure.ipynb",
   "demos/pymc_model.ipynb",
+  "demos/Rare_event_analysis.ipynb",
   "demos/qei-demo-for-blog.ipynb",
   "demos/qmcpy-logo.ipynb",
   "demos/qmcpy_intro.ipynb",
