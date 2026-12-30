@@ -65,8 +65,8 @@ class MISHeuristic(ABC):
         when weighting each sample.
 
         References:
-         - ``Monte Carlo theory, methods and examples'', Owen, B. Art, https://artowen.su.domains/mc/
-         - https://graphics.stanford.edu/courses/cs348b-03/papers/veach-chapter9.pdf
+         ``Monte Carlo theory, methods and examples'', Owen, B. Art, https://artowen.su.domains/mc/ (2026)
+         Veach, Eric. Robust Monte Carlo methods for light transport simulation. Vol. 1610. PhD thesis: Stanford University, 1997.
 
         Args:
             weights (np.ndarray): shape (N_proposals,), percentage of samples drawn from each proposal
