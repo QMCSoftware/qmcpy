@@ -1,6 +1,7 @@
 from decimal import Context, Decimal, localcontext
 from functools import lru_cache
 from typing import Union
+from warnings import warn
 
 import numpy as np
 
@@ -137,8 +138,12 @@ class ImportanceSampling(AbstractTrueMeasure):
         if not self._range_in_domain(
             target_support, proposal_effective_range
         ):
-            raise ParameterError(
-                "target support must be contained within proposal effective range for importance sampling"
+            # this warns that there are x for which p(x) > 0 but q(x) == 0.
+            # This means that the integral over domain(q) may give a biased result
+            warn(
+                 "Proposal range does not contain the target domain. Importance sampling "+
+                 "may give biased results or have high variance.",
+                UserWarning
             )
 
         self.parameters = ["target", "proposal"]

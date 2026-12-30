@@ -17,6 +17,7 @@ from qmcpy import (
     CubQMCNetG,
     CubQMCRepStudentT,
     CustomFun,
+    CutoffHeuristic,
     DigitalNetB2,
     DummySampler,
     Gaussian,
@@ -25,6 +26,7 @@ from qmcpy import (
     Kumaraswamy,
     Lattice,
     Mixture,
+    PowerHeuristic,
     ProductMeasure,
     SciPyWrapper,
     SensitivityIndices,
@@ -55,14 +57,28 @@ def gaussian_component(dimension, mean):
 
 class TestMixture(TestCase):
     def test_two_component_gaussian_mixture_shape(self):
-        components = [gaussian_component(1, -2.0), gaussian_component(1, 3.0)]
-        mixture = Mixture(DigitalNetB2(2, seed=7), components, [0.3, 0.7])
+        for indicators in [False, True]:
+            with self.subTest(indicators=str(indicators)):
+                components = [gaussian_component(1, -2.0), gaussian_component(1, 3.0)]
+                mixture = Mixture(DigitalNetB2(2, seed=7), components, [0.3, 0.7],
+                                  return_indicators=indicators)
 
-        samples = mixture(16)
+                samples = mixture(16)
 
-        assert mixture.d == 1
-        assert mixture.discrete_distrib.d == 2
-        assert samples.shape == (16, 1)
+                assert mixture.d == 2 if indicators else 1
+                assert mixture.discrete_distrib.d == 2
+                out_dim = 2 if indicators else 1
+                assert samples.shape == (16, out_dim)
+
+    def test_indicator_values(self):
+        components = [gaussian_component(1, -2.0), gaussian_component(1, 3.0), gaussian_component(1, -3.0)]
+        mixture = Mixture(DigitalNetB2(2, seed=7), components, [0.3, 0.2, 0.5],
+                            return_indicators=True)
+        samples: np.ndarray = mixture(2**10)
+        # test selections according to probabilities
+        self.assertAlmostEqual((samples[:,0]==0).astype(float).sum()/samples.shape[0], 0.3, 2)
+        self.assertAlmostEqual((samples[:,0]==1).astype(float).sum()/samples.shape[0], 0.2, 2)
+        self.assertAlmostEqual((samples[:,0]==2).astype(float).sum()/samples.shape[0], 0.5, 2)
 
     def test_selection_boundaries_preserve_order(self):
         components = [gaussian_component(1, -2.0), gaussian_component(1, 3.0)]
@@ -87,15 +103,21 @@ class TestMixture(TestCase):
             samples[:, 0], [-2.0, 3.0, -2.0, 3.0, 3.0, -2.0, 3.0]
         )
 
-    def test_rejects_composed(self):
-        inner = Kumaraswamy(DigitalNetB2(1, seed=19), a=2.0, b=1.0)
-        for composed in (Uniform(inner), Gaussian(inner, mean=-2.0)):
-            product = ProductMeasure(DigitalNetB2(1, seed=11), [composed])
-            nested = ProductMeasure(DigitalNetB2(1, seed=13), [product])
-            for component in (composed, product, nested):
-                with self.subTest(component=type(component).__name__):
-                    with self.assertRaisesRegex(ParameterError, "direct components"):
-                        Mixture(DigitalNetB2(2, seed=7), [component], [1.0])
+    def test_rejects_product_of_IS(self):
+        target = Kumaraswamy(DigitalNetB2(1, seed=19), a=2.0, b=1.0)
+        proposal = Kumaraswamy(DigitalNetB2(1, seed=19), a=2.0, b=10.0)
+        IS = ImportanceSampling(target, proposal)
+        product = ProductMeasure(DigitalNetB2(1, seed=11), [IS])
+        with self.assertRaisesRegex(ParameterError, "direct components"):
+            Mixture(DigitalNetB2(2, seed=7), [product], [1.0])
+
+    def test_rejects_mix_of_IS_and_direct(self):
+        target = Kumaraswamy(DigitalNetB2(1, seed=19), a=2.0, b=1.0)
+        proposal = Kumaraswamy(DigitalNetB2(1, seed=19), a=2.0, b=10.0)
+        IS = ImportanceSampling(target, proposal)
+        second_tm = Kumaraswamy(DigitalNetB2(1, seed=19), a=2.0, b=3.0)
+        with self.assertRaisesRegex(ParameterError, "Either all or none"):
+            Mixture(DigitalNetB2(2, seed=7), [IS, second_tm], [0.5, 0.5])
 
     def test_product_weights(self):
         product = ProductMeasure(
@@ -281,6 +303,55 @@ class TestMixture(TestCase):
         )
 
         np.testing.assert_allclose(mixture._weight(x), expected)
+
+    def test_IS_weight_balance_heuristic(self):
+        target = gaussian_component(1, 0.0)
+        components = [gaussian_component(1, -1.0), gaussian_component(1, 2.0)]
+        IS_components = [ImportanceSampling(target, c) for c in components]
+        probabilities = np.array([0.3, 0.7])
+        mixture = Mixture(DigitalNetB2(2, seed=7), IS_components, probabilities)
+        # simulated draws including indicator
+        x = np.array([[1, -2.0], [1, 0.0], [0, 1.5], [0, 4.0]], dtype=np.float64)
+        component_pdfs = [c._weight(x[:,1]) for c in components]
+        importance_ratios = [target._weight(x[:,1])/c._weight(x[:,1]) for c in components]
+        expected_weights = [importance_ratios[0]*component_pdfs[0]*probabilities[0]/(probabilities[0]*component_pdfs[0]+probabilities[1]*component_pdfs[1]),
+                            importance_ratios[1]*component_pdfs[1]*probabilities[1]/(probabilities[0]*component_pdfs[0]+probabilities[1]*component_pdfs[1])]
+        # pull out relevant weights from each component
+        expected_weights = np.concat([expected_weights[1][:2], expected_weights[0][2:]])
+        np.testing.assert_allclose(mixture._weight(x), expected_weights)
+
+    def test_IS_weight_power_heuristic(self):
+        beta = 2.0
+        target = gaussian_component(1, 0.0)
+        components = [gaussian_component(1, -1.0), gaussian_component(1, 2.0)]
+        IS_components = [ImportanceSampling(target, c) for c in components]
+        probabilities = np.array([0.3, 0.7])
+        mixture = Mixture(DigitalNetB2(2, seed=7), IS_components, probabilities, heuristic=PowerHeuristic(beta))
+        # simulated draws including indicator
+        x = np.array([[1, -2.0], [1, 0.0], [0, 1.5], [0, 4.0]], dtype=np.float64)
+        component_pdfs = [c._weight(x[:,1]) for c in components]
+        importance_ratios = [target._weight(x[:,1])/c._weight(x[:,1]) for c in components]
+        expected_weights = [importance_ratios[0]*(component_pdfs[0]*probabilities[0])**beta/((probabilities[0]*component_pdfs[0])**beta+(probabilities[1]*component_pdfs[1])**beta),
+                            importance_ratios[1]*(component_pdfs[1]*probabilities[1])**beta/((probabilities[0]*component_pdfs[0])**beta+(probabilities[1]*component_pdfs[1])**beta)]
+        # pull out relevant weights from each component
+        expected_weights = np.concat([expected_weights[1][:2], expected_weights[0][2:]])
+        np.testing.assert_allclose(mixture._weight(x), expected_weights)
+
+    def test_IS_weight_cutoff_heuristic(self):
+        alpha = 1.0
+        target = gaussian_component(1, 0.0)
+        components = [gaussian_component(1, -1.0), gaussian_component(1, 2.0)]
+        IS_components = [ImportanceSampling(target, c) for c in components]
+        probabilities = np.array([1e-6, 1-1e-6]) # extremify to make it easy to reason about
+        mixture = Mixture(DigitalNetB2(2, seed=7), IS_components, probabilities, heuristic=CutoffHeuristic(alpha))
+        # simulated draws including indicator
+        x = np.array([[1, -2.0], [1, 0.0], [0, 1.5], [0, 4.0]], dtype=np.float64)
+        importance_ratios = [target._weight(x[:,1])/c._weight(x[:,1]) for c in components]
+        expected_weights = [importance_ratios[0]*np.zeros_like(importance_ratios[0]),
+                            importance_ratios[1]*np.ones_like(importance_ratios[1])]
+        # pull out relevant weights from each component
+        expected_weights = np.concat([expected_weights[1][:2], expected_weights[0][2:]])
+        np.testing.assert_allclose(mixture._weight(x), expected_weights)
 
     def test_weight_outside_disjoint_supports(self):
         components = [

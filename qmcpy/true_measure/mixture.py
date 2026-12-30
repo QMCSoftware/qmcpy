@@ -16,24 +16,37 @@ from ..discrete_distribution.abstract_discrete_distribution import (
 from ..util import DimensionError, ParameterError
 
 #### multiple importance sampling weight heuristics
-class MISHeuristic(ABC): 
+class MISHeuristic(ABC):
+    """
+    Abstract Base class (ABC) for multiple importance sampling heuristics.
+    Implementations are available for `BalanceHeuristic`, `PowerHeuristic` and
+    `CutoffHeuristic`.
+
+    An MISHeuristic has a public method `get_log_modifiers` returning the results of
+    the heuristic, which are multiplied with the importance weights to get the overall
+    weights. The computation is in the log scale to improve numerical stability.
+
+    To implement a new MISHeuristic, implement the abstract method `_get_log_modifiers`. 
+    Also see the method `MISHeuristic._modifier_vector_from_matrix` which helps to
+    simplify the computation, and current implementations for reference.
+    """
     @abstractmethod
-    def _get_modifiers(self, weights: np.ndarray, selections: np.ndarray, logpdfs: np.ndarray) -> np.ndarray:
+    def _get_log_modifiers(self, weights: np.ndarray, selections: np.ndarray, logpdfs: np.ndarray) -> np.ndarray:
         pass
 
     @staticmethod
     def _assert_inputs(weights, selections, logpdfs):
         if not isinstance(weights, np.ndarray) or not weights.ndim == 1:
-            raise ParameterError("MISHeuristic.get_modifiers: weights must be 1D ndarray")
+            raise ParameterError("MISHeuristic.get_log_modifiers: weights must be 1D ndarray")
         if not isinstance(selections, np.ndarray) or not selections.ndim == 1:
-            raise ParameterError("MISHeuristic.get_modifiers: selections must be 1D ndarray")
+            raise ParameterError("MISHeuristic.get_log_modifiers: selections must be 1D ndarray")
         if not isinstance(logpdfs, np.ndarray) or not logpdfs.ndim == 2:
-            raise ParameterError("MISHeuristic.get_modifiers: logpdfs must be 2D ndarray")
+            raise ParameterError("MISHeuristic.get_log_modifiers: logpdfs must be 2D ndarray")
         if weights.shape[0] != logpdfs.shape[0]:
-            raise ParameterError("MISHeuristic.get_modifiers: weights axis 0 must "+
+            raise ParameterError("MISHeuristic.get_log_modifiers: weights axis 0 must "+
                                  "match logpdfs axis 0 (number of proposals)")
         if selections.shape[0] != logpdfs.shape[1]:
-            raise ParameterError("MISHeuristic.get_modifiers: selections axis 0 must "+
+            raise ParameterError("MISHeuristic.get_log_modifiers: selections axis 0 must "+
                                  "match logpdfs axis 1 (number of samples)")
 
     @staticmethod
@@ -43,13 +56,14 @@ class MISHeuristic(ABC):
             out[selections==i] = log_modifiers[i, selections==i]
         return out
 
-    def get_modifiers(self, weights: np.ndarray, selections: np.ndarray, logpdfs: np.ndarray) -> np.ndarray:
+    def get_log_modifiers(self, weights: np.ndarray, selections: np.ndarray, logpdfs: np.ndarray) -> np.ndarray:
         """
         Compute multiple importance sampling heuristic weights (partition of unity).
         The overall importance sampling weights are `w_IS*w_MIS` where `w_IS` is the
         regular importance weights computed by `TrueMeasure._weight`, and `W_MIS` are
         the heuristic modifiers taking into account the presence of other proposals to
         when weighting each sample.
+
         References:
          - ``Monte Carlo theory, methods and examples'', Owen, B. Art, https://artowen.su.domains/mc/
          - https://graphics.stanford.edu/courses/cs348b-03/papers/veach-chapter9.pdf
@@ -59,36 +73,64 @@ class MISHeuristic(ABC):
             selections (np.ndarray): shape (N_samples,), indicates which proposal produced each sample
             logpdfs (np.ndarray): shape (N_proposals, N_samples), log-pdf of each sample when evaluated
                 under each proposal
+
         Returns:
         np.ndarray: shape (N_samples,) importance weight log modifier for each sample 
         """
         self._assert_inputs(weights, selections, logpdfs)
-        return self._get_modifiers(weights, selections, logpdfs)
+        return self._get_log_modifiers(weights, selections, logpdfs)
 
 @dataclass
 class BalanceHeuristic(MISHeuristic):
-    def _get_modifiers(self, weights, selections, logpdfs) -> np.ndarray:
+    """
+    Implementation of balance heuristic for multiple importance sampling.
+    """
+    def _get_log_modifiers(self, weights, selections, logpdfs) -> np.ndarray:
         log_denominators = logsumexp(np.log(weights[:,None]) + logpdfs, axis=0, keepdims=True) # [proposal, samples]
         log_modifiers = np.log(weights[:,None]) + logpdfs - log_denominators # [proposal, samples]
         return self._modifier_vector_from_matrix(log_modifiers, selections)
 
 @dataclass
 class PowerHeuristic(MISHeuristic):
+    """
+    Implementation of power heuristic for multiple importance sampling.
+
+    `beta` is the power by which weights are raised.
+    """
     beta: float
-    def _get_modifiers(self, weights, selections, logpdfs) -> np.ndarray:
-        log_denominators = logsumexp(self.beta * (np.log(weights[:,None]) + logpdfs), axis=0, keepdims=True) # [proposal, samples]
-        log_modifiers = logpdfs - log_denominators # [proposal, samples]
+
+    def __post_init__(self):
+        if not isinstance(self.beta, float):
+            raise ParameterError("PowerHeuristic.beta must be float")
+        if self.beta < 0:
+            raise ParameterError("PowerHeuristic.beta must be positive.")
+
+    def _get_log_modifiers(self, weights, selections, logpdfs) -> np.ndarray:
+        log_denominators = logsumexp(self.beta * (np.log(weights[:,None]) + logpdfs), axis=0, keepdims=True, return_sign=False) # [1, samples]
+        log_modifiers = self.beta * (np.log(weights[:,None]) + logpdfs) - log_denominators # [proposal, samples]
         return self._modifier_vector_from_matrix(log_modifiers, selections)
 
 @dataclass
 class CutoffHeuristic(MISHeuristic):
+    """
+    Implementation of balance heuristic for multiple importance sampling.
+
+    `alpha` (default 1) controls the cutoff, where `alpha==1` corresponds to MaxHeuristic.
+    """
     alpha: float=1 # default maximum heuristic
-    def _get_modifiers(self, weights, selections, logpdfs) -> np.ndarray:
+
+    def __post_init__(self):
+        if not isinstance(self.alpha, float):
+            raise ParameterError("CutoffHeuristic.alpha must be float")
+        if self.alpha > 1 or self.alpha < 0:
+            raise ParameterError("CutoffHeuristic.alpha must be 0 <= alpha <= 1")
+
+    def _get_log_modifiers(self, weights, selections, logpdfs) -> np.ndarray:
         bare_log_weights = np.log(weights[:,None]) + logpdfs # [proposal, samples]
-        log_weights = np.logical_and.reduce(bare_log_weights[:,None,:] >= self.alpha * bare_log_weights[None,:,:], axis=1).astype(logpdfs.dtype)
-        log_denominators = logsumexp(log_weights, axis=0, keepdims=True) # [proposal, samples]
-        log_modifiers = log_weights - log_denominators # [proposal, samples]
-        return self._modifier_vector_from_matrix(log_modifiers, selections)
+        _weights = np.logical_and.reduce(np.exp(bare_log_weights[:,None,:]) >= self.alpha * np.exp(bare_log_weights[None,:,:]), axis=1).astype(logpdfs.dtype)
+        denominators = np.sum(_weights, axis=0, keepdims=True) # [1, samples]
+        modifiers = np.log(_weights / denominators) # [proposal, samples]
+        return self._modifier_vector_from_matrix(modifiers, selections)
 
 #### main mixture TrueMeasure class
 class Mixture(AbstractTrueMeasure):
@@ -266,7 +308,7 @@ class Mixture(AbstractTrueMeasure):
 
     @staticmethod
     def _is_direct_component(component):
-        # do not support importance sampling inside ProductMeasure (maybe TODO)
+        # do not support importance sampling inside ProductMeasure
         return not isinstance(component, ProductMeasure) or all(
             not isinstance(marginal, ImportanceSampling) for marginal in component.marginals
         )
@@ -468,8 +510,8 @@ class Mixture(AbstractTrueMeasure):
             log_weight[flat_x[:,0] == i] = -logpdfs[i, flat_x[:,0] == i]
         log_weight += target_log_weights
         # modifiers due to MIS
-        log_modifiers = self.heuristic.get_modifiers(self.probabilities, flat_x[:,0], logpdfs)
-        log_weight = log_weight + log_modifiers 
+        log_modifiers = self.heuristic.get_log_modifiers(self.probabilities, flat_x[:,0], logpdfs)
+        log_weight = log_weight + log_modifiers
         return np.exp(log_weight)
 
     def _weight_mixture(self, x):

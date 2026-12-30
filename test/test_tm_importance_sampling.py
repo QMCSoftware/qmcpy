@@ -9,6 +9,7 @@ from scipy.special import ndtr, ndtri
 from qmcpy import (
     BrownianMotion,
     CustomFun,
+    Density,
     DigitalNetB2,
     Gaussian,
     GeometricBrownianMotion,
@@ -778,6 +779,48 @@ class TestImportanceSampling(unittest.TestCase):
         self.assertTrue((expected_weights == 0).any())
         np.testing.assert_array_equal(importance_weights == 0, expected_weights == 0)
 
+    def test_importance_weights_formula_with_density_target(self):
+        proposal = Uniform(
+            DigitalNetB2(2, seed=7),
+            lower_bound=[-1, 2],
+            upper_bound=[2, 6],
+        )
+        target = Uniform(
+            proposal.discrete_distrib,
+            lower_bound=[-0.5, 2.5],
+            upper_bound=[1, 5],
+        )
+        target = Density(target.d, pdf=target._weight)
+        importance_sampling = ImportanceSampling(
+            target=target,
+            proposal=proposal,
+        )
+        x = np.array([[0.1, 0.25], [0.5, 0.75], [0.9, 0.4]])
+
+        # A similarly named method on another measure does not opt it in.
+        with (
+            patch.object(target, "_log_weight", create=True) as target_log_weight,
+            patch.object(proposal, "_log_weight", create=True) as proposal_log_weight,
+        ):
+            samples, importance_weights = (
+                importance_sampling._importance_sampling_transform_r(x)
+            )
+        target_log_weight.assert_not_called()
+        proposal_log_weight.assert_not_called()
+        expected_samples, proposal_jacobians = (
+            proposal._jacobian_transform_r(x, return_weights=True)
+        )
+        expected_weights = (
+            target._weight(expected_samples)
+            * proposal_jacobians
+            / proposal.discrete_distrib.pdf(x)
+        )
+
+        np.testing.assert_allclose(samples, expected_samples)
+        np.testing.assert_allclose(importance_weights, expected_weights)
+        self.assertTrue((expected_weights == 0).any())
+        np.testing.assert_array_equal(importance_weights == 0, expected_weights == 0)
+
     def test_generic_weighted_integrand_retains_numpy_multiplication(self):
         sampler = DigitalNetB2(1, seed=7)
         target = Uniform(sampler, lower_bound=0, upper_bound=1)
@@ -919,7 +962,7 @@ class TestImportanceSampling(unittest.TestCase):
         self.assertTrue(np.isfinite(samples).all())
         self.assertTrue(np.isfinite(weights).all())
 
-    def test_target_support_must_be_contained_in_proposal_support(self):
+    def test_warning_target_support_not_contained_in_proposal_support(self):
         proposal = Uniform(
             DigitalNetB2(1, seed=7),
             lower_bound=0.25,
@@ -931,9 +974,9 @@ class TestImportanceSampling(unittest.TestCase):
             upper_bound=1,
         )
 
-        with self.assertRaisesRegex(
-            ParameterError,
-            "target support must be contained within proposal effective range",
+        with self.assertWarnsRegex(
+            UserWarning,
+            "may give biased results or have high variance",
         ):
             ImportanceSampling(
                 target=wider_target,
@@ -987,9 +1030,9 @@ class TestImportanceSampling(unittest.TestCase):
             lower_bound=0.3,
             upper_bound=0.7,
         )
-        with self.assertRaisesRegex(
-            ParameterError,
-            "target support must be contained within proposal effective range",
+        with self.assertWarnsRegex(
+            UserWarning,
+            "may give biased results or have high variance",
         ):
             ImportanceSampling(
                 target=target_outside_effective_range,
