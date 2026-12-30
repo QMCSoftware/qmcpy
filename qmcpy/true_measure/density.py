@@ -17,7 +17,8 @@ class Density(AbstractTrueMeasure):
     def __init__(self, d: int,
                        pdf: Union[None, Callable[[np.ndarray], np.ndarray]]=None,
                        logpdf: Union[None, Callable[[np.ndarray], np.ndarray]]=None,
-                       domain: Union[None, np.ndarray]=None) -> None:
+                       domain: Union[None, np.ndarray]=None,
+                       normalized: bool=False) -> None:
         """
         Initialize Density TrueMeasure. 
 
@@ -28,6 +29,7 @@ class Density(AbstractTrueMeasure):
             logpdf (Union[None, Callable[[np.ndarray], np.ndarray]]): Callable returning numpy array
                 of logpdf for every sample. Inputs have shape [...,d] and outputs shape [...]
             domain (Union[None, np.ndarray]): Measure domain. Shape [d,2] of stacked [lower_bound, upper_bound]. Defaults to R^d
+            normalized (bool): If True, mark the density as normalized so that its integral is one. Default False.
         """
         # providing both pdf and logpdf enables future extension to provide logpdf as weight.
         # Also often logpdf is directly available and more convenient
@@ -36,6 +38,8 @@ class Density(AbstractTrueMeasure):
         self.logpdf = logpdf
         self.d = d
         self.transform = self # mark as non wrapper
+        self.normalized = normalized
+
         self.range = np.stack([-np.full(d, np.inf), np.full(d, np.inf)], axis=1)
         if domain is None:
             self.domain = np.stack([-np.full(d, np.inf), np.full(d, np.inf)], axis=1)

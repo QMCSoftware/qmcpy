@@ -6,6 +6,7 @@ from warnings import warn
 import numpy as np
 
 from .abstract_true_measure import AbstractTrueMeasure
+from .density import Density
 from .geometric_brownian_motion import GeometricBrownianMotion
 from .lebesgue import Lebesgue
 from ..util import DimensionError, ParameterError
@@ -93,12 +94,18 @@ class ImportanceSampling(AbstractTrueMeasure):
 
     _is_importance_sampling = True
 
-    def __init__(self, target: AbstractTrueMeasure, proposal: AbstractTrueMeasure) -> None:
+    def __init__(self, target: AbstractTrueMeasure, proposal: AbstractTrueMeasure,
+                 normalize=False) -> None:
         r"""Initialize importance sampling from a target measure and a proposal measure.
 
         Args:
             target (AbstractTrueMeasure): Measure whose weight defines the target integral.
             proposal (AbstractTrueMeasure): Measure used to generate samples.
+            normalize (bool): if True and the `target` is `Density` with normalized=False,
+                self normalizing importance weights will be used for integration.
+                Defaults to False. A user may opt to use "vector integration" to implement
+                his own normalization without self normalization. See the documentations
+                for `AbstractIntegrand` and `CustomFun`
 
         Raises:
             ParameterError: If `target` or `proposal` is not an `AbstractTrueMeasure`, if either is itself an `ImportanceSampling` object, if an exact support cannot be certified, or if the target support is not contained within the proposal support.
@@ -146,6 +153,7 @@ class ImportanceSampling(AbstractTrueMeasure):
                 UserWarning
             )
 
+        self.normalize = normalize and isinstance(target, Density) and not target.normalized
         self.parameters = ["target", "proposal"]
         self.target = target
         self.proposal = proposal
@@ -334,6 +342,8 @@ class ImportanceSampling(AbstractTrueMeasure):
         importance_weights = target_weights * proposal_jacobians / pdf
         if not (importance_weights.shape == batch_shape):
             raise AssertionError
+        if self.normalize:
+            importance_weights = importance_weights / np.sum(importance_weights)
         return proposal_samples, importance_weights
 
     def _jacobian_transform_r(self, x, return_weights):
