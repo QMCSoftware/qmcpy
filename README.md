@@ -5,11 +5,11 @@
 [![DOI](https://joss.theoj.org/papers/10.21105/joss.09705/status.svg)](https://doi.org/10.21105/joss.09705)
 [![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.3964489-007ec6.svg)](https://doi.org/10.5281/zenodo.3964489)
 [![](https://img.shields.io/badge/PyPI-fc7303)](https://pypi.org/project/qmcpy/)
-[![GitHub stars](https://img.shields.io/github/stars/QMCSoftware/qmcpy?style=social)](https://github.com/QMCSoftware/qmcpy)
-[![Tests](https://github.com/QMCSoftware/qmcpy/actions/workflows/alltests.yml/badge.svg)](https://github.com/QMCSoftware/qmcpy/actions/workflows/alltests.yml)
-[![codecov on Unit Tests](https://github.com/QMCSoftware/qmcpy/actions/workflows/unittests.yml/badge.svg)](https://github.com/QMCSoftware/qmcpy/actions/workflows/unittests.yml)
-[![codecov on All Tests](https://codecov.io/github/QMCSoftware/qmcpy/graph/badge.svg?token=Gqf0grDPQt)](https://codecov.io/github/QMCSoftware/qmcpy)
-[![PEP8 score](docs/assets/pep8-badge.svg)](https://github.com/QMCSoftware/qmcpy/actions/workflows/pep8.yml)
+[![GitHub stars](https://img.shields.io/github/stars/QMCSoftware/QMCSoftware?style=social)](https://github.com/QMCSoftware/QMCSoftware)
+[![Tests](https://github.com/QMCSoftware/QMCSoftware/actions/workflows/alltests.yml/badge.svg?branch=master)](https://github.com/QMCSoftware/QMCSoftware/actions/workflows/alltests.yml?query=branch%3Amaster)
+[![codecov on Unit Tests](https://github.com/QMCSoftware/QMCSoftware/actions/workflows/unittests.yml/badge.svg?branch=master)](https://github.com/QMCSoftware/QMCSoftware/actions/workflows/unittests.yml?query=branch%3Amaster)
+[![codecov on All Tests](https://codecov.io/github/QMCSoftware/QMCSoftware/graph/badge.svg?token=Gqf0grDPQt)](https://codecov.io/github/QMCSoftware/QMCSoftware)
+[![PEP8 score](docs/assets/pep8-badge.svg)](https://github.com/QMCSoftware/QMCSoftware/actions/workflows/pep8.yml)
 
 Quasi-Monte Carlo (QMC) methods are used to approximate multivariate integrals. They have four main components: a discrete distribution, a true measure of randomness, an integrand, and a stopping criterion. Information about the integrand is obtained as a sequence of values of the function sampled at the data-sites of the discrete distribution. The stopping criterion tells the algorithm when the user-specified error tolerance has been satisfied. We are developing a framework that allows collaborators in the QMC community to develop plug-and-play modules in an effort to produce more efficient and portable QMC software. Each of the above four components is an abstract class. Abstract classes specify the common properties and methods of all subclasses. The ways in which the four kinds of classes interact with each other are also specified. Subclasses then flesh out different integrands, sampling schemes, and stopping criteria. Besides providing developers a way to link their new ideas with those implemented by the rest of the QMC community, we also aim to provide practitioners with state-of-the-art QMC software for their applications.
 
