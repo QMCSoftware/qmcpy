@@ -52,9 +52,7 @@ The simulations use PyYAML (included in `test_core`). The scope check also needs
 
 ## MPMC Coverage by OS
 
-MPMC requires PyTorch and PyTorch Geometric. `alltests.yml` runs
-`qmcpy-install-mpmc` on every selected runner to install the optional `pyg_lib`
-accelerator when available.
+MPMC requires PyTorch and PyTorch Geometric. `alltests.yml` runs `qmcpy-install-mpmc` on every selected runner to install the optional `pyg_lib` accelerator when available.
 
 | Workflow / trigger | Python | Ubuntu | macOS | Windows |
 |---|---|---|---|---|
@@ -63,13 +61,7 @@ accelerator when available.
 | `unittests.yml` (`tests`) | `3.10`, `3.11`, `3.12`, `3.14` | Skipped | Skipped | Skipped |
 | `unittests.yml` (`core-tests`) | `3.9` | Skipped | Skipped | Skipped |
 
-"Run" covers MPMC doctests (`make doctests_mpmc`) and unit tests, including a
-forced-fallback radius graph with more than 32 neighbors per target. The
-targeted `test/test_dd_mpmc_radius_graph.py` run on Ubuntu sets
-`MPMC_REQUIRE_COMPILED=1`, which fails if the real compiled operator is
-unavailable. Elsewhere, only the real-operator check skips when the operator
-is unavailable. `unittests.yml` uses extras that omit the MPMC stack. See
-[MPMC compatibility](mpmc-compatibility.md) for the version-support policy.
+"Run" covers MPMC doctests (`make doctests_mpmc`) and unit tests, including a forced-fallback radius graph with more than 32 neighbors per target. The targeted `test/test_dd_mpmc_radius_graph.py` run on Ubuntu sets `MPMC_REQUIRE_COMPILED=1`, which fails if the real compiled operator is unavailable. Elsewhere, only the real-operator check skips when the operator is unavailable. `unittests.yml` uses extras that omit the MPMC stack. See [MPMC compatibility](mpmc-compatibility.md) for the version-support policy.
 
 ## Related Docs
 
