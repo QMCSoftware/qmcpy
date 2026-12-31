@@ -6,7 +6,11 @@ This page summarizes QMCPy's current GitHub Actions CI layout.
 
 The README shows Unit Tests and All Tests for pushes to `master` and `develop`. Each [badge URL](https://docs.github.com/en/actions/how-tos/monitor-workflows/add-a-status-badge) selects a branch and event, for example `?branch=master&event=push`. The Docs badge tracks [`master`](https://github.com/QMCSoftware/qmcpy/actions/workflows/docs.yml?query=branch%3Amaster). Viewing the README on a feature branch leaves these selections unchanged.
 
-For a specific change, open the pull request’s **Checks** tab or filter [Actions](https://github.com/QMCSoftware/qmcpy/actions) by branch. Each coverage badge shows Codecov’s last reported percentage for that branch across suites. Click it to check the commit. For releases, [verify the Linux unit report](#verify-coverage).
+For a specific change, open the pull request’s **Checks** tab or filter [Actions](https://github.com/QMCSoftware/qmcpy/actions) by branch.
+
+[Codecov](https://app.codecov.io/github/QMCSoftware/qmcpy) combines coverage across test suites. Each branch’s badge may show [an older commit](https://github.com/QMCSoftware/qmcpy/issues/678). Click the badge to verify the commit. For releases, [verify the Linux unit report](#verify-coverage).
+
+Each Pylint badge shows the branch’s last committed score out of 10. Click it to check the latest `make check_pep8` run.
 
 ## Workflows
 

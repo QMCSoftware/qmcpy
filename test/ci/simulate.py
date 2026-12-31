@@ -110,9 +110,13 @@ gh() {
         """Archive reports and upload each once, with unit coverage shown separately."""
         rows = (ROOT / "README.md").read_text(encoding="utf-8").splitlines()
         for branch in ("master", "develop"):
-            row = next((line for line in rows if line.startswith(f"| `{branch}` |")), "")
+            label = f"[![{branch}](docs/assets/branch-{branch}.svg)](https://github.com/QMCSoftware/qmcpy/tree/{branch})"
+            row = next((line for line in rows if line.startswith(label)), "")
             badge = f"https://codecov.io/gh/QMCSoftware/qmcpy/branch/{branch}/graph/badge.svg"
             self.assertIn(f"({badge})](https://app.codecov.io/github/QMCSoftware/qmcpy/tree/{branch})", row)
+            pylint = f"https://raw.githubusercontent.com/QMCSoftware/qmcpy/{branch}/docs/assets/pep8-badge.svg"
+            runs = f"https://github.com/QMCSoftware/qmcpy/actions/workflows/pep8.yml?query=branch%3A{branch}+event%3Apush"
+            self.assertIn(f"({pylint})]({runs})", row)
 
         job = ALL["tests"]
         for matrix in [job, *UNIT.values()]:
