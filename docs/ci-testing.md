@@ -38,10 +38,7 @@ There is no nightly CI schedule.
 
 ## Simulate workflows locally
 
-On macOS or Linux, run `make simulate_ci` from a trusted checkout. The tests read
-`alltests.yml` and `unittests.yml`, check the job conditions and run selected
-Bash and PowerShell steps in temporary directories. They use mock GitHub
-responses and package managers. No GitHub token, Docker or TeX installation is needed.
+On macOS or Linux, run `make simulate_ci` from a trusted checkout. The tests read `alltests.yml` and `unittests.yml`, check the job conditions and run selected Bash and PowerShell steps in temporary directories. They use mock GitHub responses and package managers. No GitHub token, Docker or TeX installation is needed.
 
 | Command | What it checks |
 |---|---|
@@ -51,13 +48,7 @@ responses and package managers. No GitHub token, Docker or TeX installation is n
 | `make simulate_ci_windows` | MiKTeX cache reuse, repairs, retries, error messages and exit codes |
 | `make lint_ci` | Separate syntax and expression checks for both workflows with `actionlint` |
 
-The simulations use PyYAML (included in `test_core`). The scope check also
-needs `jq` and the Windows check needs PowerShell 7 (`pwsh`). Use
-`make simulate_ci_windows PWSH=/path/to/pwsh` for a custom installation.
-The Python 3.9 core job on Ubuntu 24.04 runs `make simulate_ci_scope simulate_ci_linux`
-to catch changes to the matrices and cache conditions. The other simulations are opt-in.
-Use `make unittests` for real tests on your machine. GitHub-hosted runs
-remain necessary to verify native installations, test results and timing on each OS.
+The simulations use PyYAML (included in `test_core`). The scope check also needs `jq` and the Windows check needs PowerShell 7 (`pwsh`). Use `make simulate_ci_windows PWSH=/path/to/pwsh` for a custom installation. The Python 3.9 core job on Ubuntu 24.04 runs `make simulate_ci_scope simulate_ci_linux` to catch changes to the matrices and cache conditions. The other simulations are opt-in. Use `make unittests` for real tests on your machine. GitHub-hosted runs remain necessary to verify native installations, test results and timing on each OS.
 
 ## MPMC Coverage by OS
 
