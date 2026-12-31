@@ -4,9 +4,9 @@ This page summarizes QMCPy's current GitHub Actions CI layout.
 
 ## Reading the README badges
 
-The badge image URL selects the branch. For example, `?branch=master` on the Docs badge always shows the [`master` workflow](https://github.com/QMCSoftware/qmcpy/actions/workflows/docs.yml?query=branch%3Amaster), even on a feature branch. The same rule applies to Unit Tests and All Tests. Without a branch filter, [GitHub uses the default branch](https://docs.github.com/en/actions/how-tos/monitor-workflows/add-a-status-badge) (`develop`) when it has runs.
+The README shows Unit Tests and All Tests for pushes to `master` and `develop`. Each [badge URL](https://docs.github.com/en/actions/how-tos/monitor-workflows/add-a-status-badge) selects a branch and event, for example `?branch=master&event=push`. The Docs badge tracks [`master`](https://github.com/QMCSoftware/qmcpy/actions/workflows/docs.yml?query=branch%3Amaster). Viewing the README on a feature branch leaves these selections unchanged.
 
-For a specific change, open the pull request’s **Checks** tab or filter [Actions](https://github.com/QMCSoftware/qmcpy/actions) by branch and match the commit. The Codecov badge has its own branch setting and can lag behind the latest push. [Verify coverage](#verify-coverage) before quoting a percentage.
+For a specific change, open the pull request’s **Checks** tab or filter [Actions](https://github.com/QMCSoftware/qmcpy/actions) by branch. The coverage links open Codecov’s branch history. [Verify the commit and unit report](#verify-coverage) before quoting a percentage.
 
 ## Workflows
 
@@ -39,7 +39,7 @@ There is no nightly CI schedule.
 - `unittests.yml` is tiered: `tests` installs the full `test` extra (needing Python `3.10`+ via `pytest >= 9.0.3` and `parsl >= 2026.01.05`), `core-tests` verifies the built no-extra wheel before installing the slim `test_core` extra, and `prerelease-tests` looks ahead to the next interpreter. Test modules self-skip through `pytest.importorskip` when an optional stack is missing.
 - The pre-release tier is informational and never gates a merge. Promote a version out of it into the `tests` matrix once the job passes; `Programming Language :: Python :: 3.15` is deliberately **not** in `pyproject.toml` classifiers until then.
 - UMBridge doctests run only on Linux full sweeps with Docker available.
-- MPMC steps in `alltests.yml` are **not** OS-gated: they run on every OS the matrix selects. See [MPMC Coverage by OS](#mpmc-coverage-by-os).
+- MPMC fallback tests run on every OS selected by `alltests.yml`. Ubuntu also requires the compiled graph tests to pass. See [MPMC Coverage by OS](#mpmc-coverage-by-os).
 - `workflow_dispatch` means manually triggered workflow.
 
 ## Verify coverage
@@ -89,7 +89,7 @@ The simulations use PyYAML (included in `test_core`). The scope check also needs
 
 ## MPMC Coverage by OS
 
-MPMC needs a platform-specific `pyg_lib` wheel that PyPI does not carry, installed separately by `qmcpy-install-mpmc`. Only `alltests.yml` does that, and its MPMC steps carry no `if: runner.os` condition, so they run on every OS the matrix selects.
+MPMC requires PyTorch and PyTorch Geometric. `alltests.yml` runs `qmcpy-install-mpmc` on every selected runner to install the optional `pyg_lib` accelerator when available.
 
 | Workflow / trigger | Python | Ubuntu | macOS | Windows |
 |---|---|---|---|---|
@@ -98,7 +98,7 @@ MPMC needs a platform-specific `pyg_lib` wheel that PyPI does not carry, install
 | `unittests.yml` (`tests`) | `3.10`, `3.11`, `3.12`, `3.14` | Skipped | Skipped | Skipped |
 | `unittests.yml` (`core-tests`) | `3.9` | Skipped | Skipped | Skipped |
 
-"Run" covers both the MPMC doctests (`make doctests_mpmc`) and the MPMC unit tests in `test/test_dd_mpmc.py`. `unittests.yml` never calls `qmcpy-install-mpmc`, so those tests skip there via `pytest.importorskip("pyg_lib")` and its jobs pass without exercising MPMC — treat `alltests.yml` as the only source of MPMC signal. See [mpmc-compatibility.md](mpmc-compatibility.md) for the version-support policy behind this split.
+"Run" covers MPMC doctests (`make doctests_mpmc`) and unit tests, including a forced-fallback radius graph with more than 32 neighbors per target. The targeted `test/test_dd_mpmc_radius_graph.py` run on Ubuntu sets `MPMC_REQUIRE_COMPILED=1`, which fails if the real compiled operator is unavailable. Elsewhere, only the real-operator check skips when the operator is unavailable. `unittests.yml` uses extras that omit the MPMC stack. See [MPMC compatibility](mpmc-compatibility.md) for the version-support policy.
 
 ## Related Docs
 

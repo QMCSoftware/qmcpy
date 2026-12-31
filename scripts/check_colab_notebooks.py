@@ -26,7 +26,7 @@ DEFAULT_MANIFEST = Path(__file__).with_name("colab_notebooks_manifest.json")
 CORE_BOOTSTRAP_FRAGMENT = "import google.colab"
 BOOTSTRAP_CELL_MARKER = "# @title Execute this cell to install dependencies"
 REPO_QMCPY_INSTALL_FRAGMENTS = (
-    "git+https://github.com/QMCSoftware/QMCSoftware",
+    "git+https://github.com/QMCSoftware/qmcpy",
     "pip install -q -e",
     "pip install -e",
 )
