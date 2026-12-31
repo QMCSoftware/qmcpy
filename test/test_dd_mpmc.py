@@ -161,6 +161,29 @@ class TestDiscreteDistributionMPMC(unittest.TestCase):
         self.assertFalse(np.array_equal(samples[0], samples[1]))
         self.assertEqual(m.spawn()[0].replications, 3)
 
+    @patch("qmcpy.discrete_distribution.mpmc.mpmc.urlopen")
+    def test_custom_weights(self, fetch):
+        m = MPMC(seed=7, loss_fn="L2star_weighted", weights=[1, 0.01])
+        with patch.object(m, "_train", return_value=np.zeros((1, 16, 2))) as train, \
+             patch.object(m, "_ask_train_from_scratch", side_effect=[False, True]):
+            with self.assertRaisesRegex(RuntimeError, "training declined"):
+                m.gen_samples(16)
+            m.gen_samples(16)
+        fetch.assert_not_called()
+        train.assert_called_once()
+        np.testing.assert_allclose(train.call_args.args[0].weights.cpu(), [1, 0.01])
+
+    def test_weighted_sources(self):
+        for weights, options in (([1] * 4, {}), ([0.01, 1], {"pretrained_base_url": "https://example.org"})):
+            with self.subTest(weights=weights):
+                m = MPMC(dimension=len(weights), seed=7, loss_fn="L2star_weighted", weights=weights, **options)
+                points = np.arange(16 * m.d).reshape(1, 16, m.d) / (16 * m.d)
+                response = BytesIO()
+                np.save(response, points)
+                response.seek(0)
+                with patch("qmcpy.discrete_distribution.mpmc.mpmc.urlopen", return_value=response):
+                    np.testing.assert_array_equal(m._try_load_pretrained(16), points)
+
     def test_gen_samples_validation(self):
         m = MPMC(dimension=2, randomize="false", use_pretrained=False)
         with self.assertRaises(ParameterError):
@@ -220,6 +243,7 @@ class TestDiscreteDistributionMPMC(unittest.TestCase):
                 randomize="false",
                 use_pretrained=True,
                 pretrained_local_dir=tmp_dir,
+                loss_fn="L2star_weighted", weights=[1, 0.01],
             )
             path = f"{tmp_dir}/{m._pretrained_filename(6)}"
             np.save(path, pts)

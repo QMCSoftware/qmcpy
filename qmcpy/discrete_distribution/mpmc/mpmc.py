@@ -20,6 +20,7 @@ from .utils import (
 from .models import *
 
 
+_LDDATA_URL = 'https://raw.githubusercontent.com/QMCSoftware/LDData/main/pregenerated_pointsets/mpmc'
 _DISCREPANCY = {
     'L2star': L2star, 'L2ctr': L2ctr, 'L2ext': L2ext, 'L2per': L2per, 'L2sym': L2sym, 'L2mix': L2mix,
     'L2star_weighted': L2star_weighted, 'L2ctr_weighted': L2ctr_weighted, 'L2ext_weighted': L2ext_weighted,
@@ -91,7 +92,7 @@ class MPMC(AbstractLDDiscreteDistribution):
         weights: Union[None, list, np.ndarray, torch.Tensor] = None,
         use_pretrained: bool = True,
         pretrained_local_dir: Union[None, str] = None,
-        pretrained_base_url: str = 'https://raw.githubusercontent.com/QMCSoftware/LDData/main/pregenerated_pointsets/mpmc',
+        pretrained_base_url: str = _LDDATA_URL,
         prompt_on_missing: bool = True,
     ) -> None:
         """Initialize an MPMC discrete distribution.
@@ -127,6 +128,8 @@ class MPMC(AbstractLDDiscreteDistribution):
                 discrepancy (or supplying them switches `loss_fn` to its
                 weighted variant automatically).
             use_pretrained (bool): Load a pretrained point set when available.
+                LDData uses unit weights. For other weights, provide a matching
+                file or URL, or train from scratch.
             pretrained_local_dir (Union[None, str]): Optional directory to
                 search for `.npy` point sets before downloading.
             pretrained_base_url (str): Base URL for pretrained point sets.
@@ -161,7 +164,7 @@ class MPMC(AbstractLDDiscreteDistribution):
         self.pretrained_base_url = str(pretrained_base_url).rstrip('/')
         self.prompt_on_missing = bool(prompt_on_missing)
         self._pretrained_n_values = {16, 32, 64, 128, 256, 512, 1024}
-        self._pretrained_d_values = {2, 3, 5, 8, 10}
+        self._pretrained_d_values = {2, 3, 4, 5, 8, 10}
 
         self.torch_device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
@@ -270,6 +273,9 @@ class MPMC(AbstractLDDiscreteDistribution):
             local_path = os.path.join(self.pretrained_local_dir, fname)
             if os.path.isfile(local_path):
                 return np.load(local_path)
+
+        if self.pretrained_base_url == _LDDATA_URL and self.weights is not None and torch.any(self.weights != 1):
+            raise FileNotFoundError("LDData has no point set for these weights.")
 
         url = f"{self.pretrained_base_url}/{fname}"
         with urlopen(url, timeout=10) as resp:
