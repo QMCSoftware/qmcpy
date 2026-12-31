@@ -456,7 +456,7 @@ class Lattice(AbstractLDDiscreteDistribution):
         coord_weights = coord_weights[:self.d]
 
         k_tilde = lambda x: np.prod(1 + coord_weights * kernel(x), axis=-1)
-        
+
         # generate the vdc points without any random shift
         r_x = np.uint64(self.gen_vec.shape[0])
         m = (int(n_max) - 1).bit_length()

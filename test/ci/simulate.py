@@ -76,8 +76,8 @@ gh() {
             ("push", "ci_choi", [], "linux"),
             ("push", "topic", [], "linux"),
             ("push", "ci_choi", None, "linux"),
-            ("push", "develop", [pr], "skip"),
-            ("push", "master", [pr], "skip"),
+            ("push", "develop", [dict(pr, baseRefName="master")], "full"),
+            ("push", "master", [pr], "full"),
             ("push", "v2.5", [pr], "linux"),
             ("pull_request", "develop", [pr], "full"),
             ("pull_request", "master", [pr], "full"),
@@ -110,6 +110,9 @@ gh() {
         """Archive reports and upload each once, with unit coverage shown separately."""
         job = ALL["tests"]
         for matrix in [job, *UNIT.values()]:
+            health = step(matrix, "Check unit coverage and pass rate")
+            self.assertEqual(health["run"].split()[:2], ["make", "check_test_health"])
+            self.assertIn("!cancelled()", health["if"])
             (save,) = [s for s in matrix["steps"] if s.get("uses", "").startswith("actions/upload-artifact@")]
             folder = "**" if matrix is job else "unit"
             self.assertEqual(save["with"]["path"], f"artifacts/coverage/{folder}/coverage.json")

@@ -551,27 +551,13 @@ Doctest and notebook targets can append data within each suite.
 
 **Windows LaTeX setup or EPS export fails**
 
-All Tests reuses the MiKTeX cache across unrelated workflow edits. Windows
-setup waits 20 seconds before the second attempt and 40 before the third.
-If a download still times out, rerun the failed job.
+All Tests reuses the MiKTeX cache across unrelated workflow edits. Windows setup waits 20 seconds before the second attempt and 40 before the third. If a download still times out, rerun the failed job.
 
-Check the `Cache MiKTeX` and `Install minimal LaTeX` logs in All Tests. A usable
-cache needs the data directory, `latex`, `kpsewhich`, `miktex` and `initexmf`.
-If any is missing, setup reinstalls MiKTeX. Otherwise, setup points MiKTeX at
-the restored directories for package repairs and EPS export. A complete
-cache skips database refreshes. If a file is missing, setup logs its package,
-attempts a repair and checks again. For example, `dvips.exe` needs the separate
-`tex.pro` header from the `dvips` package. The next step tests a small Matplotlib
-EPS export with LaTeX enabled. To reproduce the Argonne export locally, run
-`python -m pytest -q tb_Argonne_2023_Talk_Figures.py` from `test/booktests/`.
+Check the `Cache MiKTeX` and `Install minimal LaTeX` logs in All Tests. A usable cache needs the data directory, `latex`, `kpsewhich`, `miktex` and `initexmf`. If any is missing, setup reinstalls MiKTeX. Otherwise, setup points MiKTeX at the restored directories for package repairs and EPS export. A complete cache skips database refreshes. If a file is missing, setup logs its package, attempts a repair and checks again. For example, `dvips.exe` needs the separate `tex.pro` header from the `dvips` package. The next step tests a small Matplotlib EPS export with LaTeX enabled. To reproduce the Argonne export locally, run `python -m pytest -q tb_Argonne_2023_Talk_Figures.py` from `test/booktests/`.
 
 **Floating-point errors in `matmul` with Apple Accelerate**
 
-In a local Python 3.9 run with NumPy 2.0.2, 12 core tests failed with
-Apple Accelerate and passed with OpenBLAS. [NumPy 2.3.1](https://numpy.org/doc/stable/release/2.3.1-notes.html)
-fixed a related warning and requires Python 3.11 or later.
-To try OpenBLAS for one run in an active Apple Silicon Python 3.9 `test_core`
-environment, use the macOS 11 wheel from a temporary directory.
+In a local Python 3.9 run with NumPy 2.0.2, 12 core tests failed with Apple Accelerate and passed with OpenBLAS. [NumPy 2.3.1](https://numpy.org/doc/stable/release/2.3.1-notes.html) fixed a related warning and requires Python 3.11 or later. To try OpenBLAS for one run in an active Apple Silicon Python 3.9 `test_core` environment, use the macOS 11 wheel from a temporary directory.
 
 ```bash
 numpy_dir=$(mktemp -d) &&

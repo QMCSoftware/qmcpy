@@ -214,6 +214,11 @@ jobs:
         id: unit
         run: make unittests PYTEST_EXTRA_ARGS=--durations=20
 
+      - &check_health
+        name: Check unit coverage and pass rate
+        if: ${{ !cancelled() && steps.unit.outcome != 'skipped' }}
+        run: make check_test_health TEST_PROFILE=${{ github.job == 'tests' && 'standard' || 'core' }}
+
       - &save_coverage
         name: Save unit coverage
         if: ${{ !cancelled() && steps.unit.outcome != 'skipped' }}
@@ -281,6 +286,7 @@ jobs:
       - name: Run core unit tests
         id: unit
         run: make unittests_core PYTEST_EXTRA_ARGS=--durations=20
+      - *check_health
       - *save_coverage
 
   prerelease-tests:
@@ -315,6 +321,7 @@ jobs:
         id: unit
         if: steps.install.outcome == 'success'
         run: make unittests_core
+      - *check_health
       - *save_coverage
 
       - name: Report pre-release ecosystem not ready

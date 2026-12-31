@@ -69,8 +69,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.base_ref }}
         run: |
-          # Keep push coverage unless a mergeable PR covers this exact branch tip.
-          if [[ "$EVENT_NAME" == push && "$GITHUB_REF_TYPE" == branch ]] &&
+          # Only feature pushes can reuse a PR run. Release branches need their own reports.
+          if [[ "$EVENT_NAME" == push && "$GITHUB_REF_TYPE" == branch &&
+                "$REF_NAME" != develop && "$REF_NAME" != master ]] &&
              gh pr list --repo "$GITHUB_REPOSITORY" --head "$REF_NAME" --json headRefOid,baseRefName,isCrossRepository,mergeable \
                --jq '.[] | select(.isCrossRepository == false and .mergeable == "MERGEABLE" and
                                   (.baseRefName == "develop" or .baseRefName == "master")) | .headRefOid' |
@@ -661,14 +662,20 @@ jobs:
 
       # --durations=20 reports the 20 slowest pytest phases (setup, call, or teardown).
       - name: Run unittests (parallel, Unix)
+        id: unit_unix
         if: runner.os != 'Windows'
         shell: bash -el {0}
         run: make unittests PYTEST_EXTRA_ARGS=--durations=20
 
       - name: Run unittests (parallel, Windows)
+        id: unit_windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: make unittests PYTEST_EXTRA_ARGS=--durations=20
+
+      - name: Check unit coverage and pass rate
+        if: ${{ !cancelled() && (steps.unit_unix.outcome != 'skipped' || steps.unit_windows.outcome != 'skipped') }}
+        run: make check_test_health
 
       - name: macOS memory after unit tests
         if: always() && runner.os == 'macOS'
