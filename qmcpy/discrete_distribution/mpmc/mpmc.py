@@ -123,15 +123,18 @@ class MPMC(AbstractLDDiscreteDistribution):
                 of the keys in `qmcpy.discrete_distribution.mpmc.utils`'s
                 discrepancy registry (e.g. `'L2star'`), optionally suffixed
                 `'_weighted'`.
-            weights (Union[None, list, np.ndarray, torch.Tensor]): Per-
-                coordinate weights, required when `loss_fn` names a weighted
-                discrepancy (or supplying them switches `loss_fn` to its
-                weighted variant automatically).
+            weights (Union[None, list, np.ndarray, torch.Tensor]): Coordinate
+                weights are required for weighted losses. Supplying weights
+                automatically selects the weighted variant.
+                Use `loss_fn='L2star_weighted'` with `weights=[1] * dimension`
+                to include one-dimensional projections in the loss.
             use_pretrained (bool): Load a pretrained point set when available.
                 LDData uses unit weights. For other weights, provide a matching
                 file or URL, or train from scratch.
             pretrained_local_dir (Union[None, str]): Optional directory to
-                search for `.npy` point sets before downloading.
+                search for `.npy` point sets before downloading. Filenames
+                omit the weights, so a local LDData copy can supply unit-weight
+                points even when you specify other weights.
             pretrained_base_url (str): Base URL for pretrained point sets.
             prompt_on_missing (bool): If `True`, prompt interactively before
                 training a new generator when no pretrained one is found.
