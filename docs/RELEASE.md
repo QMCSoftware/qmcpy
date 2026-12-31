@@ -150,7 +150,7 @@ Make a pull request from `develop` into `master` and merge it in with a merge co
 
 ## GitHub Release 
 
-The PyPI release contains barebones tools from `QMCSoftware/qmcpy/`. The GitHub release contains additional project components such as tests and demos. To create a GitHub release, navigate to [QMCPy's GitHub release page](https://github.com/QMCSoftware/QMCSoftware/releases) and click `Draft a new release`. For `Tag:Select tag`, click `Create new tag` and enter, for example, `v2.1`. The target should be the master branch. Give the release a title like `QMCPy v2.1`. Click `Generate release notes` to automatically collect PR and other release notes. 
+The PyPI release contains barebones tools from `QMCSoftware/qmcpy/`. The GitHub release contains additional project components such as tests and demos. To create a GitHub release, navigate to [QMCPy's GitHub release page](https://github.com/QMCSoftware/qmcpy/releases) and click `Draft a new release`. For `Tag:Select tag`, click `Create new tag` and enter, for example, `v2.1`. The target should be the master branch. Give the release a title like `QMCPy v2.1`. Click `Generate release notes` to automatically collect PR and other release notes.
 
 ## Cleanup 
 

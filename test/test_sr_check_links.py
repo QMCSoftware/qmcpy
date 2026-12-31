@@ -127,22 +127,23 @@ class TestCheckLinks(unittest.TestCase):
             '<h2 id="section">Target</h2>', encoding="utf-8"
         )
         (self.tmp_path / "index.html").write_text(
-            '<a href="/QMCSoftware/target/">root-relative</a>'
-            '<a href="https://qmcsoftware.github.io/QMCSoftware/target/#section">absolute</a>',
+            '<a href="/qmcpy/target/">root-relative</a>'
+            '<a href="https://qmcsoftware.org/qmcpy/target/#section">absolute</a>'
+            '<a href="https://qmcsoftware.org/blogs/">organization blog</a>',
             encoding="utf-8",
         )
 
         self.assertEqual(
             check_links.check_internal(
-                self.tmp_path, site_url="https://qmcsoftware.github.io/QMCSoftware/"
+                self.tmp_path, site_url="https://qmcsoftware.org/qmcpy/"
             ),
             [],
         )
 
     def test_external_check_skips_same_site_urls(self):
         (self.tmp_path / "page.html").write_text(
-            '<a href="https://qmcsoftware.github.io/QMCSoftware/target/">same</a>'
-            '<a href="https://example.test/target/">external</a>',
+            '<a href="https://qmcsoftware.org/qmcpy/target/">same</a>'
+            '<a href="https://qmcsoftware.org/blogs/">external</a>',
             encoding="utf-8",
         )
 
@@ -150,13 +151,13 @@ class TestCheckLinks(unittest.TestCase):
             broken, warnings = check_links.check_external(
                 self.tmp_path,
                 workers=1,
-                site_url="https://qmcsoftware.github.io/QMCSoftware/",
+                site_url="https://qmcsoftware.org/qmcpy/",
             )
 
         self.assertEqual(broken, [])
         self.assertEqual(warnings, [])
         self.assertEqual(check_one.call_count, 1)
-        self.assertEqual(check_one.call_args.args[0], "https://example.test/target/")
+        self.assertEqual(check_one.call_args.args[0], "https://qmcsoftware.org/blogs/")
 
     def test_external_warnings_do_not_make_main_fail(self):
         self._patch(sys, "argv", ["check_links.py", str(self.tmp_path), "--external"])

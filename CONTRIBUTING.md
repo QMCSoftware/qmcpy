@@ -42,7 +42,7 @@ Runnable examples remain in this repository. For every article backed by a noteb
 
 1. Keep the executable notebook under `demos/` as the reproducible source and link the article to that exact repository path. Moving the article prose to the website is not a reason to delete its notebook.
 2. Edit and execute the notebook in the QMCPy development environment, from its containing directory when it uses relative imports or helper files.
-3. Add or update the matching `test/booktests/tb_*.py` test and run that focused test before updating the website article. See [`test/booktests/README.md`](https://github.com/QMCSoftware/QMCSoftware/blob/develop/test/booktests/README.md) for commands.
+3. Add or update the matching `test/booktests/tb_*.py` test and run that focused test before updating the website article. See [`test/booktests/README.md`](https://github.com/QMCSoftware/qmcpy/blob/develop/test/booktests/README.md) for commands.
 4. Update the website article separately, then verify that its source-notebook link still resolves.
 5. If the article had a page on this repository's MkDocs site, do not just delete it: add a `redirect_maps` entry for its old path under the `redirects` plugin in `mkdocs.yml`, then confirm with `make check_removed_urls`.
 
@@ -52,8 +52,8 @@ Runnable examples remain in this repository. For every article backed by a noteb
 In a git enabled terminal (e.g. [bash](https://gitforwindows.org/) for Windows) with [miniconda](https://docs.conda.io/en/latest/miniconda.html) installed and C compilers enabled (Windows users may need to install [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)), run
 
 ~~~bash
-git clone https://github.com/QMCSoftware/QMCSoftware.git
-cd QMCSoftware
+git clone https://github.com/QMCSoftware/qmcpy.git
+cd qmcpy
 git checkout develop
 conda create --name qmcpy python=3.13
 conda activate qmcpy
@@ -114,8 +114,8 @@ CI measures the lower tier rather than assuming it: `unittests.yml`'s `core-test
 
 For a typical course setup, you can do:
 ```bash
-git clone https://github.com/QMCSoftware/QMCSoftware.git
-cd QMCSoftware
+git clone https://github.com/QMCSoftware/qmcpy.git
+cd qmcpy
 pip install -e ".[class]"
 ```
 
@@ -128,7 +128,7 @@ pip install -e ".[class,dev]"
 
 ### For Main Repository Collaborators
 
-Branch directly from `develop` inside the `QMCSoftware/` repository. This allows other team members to easily review your work by checking out your branch with
+Branch directly from `develop` inside the `QMCSoftware/qmcpy` repository. This allows other team members to easily review your work by checking out your branch with
 
 ```bash
 git fetch origin
@@ -137,11 +137,11 @@ git checkout <branch-name>
 
 ### For External Contributors (Forks)
 
-Fork the repository to your personal account and create your branch there. Main repository collaborators can review or test your forked branch without having to clone your repo. For example, say a main repository collaborator wants to check out the `develop` branch on the `git@github.com:MyGitHubUsername/QMCSoftware.git` fork. The main repository contributor may call this remote fork the `MyGitHubUsername-fork` and call the branch name `MyGitHubUsername-develop` within our repo to avoid conflict with the origin `develop` branch. The following commands accomplish this.
+Fork the repository to your personal account and create your branch there. Main repository collaborators can review or test your forked branch without having to clone your repo. For example, say a main repository collaborator wants to check out the `develop` branch on the `git@github.com:MyGitHubUsername/qmcpy.git` fork. The main repository contributor may call this remote fork the `MyGitHubUsername-fork` and call the branch name `MyGitHubUsername-develop` within our repo to avoid conflict with the origin `develop` branch. The following commands accomplish this.
 
 ```bash
 # Add the fork as a remote source
-git remote add MyGitHubUsername-fork git@github.com:MyGitHubUsername/QMCSoftware.git
+git remote add MyGitHubUsername-fork git@github.com:MyGitHubUsername/qmcpy.git
 
 # Download the fork's branch data
 git fetch MyGitHubUsername-fork
@@ -150,7 +150,7 @@ git fetch MyGitHubUsername-fork
 git checkout -b MyGitHubUsername-develop MyGitHubUsername-fork/develop
 ```
 
-When new changes are pushed to the `develop` branch on the fork `git@github.com:MyGitHubUsername/QMCSoftware.git`, the main repo collaborator may then run
+When new changes are pushed to the `develop` branch on the fork `git@github.com:MyGitHubUsername/qmcpy.git`, the main repo collaborator may then run
 
 ```bash
 # 1. Switch to the local branch tracking your fork
