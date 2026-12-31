@@ -503,7 +503,7 @@ This policy ensures that coverage metrics remain **meaningful, reproducible, and
 ### Key Syntax & Configuration
 
 #### 1. Coverage files
-Under `artifacts/coverage/`, each suite writes its own `coverage.json` in `unit/`, `doctests/<suite>/` or `booktests/` (Windows pytest only).
+CI saves `coverage.json` under `artifacts/coverage/unit/` and `artifacts/coverage/doctests/<suite>/`. Notebook tests run in separate Jupyter kernels.
 
 #### 2. Makefile Test Targets (Coverage Append Mode)
 Doctest and notebook targets can append data within each suite.
@@ -515,7 +515,7 @@ Doctest and notebook targets can append data within each suite.
 **Notebook test targets:**
 - `booktests_no_docker` – uses `coverage run --append`
 - `booktests_parallel_no_docker` – Parsl runner internally uses `coverage run --append`
-- `booktests_parallel_pytest` – uses `--cov-append`
+- `booktests_parallel_pytest` – uses `--cov-append` locally and `--no-cov` in Windows CI
 
 **Key flags:**
 - `--cov qmcpy/` – Target package for coverage measurement

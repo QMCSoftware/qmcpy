@@ -578,11 +578,11 @@ booktests_parallel_pytest: check_booktests generate_booktests clean_local_only_f
 	cd test/booktests/ && \
 	PYTHONWARNINGS="ignore::UserWarning,ignore::DeprecationWarning,ignore::FutureWarning,ignore::ImportWarning" \
 	COVERAGE_FILE=../../$(BOOKTEST_COV_DIR)/.coverage \
-	$(PYTHON) -W ignore -m pytest $(PYTEST_XDIST) $(PYTEST) -v tb_*.py \
+	$(PYTHON) -W ignore -m pytest $(PYTEST_XDIST) -v tb_*.py \
 		--cov=qmcpy \
 		--cov-append \
 		--cov-report=term \
-		--cov-report=json:../../$(BOOKTEST_COV_DIR)/coverage.json && \
+		--cov-report=json:../../$(BOOKTEST_COV_DIR)/coverage.json $(PYTEST) && \
 	cd ../..
 
 ##########################################################

@@ -108,6 +108,12 @@ gh() {
 
     def test_coverage(self):
         """Archive reports and upload each once, with unit coverage shown separately."""
+        rows = (ROOT / "README.md").read_text(encoding="utf-8").splitlines()
+        for branch in ("master", "develop"):
+            row = next((line for line in rows if line.startswith(f"| `{branch}` |")), "")
+            badge = f"https://codecov.io/gh/QMCSoftware/qmcpy/branch/{branch}/graph/badge.svg"
+            self.assertIn(f"({badge})](https://app.codecov.io/github/QMCSoftware/qmcpy/tree/{branch})", row)
+
         job = ALL["tests"]
         for matrix in [job, *UNIT.values()]:
             health = step(matrix, "Check unit coverage and pass rate")
@@ -121,13 +127,14 @@ gh() {
         self.assertTrue(upload["continue-on-error"] and inputs["disable_search"] and inputs["fail_ci_if_error"])
         self.assertEqual(inputs["files"], "${{ steps.coverage.outputs.files }}")
         self.assertEqual(inputs["slug"], "${{ github.repository }}")
+        self.assertIn("--no-cov", step(job, "Run booktests (pytest, Windows)")["run"])
 
         command = (sys.executable, "-c", step(job, "Collect coverage reports")["run"])
         summary = self.work / "summary"
         env = dict(GITHUB_STEP_SUMMARY=str(summary), GITHUB_SHA="7" * 40, RUN_BOOKTESTS="true",
                    REPORT_SHA="6" * 40, GITHUB_REPOSITORY="QMCSoftware/qmcpy")
         base = ["unit"] + ["doctests/" + s for s in "minimal mpmc torch gpytorch botorch pymc".split()]
-        extra = {"macOS": [], "Linux": ["doctests/umbridge"], "Windows": ["booktests"]}
+        extra = {"macOS": [], "Linux": ["doctests/umbridge"], "Windows": []}
         (self.work / "coverage.json").write_text("{}")  # Ignore unrelated reports.
         for runner, optional in extra.items():
             files = [f"artifacts/coverage/{s}/coverage.json" for s in base + optional]
@@ -142,7 +149,7 @@ gh() {
                 (self.work / files[-1]).unlink()
         for value in ("82.00%", env["GITHUB_SHA"], "QMCSoftware/qmcpy/commit/" + env["REPORT_SHA"]):
             self.assertEqual(summary.read_text().count(value), len(extra))
-        for runner, missing in (("Windows", "booktests"), ("Linux", "unit")):
+        for runner, missing in (("Windows", "doctests/pymc"), ("Linux", "unit")):
             name = f"artifacts/coverage/{missing}/coverage.json"
             (self.work / name).unlink(missing_ok=True)
             self.assertIn(name, self._run(*command, RUNNER_OS=runner, status=1, **env))

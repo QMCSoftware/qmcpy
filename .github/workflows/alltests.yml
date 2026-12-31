@@ -718,7 +718,8 @@ jobs:
         shell: pwsh
         run: |
           # Bound concurrent kernels and redistribute queued tests when a worker finishes.
-          make booktests_parallel_pytest PYTEST_XDIST="-n 3 --dist=worksteal" PYTEST="-m 'not slow' --durations=20"
+          # pytest-cov cannot see QMCPy calls in the notebook kernels.
+          make booktests_parallel_pytest PYTEST_XDIST="-n 3 --dist=worksteal" PYTEST="-m 'not slow' --durations=20 --no-cov"
 
       - name: macOS memory after notebook tests
         if: always() && runner.os == 'macOS' && env.RUN_BOOKTESTS == 'true'
@@ -749,8 +750,6 @@ jobs:
           suites = "minimal mpmc torch gpytorch botorch pymc".split()
           reports = [root / "unit/coverage.json"] + [root / f"doctests/{s}/coverage.json" for s in suites]
           reports.extend(root.glob("doctests/umbridge/coverage.json"))
-          if env["RUNNER_OS"] == "Windows" and env["RUN_BOOKTESTS"] == "true":
-              reports.append(root / "booktests/coverage.json")
           for report in reports:
               if not report.is_file() or not report.stat().st_size:
                   raise SystemExit(f"Missing or empty coverage report: {report}")

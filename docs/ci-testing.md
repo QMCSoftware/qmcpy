@@ -6,7 +6,7 @@ This page summarizes QMCPy's current GitHub Actions CI layout.
 
 The README shows Unit Tests and All Tests for pushes to `master` and `develop`. Each [badge URL](https://docs.github.com/en/actions/how-tos/monitor-workflows/add-a-status-badge) selects a branch and event, for example `?branch=master&event=push`. The Docs badge tracks [`master`](https://github.com/QMCSoftware/qmcpy/actions/workflows/docs.yml?query=branch%3Amaster). Viewing the README on a feature branch leaves these selections unchanged.
 
-For a specific change, open the pull request’s **Checks** tab or filter [Actions](https://github.com/QMCSoftware/qmcpy/actions) by branch. The coverage links open Codecov’s branch history. [Verify the commit and unit report](#verify-coverage) before quoting a percentage.
+For a specific change, open the pull request’s **Checks** tab or filter [Actions](https://github.com/QMCSoftware/qmcpy/actions) by branch. Each coverage badge shows Codecov’s last reported percentage for that branch across suites. Click it to check the commit. For releases, [verify the Linux unit report](#verify-coverage).
 
 ## Workflows
 
@@ -33,7 +33,7 @@ There is no nightly CI schedule.
 - The full, core and pre-release Unit Tests jobs can run in parallel as runners become available. They use `actions/setup-python`. All Tests uses it on Windows and Conda on Unix.
 - All Tests caches dependency wheels once. Full Unit Tests uses the pip cache from `actions/setup-python`. An exact cache hit skips the separate wheel build in either workflow. Installation and testing still run. The Python 3.9 core jobs always build and verify a fresh QMCPy wheel.
 - Both workflows clean up Linux runner tools only when less than 20 GiB is free.
-- Full sweeps run notebook tests with Parsl on Unix and three pytest workers on Windows. To repeat the Windows selection, run `make booktests_parallel_pytest PYTEST_XDIST="-n 3 --dist=worksteal" PYTEST="-m 'not slow' --durations=20"`.
+- Full sweeps run notebook tests with Parsl on Unix and three pytest workers on Windows. To repeat the Windows selection, run `make booktests_parallel_pytest PYTEST_XDIST="-n 3 --dist=worksteal" PYTEST="-m 'not slow' --durations=20 --no-cov"`.
 - Notebook tests shorten the Brownian bridge, mixed distribution and qEI benchmarks in memory. The projection test uses the bundled lattice vector and smaller figures while keeping all projections.
 - The 64-dimensional arithmetic Asian call test uses the geometric call as a control variate. It checks that the sample variance falls and retains the original price tolerance.
 - `unittests.yml` is tiered: `tests` installs the full `test` extra (needing Python `3.10`+ via `pytest >= 9.0.3` and `parsl >= 2026.01.05`), `core-tests` verifies the built no-extra wheel before installing the slim `test_core` extra, and `prerelease-tests` looks ahead to the next interpreter. Test modules self-skip through `pytest.importorskip` when an optional stack is missing.
@@ -46,7 +46,7 @@ There is no nightly CI schedule.
 
 The **All Tests** summary shows unit coverage for the tested commit and links to Codecov. For PRs, GitHub tests the temporary merge commit and Codecov uses the PR head. For pushes to `develop` or `master`, both should match the pushed commit.
 
-Under **Artifacts**, select the OS, Python version and attempt. Compare `totals.percent_covered` for the same workflow and environment. Unit Tests saves `unit-coverage-*` per job. All Tests saves `unit/coverage.json` and doctest reports in `all-coverage-*`. Only Windows full sweeps add `booktests/coverage.json`.
+Under **Artifacts**, select the OS, Python version and attempt. Compare `totals.percent_covered` for the same workflow and environment. Unit Tests saves `unit-coverage-*` per job. All Tests saves `unit/coverage.json` and doctest reports in `all-coverage-*`. The Windows notebook step uses `--no-cov` because Jupyter kernels run in separate processes. Notebook failures still fail the job.
 
 Compare paths under `files` in the unit report with `git ls-files` from the repository root. In a checkout named `qmcpy`, the local path `qmcpy/qmcpy/__init__.py` appears as `qmcpy/__init__.py` in both.
 
