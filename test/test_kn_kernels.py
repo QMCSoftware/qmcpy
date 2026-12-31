@@ -3,12 +3,16 @@ from io import BytesIO
 from math import prod
 
 from qmcpy import (
+    KernelCentered,
     KernelDigShiftInvar,
     KernelDigShiftInvarAdaptiveAlpha,
     KernelDigShiftInvarCombined,
     KernelGaussian,
+    KernelMultiTask,
     KernelShiftInvar,
     KernelShiftInvarCombined,
+    KernelSquaredExponential,
+    KernelWarnock,
 )
 from qmcpy.kernel.si_dsi_kernels import AbstractSIDSIKernel
 from qmcpy.util import MethodImplementationError
@@ -20,6 +24,32 @@ import unittest
 
 
 class KernelsTest(unittest.TestCase):
+
+    def test_unit_cube_aliases(self):
+        full = ("single_integral", "double_integral")
+        remainders = ("single_integral_minus_constant", "double_integral_minus_constant")
+        diagonal = ("diagonal_integral", "diagonal_integral_minus_constant", "integral_components")
+        for cls, methods in (
+            (KernelCentered, full + remainders + diagonal),
+            (KernelShiftInvar, full + diagonal),
+            (KernelGaussian, full + remainders),
+            (KernelSquaredExponential, full + remainders),
+            (KernelWarnock, full),
+            (KernelShiftInvarCombined, full),
+            (KernelDigShiftInvar, full),
+            (KernelMultiTask, full),
+        ):
+            with self.subTest(kernel=cls):
+                for name in methods:
+                    self.assertIs(getattr(cls, name + "_unit_cube"), getattr(cls, name + "_01d"))
+        kernel = KernelMultiTask(KernelGaussian(2), num_tasks=2)
+        x = np.array([[0.25, 0.75]])
+        np.testing.assert_array_equal(kernel.single_integral_unit_cube(0, 1, x),
+                                      kernel.single_integral_01d(0, 1, x))
+        np.testing.assert_array_equal(kernel.double_integral_unit_cube(task0=0, task1=1),
+                                      kernel.double_integral_01d(0, 1))
+        self.assertRaises(TypeError, kernel.double_integral_unit_cube)
+        self.assertRaises(TypeError, kernel.single_integral_unit_cube, x=x)
 
     def test_get_per_dim_components_raises_on_abstract_base(self):
         kernel = KernelShiftInvar(d=2)

@@ -6,10 +6,17 @@ from unittest.mock import patch
 import numpy as np
 
 from qmcpy import (
+    KernelCentered,
     KernelGaussian,
     KernelMatern32,
+    KernelMixture,
     KernelShiftInvar,
     KernelSquaredExponential,
+    KernelSymmetric,
+    KernelUnanchored,
+    KernelWarnock,
+    KernelWeightedL2Star,
+    KernelWrapAround,
     Lattice,
     gram_matrix,
     squared_discrepancy,
@@ -18,6 +25,75 @@ from qmcpy.util.transforms import tf_exp, tf_exp_inv, tf_identity
 
 
 PI = Decimal("3.141592653589793238462643383279502884197169399375105820974944592307816406286209")
+
+
+class EmptyPointSetTest(unittest.TestCase):
+
+    weighted = (KernelCentered, KernelSymmetric, KernelWrapAround, KernelMixture,
+                KernelWeightedL2Star, KernelUnanchored, KernelShiftInvar)
+
+    def test_centered_empty_set(self):
+        # I = (13/12)**d, H = (5/4)**d. The one-IID ratio is I / (H - I).
+        for d, integral, ratio in ((1, 13 / 12, 13 / 2), (2, 169 / 144, 169 / 56)):
+            kernel = KernelCentered(d)
+            self.assertAlmostEqual(squared_discrepancy(None, kernel), integral)
+            self.assertEqual(squared_discrepancy(None, kernel, normalization="empty"), 1.)
+            self.assertAlmostEqual(squared_discrepancy(None, kernel, normalization="one_iid"), ratio)
+
+    def test_none_matches_empty_array_with_batches(self):
+        scales = np.array([0.75, 2.5])[:, None, None]
+        for d in (1, 2, 5, 16):
+            empty = np.empty((0, d))
+            decay = 1 / np.arange(1., d + 1)**2
+            weights = np.stack([0.125 * decay, 1e-18 * decay, decay * (np.arange(d) % 2 == 0)])
+            for cls in (*self.weighted, KernelGaussian, KernelSquaredExponential, KernelWarnock):
+                options = {}
+                if cls in self.weighted:
+                    options["weights"] = weights
+                    if cls is KernelShiftInvar:
+                        options["tfs_weights"] = (tf_identity, tf_identity)
+                elif cls is not KernelWarnock:
+                    options["lengthscales"] = np.array([[0.125], [1.], [1e12]])
+                kernel = cls(d, scale=scales, **options)
+                shape = (2, 1) if cls is KernelWarnock else (2, 3)
+                for mode in ("none", "empty", "one_iid"):
+                    with self.subTest(kernel=cls, d=d, mode=mode):
+                        expected = squared_discrepancy(empty, kernel, normalization=mode)
+                        actual = squared_discrepancy(None, kernel, normalization=mode)
+                        self.assertEqual(actual.shape, shape)
+                        self.assertTrue(np.isfinite(actual).all())
+                        np.testing.assert_array_equal(actual, expected)
+                        np.testing.assert_array_equal(
+                            squared_discrepancy(None, kernel, weights=[], normalization=mode,
+                                                memory_budget_mib=1e-6), expected)
+                        if mode == "empty":
+                            np.testing.assert_array_equal(actual, np.ones(shape))
+
+    def test_zero_weights_and_undefined_normalization(self):
+        for cls in self.weighted:
+            options = dict(tfs_weights=(tf_identity, tf_identity)) if cls is KernelShiftInvar else {}
+            for d in (1, 2, 5, 16):
+                kernel = cls(d, scale=2.5, weights=0., **options)
+                with self.subTest(kernel=cls, d=d):
+                    for x in (None, np.empty((0, d))):
+                        self.assertAlmostEqual(squared_discrepancy(x, kernel), 2.5)
+                        self.assertEqual(squared_discrepancy(x, kernel, normalization="empty"), 1.)
+                        with self.assertRaisesRegex(ValueError, "one_iid.*denominator"):
+                            squared_discrepancy(x, kernel, normalization="one_iid")
+
+    def test_none_keeps_validation(self):
+        kernel = KernelCentered(2)
+        for weights in ([1.], [0.], [np.nan], 1., [[]], np.empty(0, dtype=complex)):
+            with self.subTest(weights=weights), self.assertRaisesRegex(ValueError, "quadrature weights"):
+                squared_discrepancy(None, kernel, weights)
+        with self.assertRaisesRegex(ValueError, "normalization"):
+            squared_discrepancy(None, kernel, normalization="unknown")
+        with self.assertRaisesRegex(ValueError, "memory_budget_mib"):
+            squared_discrepancy(None, kernel, memory_budget_mib=0)
+        with self.assertRaisesRegex(TypeError, "NumPy-backed"):
+            squared_discrepancy(None, KernelMatern32(2))
+        with self.assertRaisesRegex(ValueError, "shape"):
+            squared_discrepancy([], kernel)
 
 
 class SquaredDiscrepancyTest(unittest.TestCase):
@@ -324,6 +400,8 @@ class SquaredDiscrepancyTest(unittest.TestCase):
                     with patch.object(kernel, method, return_value=invalid):
                         with self.assertRaisesRegex(ValueError, "denominator"):
                             squared_discrepancy([[0.0]], kernel, normalization=mode)
+                        with self.assertRaisesRegex(ValueError, "denominator"):
+                            squared_discrepancy(None, kernel, normalization=mode)
 
     def test_negative_roundoff_is_returned(self):
         kernel = KernelShiftInvar(d=1, scale=2.5)

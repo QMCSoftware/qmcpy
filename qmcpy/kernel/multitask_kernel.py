@@ -583,6 +583,9 @@ class KernelMultiTask(AbstractKernel):
         kint_x = self.base_kernel.double_integral_01d()
         return self._parsed__call__(task0, task1, kint_x)
 
+    single_integral_unit_cube = single_integral_01d
+    double_integral_unit_cube = double_integral_01d
+
 
 class KernelMultiTaskDerivs(KernelMultiTask):
     """`KernelMultiTask` specialized for taking derivatives across tasks.

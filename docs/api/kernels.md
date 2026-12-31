@@ -109,8 +109,23 @@ The full entry rounds to $2.5$, so subtracting the scale gives zero. The tuple k
 
 ## Unit-cube integrals without sample points
 
-The suffix `_01d` means integration over the whole $d$-dimensional unit cube $[0,1]^d$.
-The six weighted product kernels above and ordinary `KernelShiftInvar` provide these methods.
+The suffixes `_unit_cube` and `_01d` both mean integration over the whole
+$d$-dimensional unit cube $[0,1]^d$. Both names call the same method.
+For example, `kernel.double_integral_unit_cube()` and `kernel.double_integral_01d()`
+give the same result. Existing code can keep using `_01d`.
+
+The six weighted product kernels support all seven names below. Other kernels
+have aliases for the integrals they already implement. Multitask integrals
+still require both task indices.
+
+| Integral | Full kernel | Remainder |
+| --- | --- | --- |
+| Single, with the first point fixed | `single_integral_unit_cube(x)` | `single_integral_minus_constant_unit_cube(x)` |
+| Double | `double_integral_unit_cube()` | `double_integral_minus_constant_unit_cube()` |
+| Expected diagonal | `diagonal_integral_unit_cube()` | `diagonal_integral_minus_constant_unit_cube()` |
+
+Use `integral_components_unit_cube()` to get $(C,I_R,H_R)$ together.
+This call and both diagonal methods also work for ordinary `KernelShiftInvar`.
 
 Let $X$ and $T$ be independent uniform points on the cube. The double integral
 $I_K=E[K(X,T)]$ uses **two independent points**. The diagonal integral
@@ -133,7 +148,7 @@ import numpy as np
 from qmcpy import KernelCentered
 
 kernel = KernelCentered(d=2)
-C, I_R, H_R = kernel.integral_components_01d()
+C, I_R, H_R = kernel.integral_components_unit_cube()
 np.testing.assert_allclose([C, I_R, H_R], [1, 25 / 144, 9 / 16])
 print((H_R - I_R) / 1000)  # 0.0003888888888888889
 
@@ -316,6 +331,28 @@ Use the full matrix for `KernelWarnock`, whose scale multiplies the product and 
 Coordinate weights $\gamma_j$ control how much each dimension contributes to the kernel. Quadrature weights $w_i$ specify how much each sample point contributes to the integral. For a nonempty set they must sum to one within floating-point tolerance. For example, `squared_discrepancy` rejects weights of 0.4 and 0.5 because they leave a constant contribution of $C(1-0.9)^2=0.01C$.
 
 With unit total weight, `KernelShiftInvar` gives $D^2=w^\top Rw$. The weighted product kernels, Gaussian and squared-exponential kernels also need the single and double integrals of $R$. Warnock uses the same calculation with $R=K$.
+
+### Empty point set
+
+Pass `None` for an empty point set. QMCPy takes the dimension from the kernel,
+so this is equivalent to passing `np.empty((0, kernel.d))`. Omit the quadrature
+weights or pass an empty vector.
+
+```python
+import numpy as np
+import qmcpy as qp
+
+kernel = qp.KernelCentered(d=2)
+raw = qp.squared_discrepancy(None, kernel)
+np.testing.assert_allclose(raw, 169 / 144)
+np.testing.assert_equal(raw, kernel.double_integral_unit_cube())
+print(qp.squared_discrepancy(None, kernel, normalization="empty"))  # 1.0
+```
+
+The raw value is the full double integral $I_K$. With `"empty"` the result is
+one. With `"one_iid"` the result is $I_K/(H_K-I_K)$. Each normalization
+requires a finite, positive denominator. For example, a constant kernel has
+$H_K=I_K$, so `"one_iid"` is undefined.
 
 The [kernel discrepancy walkthrough](../demos/kernel_discrepancy.ipynb) compares the three normalizations, the one-column lattice calculation and memory-aware blocks. It also shows where the Gaussian discrepancy can still lose precision.
 

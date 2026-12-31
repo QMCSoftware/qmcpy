@@ -154,6 +154,9 @@ class AbstractSIDSIKernel(AbstractKernelScaleLengthscales):
         """
         return self.scale[..., 0]
 
+    single_integral_unit_cube = AbstractKernelScaleLengthscales.single_integral_01d
+    double_integral_unit_cube = double_integral_01d
+
     def combine_per_dim_components_raw_m1(
         self, kparts: Union[np.ndarray, torch.Tensor], beta0: Union[np.ndarray, torch.Tensor], beta1: Union[np.ndarray, torch.Tensor], c: Union[np.ndarray, torch.Tensor], batch_params: dict, stable: bool
     ) -> tuple[Union[np.ndarray, torch.Tensor], Union[np.ndarray, torch.Tensor]]:
@@ -631,6 +634,10 @@ class KernelShiftInvar(AbstractSIDSIKernel):
         """
         scale, _, diagonal = self.integral_components_01d()
         return scale + diagonal
+
+    diagonal_integral_unit_cube = diagonal_integral_01d
+    diagonal_integral_minus_constant_unit_cube = diagonal_integral_minus_constant_01d
+    integral_components_unit_cube = integral_components_01d
 
     def kernel_minus_constant(
         self,

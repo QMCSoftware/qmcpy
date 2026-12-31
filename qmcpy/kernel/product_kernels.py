@@ -241,6 +241,14 @@ class _ProductKernel(AbstractKernelScaleLengthscales):
             self._moment_remainder(diagonal=True, batch_params=params),
         )
 
+    single_integral_unit_cube = AbstractKernelScaleLengthscales.single_integral_01d
+    double_integral_unit_cube = double_integral_01d
+    single_integral_minus_constant_unit_cube = single_integral_minus_constant_01d
+    double_integral_minus_constant_unit_cube = double_integral_minus_constant_01d
+    diagonal_integral_unit_cube = diagonal_integral_01d
+    diagonal_integral_minus_constant_unit_cube = diagonal_integral_minus_constant_01d
+    integral_components_unit_cube = integral_components_01d
+
 
 class KernelCentered(_ProductKernel):
     r"""Centered discrepancy kernel on the unit cube.
@@ -590,6 +598,9 @@ class KernelWarnock(AbstractKernel):
             Union[np.ndarray, torch.Tensor]: Full double integral for each scale.
         """
         return self._uniform_product(3)
+
+    single_integral_unit_cube = AbstractKernel.single_integral_01d
+    double_integral_unit_cube = double_integral_01d
 
     def _expected_diagonal(self):
         """Integrate the diagonal of the full kernel under the uniform target."""

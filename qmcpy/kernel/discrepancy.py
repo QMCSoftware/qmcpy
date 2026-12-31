@@ -71,7 +71,7 @@ def _pair_block_size(x, kernel, weights, memory_budget_mib):
 
 
 def squared_discrepancy(
-    x: Union[np.ndarray, Sequence[Sequence[float]]],
+    x: Optional[Union[np.ndarray, Sequence[Sequence[float]]]],
     kernel: Union[KernelShiftInvar, KernelGaussian, KernelSquaredExponential, KernelCentered, KernelWrapAround, KernelMixture, KernelSymmetric, KernelWeightedL2Star, KernelUnanchored, KernelWarnock],
     weights: Optional[Union[np.ndarray, Sequence[float]]] = None,
     *,
@@ -106,8 +106,9 @@ def squared_discrepancy(
     its terms nearly cancel.
 
     Args:
-        x (Union[np.ndarray, Sequence[Sequence[float]]]): One point set of
-            shape ``(n, d)`` in $[0,1]^d$, including ``(0, d)`` for the empty set.
+        x (Optional[Union[np.ndarray, Sequence[Sequence[float]]]]): Points of
+            shape ``(n, d)`` in $[0,1]^d$. For the empty set, pass ``None``
+            or an array of shape ``(0, d)``. The kernel supplies the dimension.
         kernel (Union[KernelShiftInvar, KernelGaussian, KernelSquaredExponential, KernelCentered, KernelWrapAround, KernelMixture, KernelSymmetric, KernelWeightedL2Star, KernelUnanchored, KernelWarnock]):
             NumPy-backed kernel with dimension ``d``. Kernel parameter batches
             are supported.
@@ -116,7 +117,8 @@ def squared_discrepancy(
             Coordinate weights $\gamma_j$ belong to the kernel and weight
             dimensions. Defaults to $1/n$ on a nonempty set. Supplied weights
             for a nonempty set must sum to one within eight float64 epsilons
-            and are used as supplied.
+            and are used as supplied. For the empty set, omit weights or pass
+            an empty one-dimensional array.
         normalization (str): ``"none"`` returns $D^2$, ``"empty"`` divides by $N_0$,
             and ``"one_iid"`` divides by the expected squared discrepancy of one
             uniform point. The latter denominator is $R(0,0)$ for `KernelShiftInvar`
@@ -144,7 +146,9 @@ def squared_discrepancy(
         MemoryError: If the budget cannot accommodate one estimated point pair.
 
     Examples:
-        >>> from qmcpy import KernelShiftInvar, Lattice, squared_discrepancy
+        >>> from qmcpy import KernelCentered, KernelShiftInvar, Lattice, squared_discrepancy
+        >>> np.isclose(squared_discrepancy(None, KernelCentered(2)), 169 / 144).item()
+        True
         >>> points = Lattice(1, seed=7)(4)
         >>> kernel = KernelShiftInvar(d=1, alpha=1, weights=0.125)
         >>> np.isclose(squared_discrepancy(points, kernel, normalization="one_iid"), 1 / 16).item()
@@ -167,7 +171,7 @@ def squared_discrepancy(
             or not isfinite(memory_budget_mib) or memory_budget_mib <= 0):
         raise ValueError("memory_budget_mib must be a finite positive number")
 
-    x = np.asarray(x)
+    x = np.empty((0, kernel.d)) if x is None else np.asarray(x)
     if x.ndim != 2 or x.shape[1] != kernel.d:
         raise ValueError(f"x must have shape (n, {kernel.d})")
     if x.dtype.kind not in "iuf" or not np.all((x >= 0) & (x <= 1)):

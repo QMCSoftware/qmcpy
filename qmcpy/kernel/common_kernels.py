@@ -180,6 +180,11 @@ class AbstractKernelGaussianSE(AbstractKernelScaleLengthscales):
         """
         return self._stable_double_integral_01d()
 
+    single_integral_unit_cube = AbstractKernelScaleLengthscales.single_integral_01d
+    double_integral_unit_cube = double_integral_01d
+    single_integral_minus_constant_unit_cube = single_integral_minus_constant_01d
+    double_integral_minus_constant_unit_cube = double_integral_minus_constant_01d
+
 
 class KernelGaussian(AbstractKernelGaussianSE):
     r"""Gaussian / Squared Exponential kernel implemented using the product of
