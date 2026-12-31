@@ -66,7 +66,11 @@ While `dev` contains the most complete set of install dependencies, a number of 
 pip install -e ".[dev]"
 ~~~
 
-The `dev` extra includes QMCPy's PyPI-hosted MPMC dependencies. MPMC additionally requires a platform-specific `pyg_lib` wheel that is not available from PyPI. After installing `dev`, let the QMCPy installer select the wheel page matching the installed PyTorch build:
+The `dev` extra includes PyTorch and PyTorch Geometric, which MPMC requires.
+For the optional `pyg_lib` accelerator, the installer tries wheels matching
+the installed PyTorch and accelerator builds, then a pinned source release.
+It warns and continues if neither installation succeeds. MPMC uses a native
+PyTorch radius graph when the compiled operator is unavailable.
 
 ~~~bash
 qmcpy-install-mpmc
@@ -76,7 +80,6 @@ For an MPMC installation without the complete development environment, use:
 
 ~~~bash
 pip install -e ".[mpmc]"
-qmcpy-install-mpmc
 ~~~
 
 The `dev` extra also includes QMCPy's `PyMCWrapper` true measure dependencies (`pymc`, `pytensor`), with no extra post-install step. For a PyMC installation without the complete development environment, use:
@@ -95,7 +98,7 @@ PyMCWrapper requires PyMC 6 and Python 3.12+. The `docs` and `dev` extras also r
 |---|---|---|---|
 | Application user | `pip install qmcpy` | QMCPy support policy | 3.9 |
 | + torch / GP features | `pip install "qmcpy[torch,gpytorch]"` | inherits the QMCPy floor | 3.9 |
-| + MPMC | `pip install "qmcpy[mpmc]"`, then `qmcpy-install-mpmc` | `torch >= 2.10.0` | 3.10 |
+| + MPMC | `pip install "qmcpy[mpmc]"` | `torch >= 2.10.0` | 3.10 |
 | + Bayesian optimization | `pip install "qmcpy[botorch]"` | `botorch >= 0.10.0` | 3.9 |
 | Course instructor (`class`) | `pip install -e ".[class]"` | `arviz >= 0.17`, `matplotlib >= 3.9.0`, `statsmodels >= 0.14.3` | 3.9 |
 | Test developer | `pip install -e ".[test]"` | `pytest >= 9.0.3`, `parsl >= 2026.01.05` | 3.10 |
