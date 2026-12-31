@@ -1,5 +1,5 @@
 {
- "repo": "QMCSoftware/QMCSoftware",
+ "repo": "QMCSoftware/qmcpy",
  "git_ref": "develop",
  "enabled": [
   "demos/DAKOTA_Genz/dakota_genz.ipynb",

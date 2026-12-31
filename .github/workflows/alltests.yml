@@ -335,12 +335,19 @@ jobs:
       - name: Validate MPMC dependencies (Unix)
         if: runner.os != 'Windows'
         shell: bash -el {0}
-        run: python -c "import torch, pyg_lib, torch_geometric; print(f'torch={torch.__version__}'); print('MPMC dependencies ready')"
+        run: python -c "import torch, torch_geometric; print(f'torch={torch.__version__}'); print('MPMC dependencies ready')"
 
       - name: Validate MPMC dependencies (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: python -c "import torch, pyg_lib, torch_geometric; print(f'torch={torch.__version__}'); print('MPMC dependencies ready')"
+        run: python -c "import torch, torch_geometric; print(f'torch={torch.__version__}'); print('MPMC dependencies ready')"
+      - name: Test both MPMC radius graph backends (Linux)
+        if: runner.os == 'Linux'
+        shell: bash -el {0}
+        env:
+          MPMC_REQUIRE_COMPILED: '1'
+        run: python -m pytest -q test/test_dd_mpmc_radius_graph.py
+
       # -----------------------------------------------------------
       # Colab readiness tests (Linux only)
       # -----------------------------------------------------------

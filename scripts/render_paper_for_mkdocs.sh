@@ -22,6 +22,7 @@ trap cleanup EXIT
 perl -0pe '
   s/^csl:.*\n//m;
   s/^# References\s*$//m;
+  s{https://qmcsoftware\.github\.io/QMCSoftware/?}{https://qmcsoftware.org/qmcpy/}g;
   s/\\autoref\{fig:points\}/The figure below/g;
   s/\\eqref\{eq:mu-uniform\}/this transformed form/g;
   s/\\autoref\{fig:stopping_crit\}/The figure below/g;

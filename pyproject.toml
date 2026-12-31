@@ -9,9 +9,9 @@ requires = ["pdm-backend","setuptools","wheel"]
 build-backend = "pdm.backend"
 
 [project.urls]
-Documentation = "https://qmcsoftware.github.io/QMCSoftware/"
-Repository = "https://github.com/QMCSoftware/QMCSoftware"
-Issues = "https://github.com/QMCSoftware/QMCSoftware/issues"
+Documentation = "https://qmcsoftware.org/qmcpy/"
+Repository = "https://github.com/QMCSoftware/qmcpy"
+Issues = "https://github.com/QMCSoftware/qmcpy/issues"
 
 [project]
 name = "qmcpy"

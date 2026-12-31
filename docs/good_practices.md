@@ -1,6 +1,6 @@
 # Good Practices for Contributors
 
-This page collects the shared contribution expectations that help QMCPy stay scientifically correct, reproducible, and reviewable. Use it together with the [contributing guide](https://qmcsoftware.github.io/QMCSoftware/CONTRIBUTING/), which covers repository workflow and local setup, plus the [AI-assisted contributions policy](ai-assisted-contributions.md), the [test targets guide](tests.md), and the [notebook test guide](booktests.md).
+This page collects the shared contribution expectations that help QMCPy stay scientifically correct, reproducible, and reviewable. Use it together with the [contributing guide](https://qmcsoftware.org/qmcpy/CONTRIBUTING/), which covers repository workflow and local setup, plus the [AI-assisted contributions policy](ai-assisted-contributions.md), the [test targets guide](tests.md), and the [notebook test guide](booktests.md).
 
 ## Start from an Issue and Keep the Scope Clear
 

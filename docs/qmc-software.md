@@ -5,13 +5,13 @@
 
 This page is intended to be a community-maintained resource for software related to quasi-Monte Carlo methods. Contributions are welcome.
 
-Please submit a pull request targeting the `develop` branch with corrections or additions to the [`qmc-software.yml`](https://github.com/QMCSoftware/QMCSoftware/blob/develop/data/qmc-software.yml) data file.
+Please submit a pull request targeting the `develop` branch with corrections or additions to the [`qmc-software.yml`](https://github.com/QMCSoftware/qmcpy/blob/develop/data/qmc-software.yml) data file.
 
 If you prefer not to use GitHub pull requests, you may instead email updates to [Fred Hickernell](mailto:hickernell@illinoistech.edu).
 
 ## Updating and previewing
 
-The table below is generated from [`data/qmc-software.yml`](https://github.com/QMCSoftware/QMCSoftware/blob/develop/data/qmc-software.yml). We have used the following abbreviations:
+The table below is generated from [`data/qmc-software.yml`](https://github.com/QMCSoftware/qmcpy/blob/develop/data/qmc-software.yml). We have used the following abbreviations:
 
 - LD: low discrepancy
 - LDS: low-discrepancy sequence
