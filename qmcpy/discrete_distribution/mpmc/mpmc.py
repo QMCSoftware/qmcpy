@@ -20,6 +20,7 @@ from .utils import (
 from .models import *
 
 
+_LDDATA_URL = 'https://raw.githubusercontent.com/QMCSoftware/LDData/main/pregenerated_pointsets/mpmc'
 _DISCREPANCY = {
     'L2star': L2star, 'L2ctr': L2ctr, 'L2ext': L2ext, 'L2per': L2per, 'L2sym': L2sym, 'L2mix': L2mix,
     'L2star_weighted': L2star_weighted, 'L2ctr_weighted': L2ctr_weighted, 'L2ext_weighted': L2ext_weighted,
@@ -27,8 +28,11 @@ _DISCREPANCY = {
 }
 
 class MPMC(AbstractLDDiscreteDistribution):
-    r"""Low-discrepancy generator trained by MPMC. Produces `nbatch` independent
-    pointsets of size `n` in $[0,1]^d$.
+    r"""Generate low-discrepancy point sets with Message Passing Monte Carlo.
+
+    For `r` batches of `n` points, samples have shape `(r, n, dimension)`.
+    Pretrained batches reuse one point set with a separate random shift
+    per batch by default. Without randomization, they are identical.
 
     Requires PyTorch and PyTorch Geometric. Install with:
 
@@ -40,6 +44,9 @@ class MPMC(AbstractLDDiscreteDistribution):
     https://pytorch.org/get-started/locally/
 
     Examples:
+        >>> MPMC(replications=3, seed=7).replications
+        3
+
         >>> mpmc = MPMC(
         ...     dimension=2,
         ...     randomize='false',
@@ -72,7 +79,7 @@ class MPMC(AbstractLDDiscreteDistribution):
         randomize: str = 'shift',
         seed: Union[None, int, np.random.SeedSequence] = None,
         dimension: int = 2,
-        replications: int = 1,
+        replications: Union[None, int] = 1,
         d_max: Union[None, int] = None,
         lr: float = 1e-3,
         nlayers: int = 3,
@@ -81,12 +88,12 @@ class MPMC(AbstractLDDiscreteDistribution):
         epochs: int = 50_000,
         start_reduce: int = 40_000,
         radius: float = 0.35,
-        nbatch: int = 1,
+        nbatch: Union[None, int] = None,
         loss_fn: str = 'L2star',
         weights: Union[None, list, np.ndarray, torch.Tensor] = None,
         use_pretrained: bool = True,
         pretrained_local_dir: Union[None, str] = None,
-        pretrained_base_url: str = 'https://github.com/QMCSoftware/LDData/tree/main/pregenerated_pointsets/mpmc',
+        pretrained_base_url: str = _LDDATA_URL,
         prompt_on_missing: bool = True,
     ) -> None:
         """Initialize an MPMC discrete distribution.
@@ -97,8 +104,8 @@ class MPMC(AbstractLDDiscreteDistribution):
             seed (Union[None, int, np.random.SeedSequence]): Seed the random
                 number generator for reproducibility.
             dimension (int): Dimension of the generated pointsets.
-            replications (int): Number of independent pointsets to
-                generate. Ignored if `nbatch` is set.
+            replications (Union[None, int]): Positive number of batches.
+                The default and `None` both retain the batch axis with size 1.
             d_max (Union[None, int]): Unused; kept for backward compatibility.
                 `self.d_max` always mirrors `dimension`.
             lr (float): Learning rate for the MPMC network optimizer.
@@ -111,24 +118,25 @@ class MPMC(AbstractLDDiscreteDistribution):
             start_reduce (int): Epoch at which learning-rate reduction
                 begins.
             radius (float): Radius parameter for the discrepancy loss.
-            nbatch (int): Number of independent pointsets to train and
-                generate (overrides `replications` when not `None`).
+            nbatch (Union[None, int]): Legacy batch count. An explicit
+                integer overrides `replications`.
             loss_fn (str): Name of the discrepancy loss to train against; one
                 of the keys in `qmcpy.discrete_distribution.mpmc.utils`'s
                 discrepancy registry (e.g. `'L2star'`), optionally suffixed
                 `'_weighted'`.
-            weights (Union[None, list, np.ndarray, torch.Tensor]): Per-
-                coordinate weights, required when `loss_fn` names a weighted
-                discrepancy (or supplying them switches `loss_fn` to its
-                weighted variant automatically).
-            use_pretrained (bool): If `True`, load a pretrained pointset
-                generator instead of training a new one, when one is
-                available for the requested `dimension`/`nbatch`.
-            pretrained_local_dir (Union[None, str]): Local directory to search for (and
-                cache) pretrained generators. Defaults to a package cache
-                directory when `None`.
-            pretrained_base_url (str): Base URL to download pretrained
-                generators from when not already cached locally.
+            weights (Union[None, list, np.ndarray, torch.Tensor]): Coordinate
+                weights are required for weighted losses. Supplying weights
+                automatically selects the weighted variant.
+                Use `loss_fn='L2star_weighted'` with `weights=[1] * dimension`
+                to include one-dimensional projections in the loss.
+            use_pretrained (bool): Load a pretrained point set when available.
+                LDData uses unit weights. For other weights, provide a matching
+                file or URL, or train from scratch.
+            pretrained_local_dir (Union[None, str]): Optional directory to
+                search for `.npy` point sets before downloading. Filenames
+                omit the weights, so a local LDData copy can supply unit-weight
+                points even when you specify other weights.
+            pretrained_base_url (str): Base URL for pretrained point sets.
             prompt_on_missing (bool): If `True`, prompt interactively before
                 training a new generator when no pretrained one is found.
         """
@@ -150,14 +158,17 @@ class MPMC(AbstractLDDiscreteDistribution):
         self.start_reduce = int(start_reduce)
         self.radius = float(radius)
         self.loss_fn = str(loss_fn)
-        self.nbatch = int(nbatch) if nbatch is not None else int(replications)
+        batches = replications if nbatch is None else nbatch
+        self.nbatch = 1 if batches is None else int(batches)
+        if self.nbatch < 1:
+            raise ParameterError("The number of MPMC batches must be positive")
         self.d_max = self.dim  # kept for compat
         self.use_pretrained = bool(use_pretrained)
         self.pretrained_local_dir = pretrained_local_dir
         self.pretrained_base_url = str(pretrained_base_url).rstrip('/')
         self.prompt_on_missing = bool(prompt_on_missing)
         self._pretrained_n_values = {16, 32, 64, 128, 256, 512, 1024}
-        self._pretrained_d_values = {2, 3, 5, 8, 10}
+        self._pretrained_d_values = {2, 3, 4, 5, 8, 10}
 
         self.torch_device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
@@ -267,6 +278,9 @@ class MPMC(AbstractLDDiscreteDistribution):
             if os.path.isfile(local_path):
                 return np.load(local_path)
 
+        if self.pretrained_base_url == _LDDATA_URL and self.weights is not None and torch.any(self.weights != 1):
+            raise FileNotFoundError("LDData has no point set for these weights.")
+
         url = f"{self.pretrained_base_url}/{fname}"
         with urlopen(url, timeout=10) as resp:
             return np.load(BytesIO(resp.read()))
@@ -286,9 +300,12 @@ class MPMC(AbstractLDDiscreteDistribution):
             return None
 
         pts = np.asarray(pts, dtype=float)
+        if pts.shape == (1, n, self.dim):
+            pts = pts[0]
         if pts.shape != (n, self.dim):
             warnings.warn(
-                f"Pre-trained file has shape {pts.shape}, expected {(n, self.dim)}; training from scratch.",
+                f"Pre-trained file has shape {pts.shape}, expected {(n, self.dim)} "
+                f"or {(1, n, self.dim)}; training from scratch.",
                 stacklevel=1,
             )
             return None

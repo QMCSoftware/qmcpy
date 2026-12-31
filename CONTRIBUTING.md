@@ -66,11 +66,7 @@ While `dev` contains the most complete set of install dependencies, a number of 
 pip install -e ".[dev]"
 ~~~
 
-The `dev` extra includes PyTorch and PyTorch Geometric, which MPMC requires.
-For the optional `pyg_lib` accelerator, the installer tries wheels matching
-the installed PyTorch and accelerator builds, then a pinned source release.
-It warns and continues if neither installation succeeds. MPMC uses a native
-PyTorch radius graph when the compiled operator is unavailable.
+The `dev` extra includes PyTorch and PyTorch Geometric, which MPMC requires. For the optional `pyg_lib` accelerator, the installer tries wheels matching the installed PyTorch and accelerator builds, then a pinned source release. It warns and continues if neither installation succeeds. MPMC uses a native PyTorch radius graph when the compiled operator is unavailable.
 
 ~~~bash
 qmcpy-install-mpmc

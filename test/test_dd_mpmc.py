@@ -1,6 +1,7 @@
 import types
 import tempfile
 import unittest
+from io import BytesIO
 from unittest.mock import patch
 
 import numpy as np
@@ -129,6 +130,59 @@ class TestDiscreteDistributionMPMC(unittest.TestCase):
         with self.assertRaises(ParameterError):
             MPMC(dimension=2, randomize="bad-mode", use_pretrained=False)
 
+    def test_replications_control_batch_count(self):
+        self.assertEqual(MPMC(seed=7).replications, 1)
+        self.assertEqual(MPMC(seed=7, replications=None).replications, 1)
+        for nbatch, expected in ((None, 16), (1, 1), (3, 3)):
+            m = MPMC(seed=7, replications=16, nbatch=nbatch)
+            self.assertEqual((m.replications, m.nbatch), (expected, expected))
+        for count in (0, -1):
+            with self.assertRaises(ParameterError):
+                MPMC(seed=7, replications=count)
+
+    def test_pretrained_shifts(self):
+        m = MPMC(seed=7, replications=3)
+        points = np.arange(32).reshape(16, 2) / 32
+        response = BytesIO()
+        np.save(response, points[None])  # LDData stores one batch.
+        response.seek(0)
+        with patch("qmcpy.discrete_distribution.mpmc.mpmc.urlopen", return_value=response) as fetch, \
+             patch.object(m, "_train", side_effect=AssertionError("Unexpected training")):
+            with self.assertWarnsRegex(UserWarning, "same pre-trained"):
+                samples = m(16)
+        self.assertEqual(
+            fetch.call_args.args[0],
+            "https://raw.githubusercontent.com/QMCSoftware/LDData/main/"
+            "pregenerated_pointsets/mpmc/mpmc_d2_n16_L2star.npy",
+        )
+        shifts = MPMC(seed=7, nbatch=3).shift
+        np.testing.assert_allclose(samples, (points + shifts[:, None, :]) % 1)
+        self.assertFalse(np.array_equal(samples[0], samples[1]))
+        self.assertEqual(m.spawn()[0].replications, 3)
+
+    @patch("qmcpy.discrete_distribution.mpmc.mpmc.urlopen")
+    def test_custom_weights(self, fetch):
+        m = MPMC(seed=7, loss_fn="L2star_weighted", weights=[1, 0.01])
+        with patch.object(m, "_train", return_value=np.zeros((1, 16, 2))) as train, \
+             patch.object(m, "_ask_train_from_scratch", side_effect=[False, True]):
+            with self.assertRaisesRegex(RuntimeError, "training declined"):
+                m.gen_samples(16)
+            m.gen_samples(16)
+        fetch.assert_not_called()
+        train.assert_called_once()
+        np.testing.assert_allclose(train.call_args.args[0].weights.cpu(), [1, 0.01])
+
+    def test_weighted_sources(self):
+        for weights, options in (([1] * 4, {}), ([0.01, 1], {"pretrained_base_url": "https://example.org"})):
+            with self.subTest(weights=weights):
+                m = MPMC(dimension=len(weights), seed=7, loss_fn="L2star_weighted", weights=weights, **options)
+                points = np.arange(16 * m.d).reshape(1, 16, m.d) / (16 * m.d)
+                response = BytesIO()
+                np.save(response, points)
+                response.seek(0)
+                with patch("qmcpy.discrete_distribution.mpmc.mpmc.urlopen", return_value=response):
+                    np.testing.assert_array_equal(m._try_load_pretrained(16), points)
+
     def test_gen_samples_validation(self):
         m = MPMC(dimension=2, randomize="false", use_pretrained=False)
         with self.assertRaises(ParameterError):
@@ -152,7 +206,7 @@ class TestDiscreteDistributionMPMC(unittest.TestCase):
         self.assertTrue(np.all((xr >= 0) & (xr < 1)))
 
     def test_try_load_pretrained_branching(self):
-        m = MPMC(dimension=2, randomize="false", use_pretrained=True, nbatch=1)
+        m = MPMC(dimension=2, randomize="false", use_pretrained=True, replications=None, seed=7)
 
         m.use_pretrained = False
         self.assertIsNone(m._try_load_pretrained(16))
@@ -171,14 +225,14 @@ class TestDiscreteDistributionMPMC(unittest.TestCase):
 
         good = np.zeros((16, 2), dtype=float)
         with patch.object(m, "_load_pretrained_array", lambda n: good):
-            loaded = m._try_load_pretrained(16)
+            loaded = m.gen_samples(16)
         self.assertEqual(loaded.shape, (1, 16, 2))
 
         m2 = MPMC(dimension=2, randomize="false", use_pretrained=True, nbatch=3)
         with patch.object(m2, "_load_pretrained_array", lambda n: good):
             with self.assertWarns(UserWarning):
                 loaded2 = m2._try_load_pretrained(16)
-        self.assertEqual(loaded2.shape, (3, 16, 2))
+        np.testing.assert_array_equal(loaded2, np.repeat(good[None], 3, axis=0))
 
     def test_load_pretrained_array_local_file(self):
         pts = np.arange(12, dtype=float).reshape(6, 2)
@@ -188,6 +242,7 @@ class TestDiscreteDistributionMPMC(unittest.TestCase):
                 randomize="false",
                 use_pretrained=True,
                 pretrained_local_dir=tmp_dir,
+                loss_fn="L2star_weighted", weights=[1, 0.01],
             )
             path = f"{tmp_dir}/{m._pretrained_filename(6)}"
             np.save(path, pts)
@@ -216,8 +271,6 @@ class TestDiscreteDistributionMPMC(unittest.TestCase):
         self.assertTrue(child.loss_fn.endswith("_weighted"))
 
     def test_train_path_without_real_training(self):
-        m = MPMC(dimension=2, randomize="false", use_pretrained=False)
-        with patch.object(m, "_try_load_pretrained", lambda n: None), \
-             patch.object(m, "_train", lambda args: np.zeros((m.nbatch, args.nsamples, m.dim), dtype=float)):
-            out = m._gen_samples(0, 5, False, warn=False)
-        self.assertEqual(out.shape, (m.nbatch, 5, m.dim))
+        m = MPMC(dimension=2, replications=16, seed=7, randomize="false", use_pretrained=False)
+        with patch.object(m, "_train", lambda args: np.zeros((args.nbatch, args.nsamples, args.dim))):
+            self.assertEqual(m(5).shape, (16, 5, 2))
