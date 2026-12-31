@@ -9,9 +9,10 @@ from scipy.integrate import quad
 from scipy.stats import qmc
 
 from qmcpy import (
-    KernelCentered, KernelMixture, KernelSymmetric, KernelUnanchored,
+    KernelCentered, KernelMixture, KernelShiftInvar, KernelSymmetric, KernelUnanchored,
     KernelWeightedL2Star, KernelWrapAround, gram_matrix, squared_discrepancy,
 )
+from qmcpy.util.transforms import tf_exp, tf_exp_inv, tf_identity, tf_square, tf_square_inv
 
 
 CASES = ((KernelWrapAround, "WD"), (KernelMixture, "MD"))
@@ -157,6 +158,106 @@ class ProductComponentTest(unittest.TestCase):
                         torch.testing.assert_close(grad, ref, rtol=1e-13, atol=0)
                 with self.assertRaisesRegex(ValueError, "ordinary"):
                     kernel(a, b, beta0=[1], stable=True, return_components=True)
+
+
+class IntegralComponentsTest(unittest.TestCase):
+
+    @staticmethod
+    def _moments():
+        """Coordinate averages of q(X,T) and q(X,X), with alpha=1 for the periodic case."""
+        one = Decimal(1)
+        pi = Decimal("3.141592653589793238462643383279502884197169399375105820974944592307816406286209")
+        return {
+            KernelCentered: (one / 12, one / 4),
+            KernelSymmetric: (one / 3, one),
+            KernelWrapAround: (one / 3, one / 2),
+            KernelMixture: (7 * one / 12, 3 * one / 4),
+            KernelWeightedL2Star: (one / 3, one / 2),
+            KernelUnanchored: (one / 12, one / 6),
+            KernelShiftInvar: (0, pi**2 / 3),
+        }
+
+    def test_centered_iid_mean(self):
+        for d, double, diagonal, mean in ((1, 1 / 12, 1 / 4, 1 / 6000), (2, 25 / 144, 9 / 16, 7 / 18000)):
+            kernel = KernelCentered(d)
+            c, i, h = kernel.integral_components_01d()
+            np.testing.assert_allclose([c, i, h, (h - i) / 1000], [1, double, diagonal, mean],
+                                       rtol=1e-15, atol=0)
+            self.assertAlmostEqual(kernel.double_integral_01d(), (13 / 12)**d)
+            self.assertAlmostEqual(kernel.diagonal_integral_01d(), (5 / 4)**d)
+
+        kernel = KernelCentered(1, scale=2.5, weights=1e-18)
+        c, i, h = kernel.integral_components_01d()
+        self.assertEqual(kernel.double_integral_01d(), c)
+        self.assertEqual(kernel.diagonal_integral_01d(), c)
+        np.testing.assert_allclose([i, h], [2.5e-18 / 12, 2.5e-18 / 4], rtol=1e-15, atol=0)
+
+    def test_batched_integrals_against_decimal(self):
+        scales = np.array([2.5, 1e-18])
+        powers = np.arange(2, 5)[:, None]
+        decay = np.arange(1., 6)**(-powers)
+        weights = np.vstack([np.zeros(5), [0., 0.5, 0., 0.125, 0.], 0.125 * decay, 1e-18 * decay])
+        with localcontext() as ctx:
+            ctx.prec = 80
+            for cls, factors in self._moments().items():
+                options = {}
+                if cls is KernelShiftInvar:
+                    options = dict(alpha=1, tfs_scale=(tf_exp_inv, tf_exp), tfs_weights=(tf_identity, tf_identity))
+                kernel = cls(5, scale=scales[:, None, None], weights=weights, **options)
+                with self.subTest(kernel=cls):
+                    c, i, h = kernel.integral_components_01d()
+                    self.assertEqual(c.shape, (2, 1))
+                    np.testing.assert_allclose(c, scales[:, None], rtol=1e-14, atol=0)
+                    for value, factor in zip((i, h), factors):
+                        self.assertEqual(value.shape, (2, len(weights)))
+                        expected = [prod(1 + Decimal.from_float(g) * factor for g in row) - 1
+                                    for row in weights]
+                        reference = [[float(Decimal.from_float(s) * v) for v in expected] for s in scales]
+                        np.testing.assert_allclose(value, reference, rtol=2e-14, atol=0)
+                    np.testing.assert_array_equal(kernel.diagonal_integral_minus_constant_01d(), h)
+                    np.testing.assert_allclose(kernel.diagonal_integral_01d(), c + h, rtol=1e-14, atol=0)
+                    if cls is KernelShiftInvar:
+                        # The existing periodic double integral has only the scale axes.
+                        np.testing.assert_array_equal(kernel.double_integral_01d(), c)
+                    else:
+                        np.testing.assert_array_equal(kernel.double_integral_minus_constant_01d(), i)
+                        np.testing.assert_array_equal(kernel.double_integral_01d(), c + i)
+
+    def test_periodic_mixed_smoothness_and_shared_weight(self):
+        # At zero, the first two periodic terms are 2*zeta(2) and 2*zeta(4).
+        kernel = KernelShiftInvar(2, alpha=[1, 2], weights=[0.125])
+        a, b = np.pi**2 / 24, np.pi**4 / 360
+        np.testing.assert_allclose(kernel.integral_components_01d(), [1, 0, a + b + a * b],
+                                   rtol=1e-14, atol=0)
+
+    def test_torch_integrals_and_gradients(self):
+        try:
+            import torch
+        except ImportError:
+            self.skipTest("Torch is unavailable")
+        scales = np.array([2.5, 1e-18])[:, None, None]
+        weights = np.array([[0., 0.], [0., 1e-18], [0.125, 0.5]])
+        for cls, factors in self._moments().items():
+            options = {}
+            if cls is KernelShiftInvar:
+                options = dict(alpha=np.ones(2), tfs_scale=(tf_exp_inv, tf_exp), tfs_weights=(tf_square_inv, tf_square))
+            with self.subTest(kernel=cls):
+                ref = cls(2, scale=scales, weights=weights, **options)
+                kernel = cls(2, scale=scales, weights=weights, torchify=True, **options)
+                c, i, h = kernel.integral_components_01d()
+                for actual, expected in zip((c, i, h), ref.integral_components_01d()):
+                    torch.testing.assert_close(actual, torch.from_numpy(expected), rtol=2e-14, atol=0)
+                torch.testing.assert_close(kernel.diagonal_integral_01d(), c + h, rtol=1e-14, atol=0)
+                torch.testing.assert_close(kernel.diagonal_integral_minus_constant_01d(), h, rtol=0, atol=0)
+                # For g_j = theta_j**2, differentiate the two-factor product explicitly.
+                for value, factor in zip((i, h), factors):
+                    ds, dw = torch.autograd.grad(value.sum(), (kernel.raw_scale, kernel.raw_lengthscales),
+                                                 retain_graph=True)
+                    np.testing.assert_allclose(ds.numpy()[..., 0], value.detach().numpy().sum(-1, keepdims=True),
+                                               rtol=2e-14, atol=0)
+                    q = float(factor)
+                    expected = scales.sum() * 2 * np.sqrt(weights) * q * (1 + q * weights[:, ::-1])
+                    np.testing.assert_allclose(dw.numpy(), expected, rtol=2e-14, atol=0)
 
 
 class ProductKernelTest(unittest.TestCase):

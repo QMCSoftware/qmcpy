@@ -107,11 +107,54 @@ np.testing.assert_array_equal(R, gram_matrix(x, kernel, component="remainder"))
 
 The full entry rounds to $2.5$, so subtracting the scale gives zero. The tuple keeps the same direct remainder as `kernel.kernel_minus_constant(x0, x1)`. The scale has singleton point axes and broadcasts over the matrix. Component returns require ordinary values with no derivatives and a single unit coefficient.
 
+## Unit-cube integrals without sample points
+
+The suffix `_01d` means integration over the whole $d$-dimensional unit cube $[0,1]^d$.
+The six weighted product kernels above and ordinary `KernelShiftInvar` provide these methods.
+
+Let $X$ and $T$ be independent uniform points on the cube. The double integral
+$I_K=E[K(X,T)]$ uses **two independent points**. The diagonal integral
+$H_K=E[K(X,X)]$ uses **the same point twice** and averages over its location.
+
+For $K=C+R$, the scale $C$ multiplies the entire product. Coordinate weights
+$\gamma_j$ control the factors in that product. Sample weights $w_i$ control
+how much each point contributes to a quadrature rule.
+
+For $n$ independent uniform points with $w_i=1/n$, the expected squared discrepancy is
+
+$$E[D^2]=\frac{H_K-I_K}{n}=\frac{H_R-I_R}{n}.$$
+
+Here $I_R=E[R(X,T)]$ and $H_R=E[R(X,X)]$. The full integrals are $I_K=C+I_R$
+and $H_K=C+H_R$. Get both remainders directly to keep small contributions
+even when the full integrals round to $C$.
+
+```python
+import numpy as np
+from qmcpy import KernelCentered
+
+kernel = KernelCentered(d=2)
+C, I_R, H_R = kernel.integral_components_01d()
+np.testing.assert_allclose([C, I_R, H_R], [1, 25 / 144, 9 / 16])
+print((H_R - I_R) / 1000)  # 0.0003888888888888889
+
+tiny = KernelCentered(d=1, scale=2.5, weights=1e-18)
+print(tiny.double_integral_01d(), tiny.diagonal_integral_01d())  # 2.5 2.5
+print(tiny.diagonal_integral_minus_constant_01d())  # 6.25e-19
+```
+
+Each remainder has the broadcast parameter batch shape. The scale can have fewer axes
+and broadcasts over both. For the periodic kernel, $I_R=0$ and the diagonal is constant.
+
+`KernelWarnock` has a multiplicative scale with $H_K=C/2^d$ and no separate additive
+constant. For `KernelGaussian` and `KernelSquaredExponential`, $H_K=C$ and $H_R=0$.
+Their integral remainders are useful for discrepancy, but $K-C$ can be indefinite.
+These three kernels keep their existing integral methods.
+
 ## `KernelCentered`
 
 ::: qmcpy.kernel.product_kernels.KernelCentered
     options:
-      inherited_members: [__init__, kernel_minus_constant, single_integral_01d, single_integral_minus_constant_01d, double_integral_01d, double_integral_minus_constant_01d]
+      inherited_members: [__init__, kernel_minus_constant, single_integral_01d, single_integral_minus_constant_01d, double_integral_01d, double_integral_minus_constant_01d, diagonal_integral_01d, diagonal_integral_minus_constant_01d, integral_components_01d]
 
 With unit scale, unit coordinate weights and equal quadrature weights, `squared_discrepancy(x, KernelCentered(d=x.shape[1]))` matches `scipy.stats.qmc.discrepancy(x, method="CD")`. The centered kernel uses the general pairwise calculation even on a lattice. Its diagonal varies with the point.
 
@@ -121,7 +164,7 @@ For `one_iid`, QMCPy subtracts the double-integral remainder from the expected d
 
 ::: qmcpy.kernel.product_kernels.KernelSymmetric
     options:
-      inherited_members: [__init__, kernel_minus_constant, single_integral_01d, single_integral_minus_constant_01d, double_integral_01d, double_integral_minus_constant_01d]
+      inherited_members: [__init__, kernel_minus_constant, single_integral_01d, single_integral_minus_constant_01d, double_integral_01d, double_integral_minus_constant_01d, diagonal_integral_01d, diagonal_integral_minus_constant_01d, integral_components_01d]
 
 The unit-weight factor above comes from the published symmetric discrepancy. The coordinate-weight extension keeps the constant one and multiplies the rest by $g$. Setting $g=0$ removes the coordinate.
 
@@ -133,7 +176,7 @@ Near opposite endpoints the full kernel can be very small. QMCPy uses $\min(x,t)
 
 ::: qmcpy.kernel.product_kernels.KernelWrapAround
     options:
-      inherited_members: [__init__, kernel_minus_constant, single_integral_01d, single_integral_minus_constant_01d, double_integral_01d, double_integral_minus_constant_01d]
+      inherited_members: [__init__, kernel_minus_constant, single_integral_01d, single_integral_minus_constant_01d, double_integral_01d, double_integral_minus_constant_01d, diagonal_integral_01d, diagonal_integral_minus_constant_01d, integral_components_01d]
 
 The single integral is constant and equals the double integral $J$. For unit total quadrature weight the two integral terms therefore combine to $-2J+J=-J$. Both integral methods return the actual positive integrals.
 
@@ -141,7 +184,7 @@ The single integral is constant and equals the double integral $J$. For unit tot
 
 ::: qmcpy.kernel.product_kernels.KernelMixture
     options:
-      inherited_members: [__init__, kernel_minus_constant, single_integral_01d, single_integral_minus_constant_01d, double_integral_01d, double_integral_minus_constant_01d]
+      inherited_members: [__init__, kernel_minus_constant, single_integral_01d, single_integral_minus_constant_01d, double_integral_01d, double_integral_minus_constant_01d, diagonal_integral_01d, diagonal_integral_minus_constant_01d, integral_components_01d]
 
 For both kernels, `weights` in the constructor sets the coordinate weights $g$, while `weights` in `squared_discrepancy` sets the quadrature weights. Both use the general pairwise calculation, including on lattices. With unit scale, unit coordinate weights and equal quadrature weights, the raw results match SciPy's `WD` and `MD` respectively.
 
@@ -161,7 +204,7 @@ For this midpoint the wrap-around results are $1/6$, $1/8$ and $1$. The mixture 
 
 ::: qmcpy.kernel.product_kernels.KernelWeightedL2Star
     options:
-      inherited_members: [__init__, kernel_minus_constant, single_integral_01d, single_integral_minus_constant_01d, double_integral_01d, double_integral_minus_constant_01d]
+      inherited_members: [__init__, kernel_minus_constant, single_integral_01d, single_integral_minus_constant_01d, double_integral_01d, double_integral_minus_constant_01d, diagonal_integral_01d, diagonal_integral_minus_constant_01d, integral_components_01d]
 
 Each factor contains a one, so the product includes contributions from subsets of the coordinates. A zero coordinate weight removes that coordinate. Use `weights` on the kernel to set these weights and `weights` on `squared_discrepancy` to weight the sample points.
 
@@ -169,7 +212,7 @@ Each factor contains a one, so the product includes contributions from subsets o
 
 ::: qmcpy.kernel.product_kernels.KernelUnanchored
     options:
-      inherited_members: [__init__, kernel_minus_constant, single_integral_01d, single_integral_minus_constant_01d, double_integral_01d, double_integral_minus_constant_01d]
+      inherited_members: [__init__, kernel_minus_constant, single_integral_01d, single_integral_minus_constant_01d, double_integral_01d, double_integral_minus_constant_01d, diagonal_integral_01d, diagonal_integral_minus_constant_01d, integral_components_01d]
 
 The legacy name refers here to the [Brownian bridge covariance](https://math.stanford.edu/~ryzhik/notes-spde-spr24.pdf#page=8) $\min(x,t)-xt$, which vanishes at both endpoints. Its integral in $t$ is $x(1-x)/2$. The [usual first-order unanchored Sobolev kernel](https://lirias.kuleuven.be/retrieve/63d43ffc-fee9-40c4-9ee4-ad050a0aa88c#page=5) has a different nonconstant term whose integral is zero.
 

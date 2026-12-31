@@ -169,10 +169,12 @@ class _ProductKernel(AbstractKernelScaleLengthscales):
         """Return each expected diagonal or double integral factor minus one."""
         raise MethodImplementationError(self, "_moment_terms")
 
-    def _moment_remainder(self, *, diagonal):
-        weights = self.lengthscales
+    def _moment_remainder(self, *, diagonal, batch_params=None):
+        if batch_params is None:
+            batch_params = self.batch_params
+        weights = batch_params["lengthscales"]
         weights = self.npt.broadcast_to(weights, (*weights.shape[:-1], self.d))
-        return self._scaled_product_remainder(self._moment_terms(weights, diagonal), self.scale[..., 0])
+        return self._scaled_product_remainder(self._moment_terms(weights, diagonal), batch_params["scale"][..., 0])
 
     def double_integral_minus_constant_01d(self) -> Union[np.ndarray, torch.Tensor]:
         """Double-integrate the remainder over the unit cube.
@@ -193,6 +195,51 @@ class _ProductKernel(AbstractKernelScaleLengthscales):
     def _expected_diagonal_remainder(self):
         """Integrate the diagonal of the remainder under the uniform target."""
         return self._moment_remainder(diagonal=True)
+
+    def diagonal_integral_minus_constant_01d(self) -> Union[np.ndarray, torch.Tensor]:
+        r"""Integrate $R(x,x)$ directly over the unit cube $[0,1]^d$.
+
+        Returns:
+            Union[np.ndarray, torch.Tensor]: Expected diagonal remainder $H_R$
+                for each parameter batch.
+        """
+        return self._expected_diagonal_remainder()
+
+    def diagonal_integral_01d(self) -> Union[np.ndarray, torch.Tensor]:
+        r"""Integrate $K(x,x)$ over the unit cube $[0,1]^d$.
+
+        Returns:
+            Union[np.ndarray, torch.Tensor]: Expected diagonal $H_K$ for each
+                parameter batch under the continuous uniform distribution.
+        """
+        return self.scale[..., 0] + self.diagonal_integral_minus_constant_01d()
+
+    def integral_components_01d(self) -> tuple[Union[np.ndarray, torch.Tensor], Union[np.ndarray, torch.Tensor], Union[np.ndarray, torch.Tensor]]:
+        r"""Return the scale and two remainder integrals without sample points.
+
+        The suffix `_01d` means integration over the full unit cube $[0,1]^d$.
+        For independent uniform $X,T$, the double integral is $I_R=E[R(X,T)]$
+        and the diagonal integral is $H_R=E[R(X,X)]$.
+
+        Returns:
+            tuple[Union[np.ndarray, torch.Tensor], Union[np.ndarray, torch.Tensor], Union[np.ndarray, torch.Tensor]]:
+                $(C,I_R,H_R)$. The scale broadcasts over the parameter batches
+                of both remainders.
+
+        Examples:
+            >>> from qmcpy import KernelCentered
+            >>> C, I_R, H_R = KernelCentered(2).integral_components_01d()
+            >>> np.allclose([C, I_R, H_R], [1, 25/144, 9/16])
+            True
+            >>> np.isclose((H_R - I_R) / 1000, 7/18000).item()
+            True
+        """
+        params = self.batch_params
+        return (
+            params["scale"][..., 0],
+            self._moment_remainder(diagonal=False, batch_params=params),
+            self._moment_remainder(diagonal=True, batch_params=params),
+        )
 
 
 class KernelCentered(_ProductKernel):

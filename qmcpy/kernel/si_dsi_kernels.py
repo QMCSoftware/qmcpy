@@ -584,6 +584,54 @@ class KernelShiftInvar(AbstractSIDSIKernel):
         else:
             self.lgamma = scipy.special.loggamma
 
+    def integral_components_01d(self) -> tuple[Union[np.ndarray, torch.Tensor], Union[np.ndarray, torch.Tensor], Union[np.ndarray, torch.Tensor]]:
+        r"""Return the scale and two remainder integrals without sample points.
+
+        The suffix `_01d` means integration over the full unit cube $[0,1]^d$.
+        The periodic terms integrate to zero, so $I_R=0$. Shift invariance
+        makes $R(x,x)$ constant, so one evaluation at the origin gives $H_R$.
+
+        Returns:
+            tuple[Union[np.ndarray, torch.Tensor], Union[np.ndarray, torch.Tensor], Union[np.ndarray, torch.Tensor]]:
+                $(C,I_R,H_R)$. The scale broadcasts over the parameter batches
+                of both remainders.
+
+        Examples:
+            >>> from qmcpy import KernelShiftInvar
+            >>> kernel = KernelShiftInvar(1, alpha=1, weights=1.)
+            >>> C, I_R, H_R = kernel.integral_components_01d()
+            >>> np.allclose([C, I_R, H_R], [1, 0, np.pi**2 / 3])
+            True
+        """
+        # Bernoulli polynomials use the coordinate dtype.
+        dtype = self.npt.get_default_dtype() if self.torchify else np.float64
+        for param in (self.raw_scale, self.raw_lengthscales, self.raw_alpha):
+            dtype = self.npt.promote_types(dtype, param.dtype)
+        origin = self.npt.zeros_like(self.raw_alpha, dtype=dtype)
+        scale, diagonal = self(origin, origin, stable=True, return_components=True)
+        # Keep the batch shape and zero gradients for both sets of parameters.
+        double = 0 * scale + 0 * self.raw_lengthscales[..., 0]
+        return scale, double, diagonal
+
+    def diagonal_integral_minus_constant_01d(self) -> Union[np.ndarray, torch.Tensor]:
+        r"""Integrate $R(x,x)$ directly over the unit cube $[0,1]^d$.
+
+        Returns:
+            Union[np.ndarray, torch.Tensor]: Constant diagonal remainder $H_R$
+                for each parameter batch.
+        """
+        return self.integral_components_01d()[2]
+
+    def diagonal_integral_01d(self) -> Union[np.ndarray, torch.Tensor]:
+        r"""Integrate $K(x,x)$ over the unit cube $[0,1]^d$.
+
+        Returns:
+            Union[np.ndarray, torch.Tensor]: Constant diagonal $H_K$ for each
+                parameter batch.
+        """
+        scale, _, diagonal = self.integral_components_01d()
+        return scale + diagonal
+
     def kernel_minus_constant(
         self,
         x0: Union[np.ndarray, torch.Tensor],
