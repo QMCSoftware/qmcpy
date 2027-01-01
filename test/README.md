@@ -445,7 +445,7 @@ make tests_no_docker        # Sequential, safe (60–120s)
 ## Coverage Report Strategy
 
 ### Overview
-Codecov combines unit, doctest and available notebook reports. For the official unit percentage and commit, see **Verify coverage** in `docs/ci-testing.md`.
+Codecov combines unit and doctest reports. For the official unit percentage and commit, see **Verify coverage** in `docs/ci-testing.md`.
 
 ### Official Coverage Metric (Unit Tests Only)
 

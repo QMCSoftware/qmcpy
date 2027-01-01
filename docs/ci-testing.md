@@ -48,6 +48,8 @@ There is no nightly CI schedule.
 
 ## Verify coverage
 
+For `develop` and release candidates, the Test Lead requires **at least 80% unit-test line coverage** in the Linux Python 3.13 **All Tests** job. Use the unrounded `totals.percent_covered` in `unit/coverage.json`. Report compatibility and combined Codecov results separately. [Exceptions require Executive Committee approval](RELEASE.md#release-decision).
+
 The **All Tests** summary shows unit coverage for the tested commit and links to Codecov. For PRs, GitHub tests the temporary merge commit and Codecov uses the PR head. For pushes to `develop` or `master`, both should match the pushed commit.
 
 Under **Artifacts**, select the OS, Python version and attempt. Compare `totals.percent_covered` for the same workflow and environment. Unit Tests saves `unit-coverage-*` per job. All Tests saves `unit/coverage.json` and doctest reports in `all-coverage-*`. The Windows notebook step uses `--no-cov` because Jupyter kernels run in separate processes. Notebook failures still fail the job.

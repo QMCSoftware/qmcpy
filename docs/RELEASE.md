@@ -120,7 +120,7 @@ conda deactivate
 
 ## Release decision
 
-Record each item in the release issue. Leave publication on hold while any item is incomplete.
+Record each item in the release issue. Hold publication until all checks pass or exceptions have documented Executive Committee approval.
 
 - [ ] Two human reviewers approved the final candidate. Unit Tests and All Tests passed on the latest release PR revision and on `develop`. Link the approvals and runs.
 - [ ] Record the TestPyPI version, hashes and clean-environment smoke-test result.
@@ -136,7 +136,8 @@ python scripts/check_release_ci.py master "$RELEASE"
 python -m pip hash dist/*
 ```
 
-- [ ] Record the merge SHA and both run links. Confirm the Linux unit coverage report belongs to that SHA. Compare the complete list of distribution filenames and hashes with TestPyPI.
+- [ ] The release lead verifies [at least 80% Linux unit coverage](ci-testing.md#verify-coverage) for the `develop` candidate and `master` merge. Link each SHA to both runs and its report.
+- [ ] Compare the complete list of distribution filenames and hashes with TestPyPI.
 
 The script checks CI metadata. The release lead verifies the approvals, artifact contents and smoke test. A badge alone cannot establish release readiness.
 

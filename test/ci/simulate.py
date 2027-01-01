@@ -109,8 +109,9 @@ gh() {
     def test_coverage(self):
         """Archive reports and upload each once, with unit coverage shown separately."""
         rows = (ROOT / "README.md").read_text(encoding="utf-8").splitlines()
+        labels = "https://raw.githubusercontent.com/QMCSoftware/qmcpy/1b2b77e7ec88238029eaa0eb927976ab1af56cc3/docs/assets"
         for branch in ("master", "develop"):
-            label = f"[![{branch}](docs/assets/branch-{branch}.svg)](https://github.com/QMCSoftware/qmcpy/tree/{branch})"
+            label = f"[![{branch}]({labels}/branch-{branch}.svg)](https://github.com/QMCSoftware/qmcpy/tree/{branch})"
             row = next((line for line in rows if line.startswith(label)), "")
             badge = f"https://codecov.io/gh/QMCSoftware/qmcpy/branch/{branch}/graph/badge.svg"
             self.assertIn(f"({badge})](https://app.codecov.io/github/QMCSoftware/qmcpy/tree/{branch})", row)
