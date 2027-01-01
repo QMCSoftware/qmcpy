@@ -1,6 +1,6 @@
 """Exercise release checks offline with GitHub Actions responses and test reports."""
 
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 from io import StringIO
 import json
 from pathlib import Path
@@ -42,6 +42,14 @@ class TestUnitHealth(TestCase):
             self.verify(profile)
         self.assertNotIn("::warning", self.output.getvalue())
         self.assertFalse(self.summary.exists())
+
+    @patch.dict("os.environ", QMCPY_MIN_UNIT_COVERAGE="80")
+    def test_coverage_floor(self):
+        for coverage in (79.99, 79.999, 80, 80.01):  # 79.999 displays as 80.00%.
+            expected = self.assertRaisesRegex(ValueError, "below 80%") if coverage < 80 else nullcontext()
+            with self.subTest(coverage=coverage), expected:
+                self.reports(coverage)
+                self.verify()
 
     def test_drops(self):
         for values, reason in ((dict(coverage=35.89), "coverage down"),

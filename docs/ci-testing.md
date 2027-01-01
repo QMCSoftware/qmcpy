@@ -48,7 +48,7 @@ There is no nightly CI schedule.
 
 ## Verify coverage
 
-For `develop` and release candidates, the Test Lead requires **at least 80% unit-test line coverage** in the Linux Python 3.13 **All Tests** job. Use the unrounded `totals.percent_covered` in `unit/coverage.json`. Report compatibility and combined Codecov results separately. [Exceptions require Executive Committee approval](RELEASE.md#release-decision).
+Only the Linux Python 3.13 **All Tests** job enforces the Test Lead’s **80% unit-test line coverage** minimum. It compares the unrounded `totals.percent_covered` in `unit/coverage.json`. [Release exceptions require Executive Committee approval](RELEASE.md#release-decision).
 
 The **All Tests** summary shows unit coverage for the tested commit and links to Codecov. For PRs, GitHub tests the temporary merge commit and Codecov uses the PR head. For pushes to `develop` or `master`, both should match the pushed commit.
 
@@ -70,7 +70,7 @@ Both workflows check pytest’s unit coverage and JUnit reports before upload. A
 
 These baselines use the lowest results per suite across runners, with coverage rounded down. Check missing dependencies, skips, test discovery and uncovered lines before revising `BASELINES` in `scripts/check_test_health.py`. Warnings are advisory. Test failures, errors and missing or invalid reports fail the check.
 
-Locally, run `make unittests && make check_test_health` for the full environment. Use `TEST_PROFILE=standard` on the check for the standard CI environment, or `make unittests_core && make check_test_health TEST_PROFILE=core` for core tests. Filtered runs can trigger spurious warnings.
+Run `make unittests && make check_test_health QMCPY_MIN_UNIT_COVERAGE=80` to reproduce the Linux check. For compatibility runs, use `make check_test_health TEST_PROFILE=standard` after standard tests or `make unittests_core && make check_test_health TEST_PROFILE=core`. Filtered runs can trigger spurious warnings.
 
 ### Check a release commit
 

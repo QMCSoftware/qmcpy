@@ -108,22 +108,24 @@ gh() {
 
     def test_coverage(self):
         """Archive reports and upload each once, with unit coverage shown separately."""
-        rows = (ROOT / "README.md").read_text(encoding="utf-8").splitlines()
+        _, master, develop = (ROOT / "README.md").read_text(encoding="utf-8").split("<br>", 2)
         labels = "https://raw.githubusercontent.com/QMCSoftware/qmcpy/1b2b77e7ec88238029eaa0eb927976ab1af56cc3/docs/assets"
-        for branch in ("master", "develop"):
-            label = f"[![{branch}]({labels}/branch-{branch}.svg)](https://github.com/QMCSoftware/qmcpy/tree/{branch})"
-            row = next((line for line in rows if line.startswith(label)), "")
+        for branch, row in (("master", master), ("develop", develop)):
+            tree = f"https://github.com/QMCSoftware/qmcpy/tree/{branch}"
+            self.assertIn(f'href="{tree}"><img src="{labels}/branch-{branch}.svg"', row)
             badge = f"https://codecov.io/gh/QMCSoftware/qmcpy/branch/{branch}/graph/badge.svg"
-            self.assertIn(f"({badge})](https://app.codecov.io/github/QMCSoftware/qmcpy/tree/{branch})", row)
+            self.assertIn(f'href="https://app.codecov.io/github/QMCSoftware/qmcpy/tree/{branch}"><img src="{badge}"', row)
             pylint = f"https://raw.githubusercontent.com/QMCSoftware/qmcpy/{branch}/docs/assets/pep8-badge.svg"
             runs = f"https://github.com/QMCSoftware/qmcpy/actions/workflows/pep8.yml?query=branch%3A{branch}+event%3Apush"
-            self.assertIn(f"({pylint})]({runs})", row)
+            self.assertIn(f'href="{runs}"><img src="{pylint}"', row)
 
         job = ALL["tests"]
+        linux_floor = "${{ runner.os == 'Linux' && matrix.python-version == '3.13' && '80' || '0' }}"
         for matrix in [job, *UNIT.values()]:
             health = step(matrix, "Check unit coverage and pass rate")
             self.assertEqual(health["run"].split()[:2], ["make", "check_test_health"])
             self.assertIn("!cancelled()", health["if"])
+            self.assertEqual(health.get("env", {}).get("QMCPY_MIN_UNIT_COVERAGE"), linux_floor if matrix is job else None)
             (save,) = [s for s in matrix["steps"] if s.get("uses", "").startswith("actions/upload-artifact@")]
             folder = "**" if matrix is job else "unit"
             self.assertEqual(save["with"]["path"], f"artifacts/coverage/{folder}/coverage.json")

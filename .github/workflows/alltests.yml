@@ -682,6 +682,8 @@ jobs:
 
       - name: Check unit coverage and pass rate
         if: ${{ !cancelled() && (steps.unit_unix.outcome != 'skipped' || steps.unit_windows.outcome != 'skipped') }}
+        env:
+          QMCPY_MIN_UNIT_COVERAGE: ${{ runner.os == 'Linux' && matrix.python-version == '3.13' && '80' || '0' }}
         run: make check_test_health
 
       - name: macOS memory after unit tests

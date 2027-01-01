@@ -13,7 +13,7 @@ BASELINES = {"all": (82, 1143), "standard": (77, 1108), "core": (73, 1055)}
 
 
 def check(directory, profile):
-    """Warn on large drops and fail on missing evidence or failed tests."""
+    """Check results and any coverage minimum, warning on large drops."""
     baseline_coverage, baseline_passed = BASELINES[profile]
     totals = json.loads((directory / "coverage.json").read_bytes())["totals"]
     coverage = float(totals["percent_covered"])
@@ -55,6 +55,9 @@ def check(directory, profile):
                 print(f"### Unit test regression\n\n{message}", file=output)
     if failed:
         raise ValueError("Unit test failures or errors reported")
+    minimum = int(os.getenv("QMCPY_MIN_UNIT_COVERAGE", "0"))
+    if coverage < minimum:
+        raise ValueError(f"Unit coverage {coverage}% is below {minimum}%")
 
 
 if __name__ == "__main__":
