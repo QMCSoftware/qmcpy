@@ -128,11 +128,13 @@ conda deactivate
 
 ## Release decision
 
-Record each item in the release issue. Hold publication until all checks pass or exceptions have documented Executive Committee approval.
+Record each item in the release issue. Exceptions require documented Executive Committee approval. All required CI jobs must still pass.
+
+For a [coverage exception](ci-testing.md#verify-coverage), record the reason and approved minimum for this release. In a reviewed PR to `develop`, set `QMCPY_MIN_UNIT_COVERAGE` in `.github/workflows/alltests.yml` to that minimum and update `linux_floor` in `test/ci/simulate.py` to match. Restart the freeze and repeat the [candidate checks](#sanity-checks). Restore 80% by PR before routine merges resume.
 
 - [ ] Two human reviewers approved the final candidate. Unit Tests and All Tests passed on the latest release PR revision and on `develop`. Link the approvals and runs.
 - [ ] Record the TestPyPI version, hashes and clean-environment smoke-test result.
-- [ ] After both checks above pass, a maintainer merges the candidate into `master` with a merge commit. The release lead then lifts the `develop` freeze and verifies the source tree and both push workflows below.
+- [ ] After both checks above pass, a maintainer merges the candidate into `master` with a merge commit. Keep `develop` frozen while the release lead verifies the source tree and both push workflows below.
 
 ```bash
 git fetch origin master
@@ -144,8 +146,9 @@ python scripts/check_release_ci.py master "$RELEASE"
 python -m pip hash dist/*
 ```
 
-- [ ] The release lead verifies [at least 80% Linux unit coverage](ci-testing.md#verify-coverage) for the `develop` candidate and `master` merge. Link each SHA to both runs and its report.
+- [ ] Verify that Linux unit coverage meets the 80% minimum or the approved temporary minimum on both `develop` and `master`. Link each SHA to both runs and its report.
 - [ ] Compare the complete list of distribution filenames and hashes with TestPyPI.
+- [ ] The release lead lifts the `develop` freeze only after all checks above pass.
 
 The script checks CI metadata. The release lead verifies the approvals, artifact contents and smoke test. A badge alone cannot establish release readiness.
 
