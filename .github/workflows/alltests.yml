@@ -69,8 +69,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.base_ref }}
         run: |
-          # Keep push coverage unless a mergeable PR covers this exact branch tip.
-          if [[ "$EVENT_NAME" == push && "$GITHUB_REF_TYPE" == branch ]] &&
+          # Only feature pushes can reuse a PR run. Release branches need their own reports.
+          if [[ "$EVENT_NAME" == push && "$GITHUB_REF_TYPE" == branch &&
+                "$REF_NAME" != develop && "$REF_NAME" != master ]] &&
              gh pr list --repo "$GITHUB_REPOSITORY" --head "$REF_NAME" --json headRefOid,baseRefName,isCrossRepository,mergeable \
                --jq '.[] | select(.isCrossRepository == false and .mergeable == "MERGEABLE" and
                                   (.baseRefName == "develop" or .baseRefName == "master")) | .headRefOid' |
@@ -168,16 +169,8 @@ jobs:
       # -----------------------------------------------------------
       # Clean old coverage files
       # -----------------------------------------------------------
-      - name: Remove old coverage data (Unix)
-        if: runner.os != 'Windows'
-        run: |
-          rm -f .coverage* coverage.json || true
-      - name: Remove old coverage data (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          Remove-Item -Path .coverage* -Force -ErrorAction SilentlyContinue -Confirm:$false
-          Remove-Item -Path coverage.json -Force -ErrorAction SilentlyContinue -Confirm:$false
+      - name: Remove old coverage data
+        run: make clean_coverage
       # -----------------------------------------------------------
       # macOS manages swap automatically.
       # -----------------------------------------------------------
@@ -676,37 +669,26 @@ jobs:
 
       # --durations=20 reports the 20 slowest pytest phases (setup, call, or teardown).
       - name: Run unittests (parallel, Unix)
+        id: unit_unix
         if: runner.os != 'Windows'
         shell: bash -el {0}
         run: make unittests PYTEST_EXTRA_ARGS=--durations=20
 
       - name: Run unittests (parallel, Windows)
+        id: unit_windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: make unittests PYTEST_EXTRA_ARGS=--durations=20
 
+      - name: Check unit coverage and pass rate
+        if: ${{ !cancelled() && (steps.unit_unix.outcome != 'skipped' || steps.unit_windows.outcome != 'skipped') }}
+        env:
+          QMCPY_MIN_UNIT_COVERAGE: ${{ runner.os == 'Linux' && matrix.python-version == '3.13' && '80' || '0' }}
+        run: make check_test_health
+
       - name: macOS memory after unit tests
         if: always() && runner.os == 'macOS'
         run: *macos_memory
-
-      # -----------------------------------------------------------
-      # Upload doctest + unittest coverage BEFORE booktests wipe artifacts/
-      # -----------------------------------------------------------
-      - name: Upload pre-booktest coverage to Codecov
-        if: always()
-        uses: codecov/codecov-action@v5
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          flags: alltests
-          fail_ci_if_error: false
-          files: >-
-            ./artifacts/coverage/unit/coverage.json,
-            ./artifacts/coverage/doctests/minimal/coverage.json,
-            ./artifacts/coverage/doctests/mpmc/coverage.json,
-            ./artifacts/coverage/doctests/torch/coverage.json,
-            ./artifacts/coverage/doctests/gpytorch/coverage.json,
-            ./artifacts/coverage/doctests/botorch/coverage.json,
-            ./artifacts/coverage/doctests/pymc/coverage.json
 
       # -----------------------------------------------------------
       # Free disk + conda cache before booktests (OS-specific)
@@ -738,7 +720,8 @@ jobs:
         shell: pwsh
         run: |
           # Bound concurrent kernels and redistribute queued tests when a worker finishes.
-          make booktests_parallel_pytest PYTEST_XDIST="-n 3 --dist=worksteal" PYTEST="-m 'not slow' --durations=20"
+          # pytest-cov cannot see QMCPy calls in the notebook kernels.
+          make booktests_parallel_pytest PYTEST_XDIST="-n 3 --dist=worksteal" PYTEST="-m 'not slow' --durations=20 --no-cov"
 
       - name: macOS memory after notebook tests
         if: always() && runner.os == 'macOS' && env.RUN_BOOKTESTS == 'true'
@@ -747,13 +730,54 @@ jobs:
       # -----------------------------------------------------------
       # Upload coverage to Codecov
       # -----------------------------------------------------------
+      - name: Save coverage reports
+        if: ${{ !cancelled() && (success() || hashFiles('artifacts/coverage/**/coverage.json') != '') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: all-coverage-${{ runner.os }}-py${{ matrix.python-version }}-${{ github.run_attempt }}
+          path: artifacts/coverage/**/coverage.json
+          if-no-files-found: error
+
+      - name: Collect coverage reports
+        id: coverage
+        shell: python
+        env:
+          REPORT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          import json
+          from os import environ as env
+          from pathlib import Path
+
+          root = Path("artifacts/coverage")
+          suites = "minimal mpmc torch gpytorch botorch pymc".split()
+          reports = [root / "unit/coverage.json"] + [root / f"doctests/{s}/coverage.json" for s in suites]
+          reports.extend(root.glob("doctests/umbridge/coverage.json"))
+          for report in reports:
+              if not report.is_file() or not report.stat().st_size:
+                  raise SystemExit(f"Missing or empty coverage report: {report}")
+          unit = json.loads(reports[0].read_bytes())["totals"]["percent_covered"]
+          sha = env["REPORT_SHA"]
+          url = f"https://app.codecov.io/gh/{env['GITHUB_REPOSITORY']}/commit/{sha}"
+          with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              print(f"Unit coverage **{unit:.2f}%** for `{env['GITHUB_SHA']}` | [Codecov `{sha}`]({url})", file=summary)
+          with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print("files=" + ",".join(p.as_posix() for p in reports), file=output)
+
       - name: Upload coverage to Codecov
-        if: always() && env.RUN_BOOKTESTS == 'true'
+        id: codecov
+        continue-on-error: true
         uses: codecov/codecov-action@v5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
+          slug: ${{ github.repository }}
           flags: alltests
-          fail_ci_if_error: false
-          files: ./artifacts/coverage/booktests/coverage.json
+          files: ${{ steps.coverage.outputs.files }}
+          disable_search: true
+          fail_ci_if_error: true
+
+      - name: Report Codecov upload failure
+        if: steps.codecov.outcome == 'failure'
+        shell: bash
+        run: echo "::warning title=Codecov upload failed::Check access to $GITHUB_REPOSITORY. See run artifacts for reports."
 
 # For success reports, see https://github.com/QMCSoftware/QMCSoftware/actions?query=is%3Asuccess+workflow%3AAll+Tests

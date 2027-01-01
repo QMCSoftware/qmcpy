@@ -55,6 +55,7 @@ figures/
 *.jpg
 *.jpeg
 *.svg
+!docs/assets/branch-*.svg
 
 # tests
 .coverage

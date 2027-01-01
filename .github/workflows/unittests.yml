@@ -12,9 +12,7 @@ on:
   workflow_dispatch:
 
 # CodeQL "Workflow does not contain permissions": restrict the GITHUB_TOKEN to
-# the minimum. These jobs only read the repo -- checkout, Python setup,
-# caching, and tests. Codecov uploads authenticate with CODECOV_TOKEN, not the
-# GITHUB_TOKEN, so no write scope is needed.
+# the minimum. Checkout, testing and artifact uploads need no write scope.
 permissions:
   contents: read
 
@@ -68,17 +66,9 @@ jobs:
       # -----------------------------------------------------------
       # Clean old coverage files
       # -----------------------------------------------------------
-      - name: Remove old coverage data (Unix)
-        if: runner.os != 'Windows'
-        run: |
-          rm -f .coverage* coverage.json || true
-
-      - name: Remove old coverage data (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          Remove-Item -Path .coverage* -Force -ErrorAction SilentlyContinue -Confirm:$false
-          Remove-Item -Path coverage.json -Force -ErrorAction SilentlyContinue -Confirm:$false
+      - &clean_coverage
+        name: Remove old coverage data
+        run: make clean_coverage
 
       - name: Add 12GB swap (Linux)
         if: runner.os == 'Linux'
@@ -221,7 +211,22 @@ jobs:
       # -----------------------------------------------------------
       # --durations=20 reports the 20 slowest pytest phases (setup, call, or teardown).
       - name: Run unit tests
+        id: unit
         run: make unittests PYTEST_EXTRA_ARGS=--durations=20
+
+      - &check_health
+        name: Check unit coverage and pass rate
+        if: ${{ !cancelled() && steps.unit.outcome != 'skipped' }}
+        run: make check_test_health TEST_PROFILE=${{ github.job == 'tests' && 'standard' || 'core' }}
+
+      - &save_coverage
+        name: Save unit coverage
+        if: ${{ !cancelled() && steps.unit.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-coverage-${{ runner.os }}-py${{ matrix.python-version }}-${{ github.run_attempt }}
+          path: artifacts/coverage/unit/coverage.json
+          if-no-files-found: error
 
   # Exercise the supported 3.9 floor without the `test` extra's Python 3.10+
   # dependencies. First verify the built wheel as a user would install it;
@@ -273,12 +278,16 @@ jobs:
       - name: Install qmcpy and minimal test dependencies
         run: python -m pip install -e ".[test_core]"
 
-      - name: Check workflow selection and Linux setup
+      - name: Check workflow selection, coverage and Linux setup
         if: runner.os == 'Linux'
-        run: make simulate_ci_scope simulate_ci_linux
+        run: make simulate_ci_scope simulate_ci_coverage simulate_ci_linux
 
+      - *clean_coverage
       - name: Run core unit tests
+        id: unit
         run: make unittests_core PYTEST_EXTRA_ARGS=--durations=20
+      - *check_health
+      - *save_coverage
 
   prerelease-tests:
     name: Core Unit Tests (Python ${{ matrix.python-version }}, pre-release)
@@ -307,9 +316,13 @@ jobs:
         continue-on-error: true
         run: pip install -e ".[test_core]"
 
+      - *clean_coverage
       - name: Run core unit tests
+        id: unit
         if: steps.install.outcome == 'success'
         run: make unittests_core
+      - *check_health
+      - *save_coverage
 
       - name: Report pre-release ecosystem not ready
         if: steps.install.outcome != 'success'

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="84" height="20" role="img" aria-label="master">
+  <rect width="84" height="20" rx="3" fill="#234e78"/>
+  <g fill="none" stroke="white" stroke-width="1.5">
+    <path d="M8 7v6c0-5 9-1 9-6"/>
+    <circle cx="8" cy="5" r="1.8"/>
+    <circle cx="8" cy="15" r="1.8"/>
+    <circle cx="17" cy="5" r="1.8"/>
+  </g>
+  <text x="51" y="14" fill="white" text-anchor="middle" font-family="Verdana, DejaVu Sans, sans-serif" font-size="11" font-weight="bold">master</text>
+</svg>

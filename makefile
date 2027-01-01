@@ -394,6 +394,7 @@ unittests: ensure_artifacts
 	@mkdir -p $(UNIT_COV_DIR)
 	@COVERAGE_FILE=$(UNIT_COV_DIR)/.coverage \
 	$(PYTHON) -m pytest $(PYTEST_XDIST) -x $(PYTEST_EXTRA_ARGS) \
+		--junitxml=$(UNIT_COV_DIR)/junit.xml \
 		--cov=qmcpy \
 		--cov-report term \
 		--cov-report json:$(UNIT_COV_DIR)/coverage.json \
@@ -408,12 +409,19 @@ unittests_core: ensure_artifacts
 	@mkdir -p $(UNIT_COV_DIR)
 	COVERAGE_FILE=$(UNIT_COV_DIR)/.coverage \
 	$(PYTHON) -m pytest $(PYTEST_XDIST) $(PYTEST_EXTRA_ARGS) \
+		--junitxml=$(UNIT_COV_DIR)/junit.xml \
 		--cov=qmcpy \
 		--cov-report term \
 		--cov-report json:$(UNIT_COV_DIR)/coverage.json \
 		--no-header -rs \
 		--ignore=test/booktests \
 		test/ -W ignore::DeprecationWarning
+
+# Use after a full unit run. Select standard or core for the smaller CI suites.
+TEST_PROFILE ?= all
+.PHONY: check_test_health
+check_test_health:
+	@$(PYTHON) scripts/check_test_health.py "$(UNIT_COV_DIR)" "$(TEST_PROFILE)"
 
 tests_no_docker_no_mpmc: doctests_no_docker_no_mpmc unittests coverage
 
@@ -570,11 +578,11 @@ booktests_parallel_pytest: check_booktests generate_booktests clean_local_only_f
 	cd test/booktests/ && \
 	PYTHONWARNINGS="ignore::UserWarning,ignore::DeprecationWarning,ignore::FutureWarning,ignore::ImportWarning" \
 	COVERAGE_FILE=../../$(BOOKTEST_COV_DIR)/.coverage \
-	$(PYTHON) -W ignore -m pytest $(PYTEST_XDIST) $(PYTEST) -v tb_*.py \
+	$(PYTHON) -W ignore -m pytest $(PYTEST_XDIST) -v tb_*.py \
 		--cov=qmcpy \
 		--cov-append \
 		--cov-report=term \
-		--cov-report=json:../../$(BOOKTEST_COV_DIR)/coverage.json && \
+		--cov-report=json:../../$(BOOKTEST_COV_DIR)/coverage.json $(PYTEST) && \
 	cd ../..
 
 ##########################################################
@@ -731,7 +739,7 @@ copydocs:  # mkdocs only looks for content in the docs/ folder, so we have to co
 	@perl -0pi -e 's!\(docs/good_practices\.md\)!\(good_practices.md\)!g' docs/AGENTS.md
 	@perl -0pi -e 's!\(docs/ai-assisted-contributions\.md\)!\(ai-assisted-contributions.md\)!g' docs/AGENTS.md
 	@perl -0pi -e 's!\(docs/RELEASE\.md\)!\(RELEASE.md\)!g' docs/AGENTS.md
-	@perl -0pi -e 's!\(docs/assets/pep8-badge\.svg\)!\(assets/pep8-badge.svg\)!g' docs/README.md
+	@perl -0pi -e 's!\(docs/assets/!\(assets/!g' docs/README.md
 	@perl -0pi -e 's!\(docs/qmc-software\.md\)!\(qmc-software.md\)!g' docs/README.md
 	@cp CONTRIBUTING.md docs/CONTRIBUTING.md
 	@# Rewrite repo-root-relative link for the copied MkDocs page.
