@@ -4,14 +4,15 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from qmcpy import CubBayesNetG, DigitalNetB2, Keister
+from qmcpy import CubBayesNetG, CustomFun, DigitalNetB2, Keister, Uniform
+from qmcpy.util import MaxSamplesWarning
 
 # `pf_gp_ci` imports torch and gpytorch at module level, so skip rather than fail
 # collection where those optional stacks are absent (as test_dd_mpmc.py does).
 pytest.importorskip("torch")
 pytest.importorskip("gpytorch")
 
-from qmcpy.stopping_criterion.pf_gp_ci import PFGPCIData
+from qmcpy.stopping_criterion.pf_gp_ci import PFGPCI, PFGPCIData, SuggesterSimple
 
 
 class _DummyDiscreteDistrib(object):
@@ -32,6 +33,10 @@ class _DummyModel(object):
 
     def state_dict(self):
         return {"n": len(self.x_t)}
+
+    def load_state_dict(self, state):
+        # Each saved GP must be paired with the observations it was fit to.
+        np.testing.assert_equal(len(self.x_t), state["n"])
 
     def predict(self, x):
         x = np.asarray(x)
@@ -119,6 +124,33 @@ class TestPFGPCIDataFast(unittest.TestCase):
 
         self.assertGreaterEqual(_DummyModel.fit_calls, 1)
         self.assertEqual(len(data.saved_gps), 2)
+
+    @patch("qmcpy.stopping_criterion.pf_gp_ci.ExactGPyTorchRegressionModel", _DummyModel)
+    def test_plot_batches(self):
+        plt = pytest.importorskip("matplotlib.pyplot")
+        # The dummy GP gives a unit error bound. Stop at equality or exhaust the budget.
+        for d, tol, counts in ((1, 1, [4]), (2, 0, [4, 8])):
+            with self.subTest(d=d):
+                f = CustomFun(Uniform(DigitalNetB2(d, seed=7)), lambda x: x[..., 0])
+                rule = PFGPCI(
+                    f, failure_threshold=0.5, failure_above_threshold=True,
+                    abs_tol=tol, n_init=4, n_batch=4, n_limit=8, n_approx=8,
+                    n_ref_approx=8, seed_ref_approx=5,
+                    batch_sampler=SuggesterSimple(DigitalNetB2(d, seed=11)),
+                    torch_optimizer_func=lambda model: None,
+                    gpytorch_marginal_log_likelihood_func=lambda likelihood, model: None,
+                )
+                if counts[-1] == rule.n_limit:
+                    with self.assertWarns(MaxSamplesWarning):
+                        _, data = rule.integrate(seed=2)
+                else:
+                    _, data = rule.integrate(seed=2)
+                fig = data.plot(meshticks=7)
+                self.addCleanup(plt.close, fig)
+                reference, estimate = fig.axes[-1].lines[:2]
+                np.testing.assert_array_equal(reference.get_ydata(), 0.5)
+                np.testing.assert_array_equal(estimate.get_xdata(), counts)
+                np.testing.assert_array_equal(estimate.get_ydata(), data.solutions)
 
     @patch("qmcpy.stopping_criterion.pf_gp_ci.ExactGPyTorchRegressionModel", _DummyModel)
     def test_get_results_dict_with_approx_reference(self):

@@ -32,8 +32,6 @@ class Suggester(object):
     locations, typically concentrated near the estimated failure boundary.
     """
 
-    pass
-
 
 class PFSampleErrorDensityAR(Suggester):
     """Suggest new samples via acceptance-rejection on the GP error density.
@@ -703,9 +701,8 @@ class PFGPCIData(Data):
                 color="b",
                 label=r"$\vert \hat{P}_n^{\text{QMC}} - P(g) \vert$",
             )
-        axtrace.set_xlim(
-            [self.n_sum[0] - self.n_batch[1] / 2, self.n_sum[-1] + self.n_batch[1] / 2]
-        )
+        pad = (self.n_batch[1] if len(self.n_batch) > 1 else self.n_batch[0]) / 2
+        axtrace.set_xlim(self.n_sum[0] - pad, self.n_sum[-1] + pad)
         # axtrace.set_xticks(self.n_sum)
         # axtrace.set_xticklabels(self.n_sum)
         axtrace.set_yscale("log", base=10)
@@ -866,8 +863,8 @@ class PFGPCIData(Data):
                 ax1j.set_ylabel(r"$2\mathrm{ERR}_n(\boldsymbol{u})$")
             row_idx += 1
             gpyt_model = ExactGPyTorchRegressionModel(
-                x_t=self.x[:i0],
-                y_t=self.y[:i0],
+                x_t=self.x[:i1],
+                y_t=self.y[:i1],
                 prior_mean=self.gpytorch_prior_mean,
                 prior_cov=self.gpytorch_prior_cov,
                 likelihood=self.gpytorch_likelihood,

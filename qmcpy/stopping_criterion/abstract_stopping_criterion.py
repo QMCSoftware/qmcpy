@@ -10,7 +10,9 @@ from .diagnostics import (  # noqa: F401
     _get_iteration_log_frame,
     _print_iteration_log,
 )
+from ..discrete_distribution import AbstractDiscreteDistribution
 from ..integrand.abstract_integrand import AbstractIntegrand
+from ..true_measure import AbstractTrueMeasure
 from ..util import (
     DistributionCompatibilityError,
     ParameterError,
@@ -33,6 +35,12 @@ class AbstractStoppingCriterion(object):
     resume/save, iteration logging, and validating the integrand/true
     measure/discrete distribution combination.
     """
+
+    # Sampling attributes supplied by concrete stopping criteria.
+    true_measure: AbstractTrueMeasure
+    discrete_distrib: AbstractDiscreteDistribution
+    n_init: Union[int, float]
+    n_limit: Union[int, float]
 
     _RESUME_FORMAT_VERSION = 1  # Increment when checkpoint format changes in a non-backwards-compatible way
     _ITERATION_LOG_VIEWS = ("all", "current", "without_resume", "stage_last")

@@ -797,6 +797,22 @@ class TestCubQMCLatticeG(unittest.TestCase):
 class TestCubQMCNetG(unittest.TestCase):
     """Unit tests for CubQMCNetG StoppingCriterion."""
 
+    def test_resume_control_variate(self):
+        measure = Uniform(DigitalNetB2(1, seed=7))
+        rule = CubQMCNetG(
+            CustomFun(measure, lambda x: 1 + 2 * x[..., 0]), n_init=256,
+            control_variates=[CustomFun(measure, lambda x: x[..., 0])],
+            control_variate_means=np.array([0.5]),
+        )
+        _, checkpoint = rule.integrate()
+        solution, resumed = rule.integrate(resume=checkpoint)
+        self.assertAlmostEqual(float(solution), 2.0)
+        self.assertEqual(resumed.n_total, checkpoint.n_total)
+        np.testing.assert_allclose(resumed.beta, [2.0])
+        checkpoint.beta = checkpoint.beta[:0]
+        with self.assertRaisesRegex(ParameterError, "beta shape"):
+            rule.integrate(resume=checkpoint)
+
     def test_raise_dist_compat_error(self):
         integrand = Keister(IIDStdUniform(dimension=2, seed=7))
         self.assertRaises(DistributionCompatibilityError, CubQMCNetG, integrand)

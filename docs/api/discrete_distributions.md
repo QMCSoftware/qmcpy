@@ -79,12 +79,7 @@ python -m pip install "qmcpy[mpmc]"
 qmcpy-install-mpmc
 ```
 
-The second command attempts to install the optional `pyg_lib` accelerator.
-MPMC uses a native PyTorch radius graph when the compiled operator is unavailable.
-See [MPMC compatibility](../mpmc-compatibility.md) for installation and neighbor
-selection details. For GPU support or platform-specific wheels, see the
-[PyTorch installation guide](https://pytorch.org/get-started/locally/) and the
-[PyTorch Geometric installation guide](https://pytorch-geometric.readthedocs.io/en/latest/install/installation.html).
+The second command attempts to install the optional `pyg_lib` accelerator. MPMC uses a native PyTorch radius graph when the compiled operator is unavailable. See [MPMC compatibility](../mpmc-compatibility.md) for installation and neighbor selection details. For GPU support or platform-specific wheels, see the [PyTorch installation guide](https://pytorch.org/get-started/locally/) and the [PyTorch Geometric installation guide](https://pytorch-geometric.readthedocs.io/en/latest/install/installation.html).
 
 ::: qmcpy.discrete_distribution.mpmc.mpmc.MPMC
 
