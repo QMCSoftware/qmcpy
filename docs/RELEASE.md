@@ -29,7 +29,11 @@ Please setup and save your PyPI and TestPyPI API keys (do not commit to a public
 
 ## Prepare the candidate
 
-Set `__version__` in `qmcpy/__init__.py` by pull request into `develop`. Choose an unused version on both indexes following the [Python versioning guide](https://packaging.python.org/en/latest/discussions/versioning/). For each PR, require passing Unit Tests and All Tests on the latest revision. Retry cancelled jobs and investigate failures. The Python prerelease job is informational.
+The release lead must announce the release date and freeze time in the release issue. **Freeze all merges into `develop` two or three working days before release.** For a Thursday release with no intervening holidays, start the freeze on Monday or Tuesday.
+
+**Before any merge into `develop` or `master`, every required job in Unit Tests and All Tests must pass on the latest PR revision.** A repository administrator must [require these checks](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/managing-a-branch-protection-rule) on both branches. Wait for queued jobs, including macOS. Retry cancellations and investigate failed or skipped jobs. The Python prerelease job is informational.
+
+Choose a [version](https://packaging.python.org/en/latest/discussions/versioning/) unused on both indexes and set `__version__` in `qmcpy/__init__.py`. Merge the version and [citation updates](#citations-and-zenodo-metadata) into `develop` by pull request before the freeze.
 
 ## Citations and Zenodo Metadata
 
@@ -49,11 +53,15 @@ Complete these steps on `develop` before building the final TestPyPI candidate. 
 2. In a pull request to `develop`, add this record under `decisions.software` in `scripts/qmcpy_people.json` and complete the credit rules for the documentation, blog, and website. For each product, the maintainers listed under `approvers` sign off in `approved_by`.
 3. After that pull request is merged, run the same command again. It writes `.zenodo.json`, updates `cite_qmcpy.bib`, and keeps the JOSS entry in `README.md` in sync. Check the changes with `git diff`.
 4. Commit any changes to these three files in a pull request into `develop`. Changes since the approved commit outside these files and `scripts/qmcpy_people.json` require fresh approval, even if later reverted.
-5. Keep the approved commit in the release history by merging `develop` into `master` with a merge commit.
+5. At the [release decision](#release-decision), use a merge commit to preserve the approved commit in the release history.
 
 ## Sanity Checks
 
-From a clean checkout of the final `develop` commit, record its full SHA in the release issue. Use the same Bash shell throughout. Stop if the checkout has local changes or any check fails.
+At the freeze, disable auto-merge on open PRs targeting `develop`. Immediately open the release PR from `develop` to `master` so CI runs while you verify the `develop` push. Link the PR and record the candidate’s full SHA in the release issue.
+
+If a release fix changes the candidate, restart the freeze, record the new SHA and repeat the checks. Postpone the release if fewer than two working days remain.
+
+Use the same Bash shell throughout. Stop if the checkout has local changes or any check fails.
 
 ```bash
 git switch develop
@@ -67,7 +75,7 @@ make doctests_no_docker
 VERSION=$(python -c 'import qmcpy; print(qmcpy.__version__)')
 ```
 
-Review the [coverage reports](ci-testing.md#verify-coverage) and investigate any [unit test alerts](ci-testing.md#unit-test-alerts) in the job summaries. Run `make check_links` in a separate checkout of the candidate and inspect the rendered documentation there, since the build regenerates files. Open the release PR from `develop` to `master` and link it in the release issue.
+Review the [coverage reports](ci-testing.md#verify-coverage) and investigate any [unit test alerts](ci-testing.md#unit-test-alerts) in the job summaries. Run `make check_links` in a separate checkout of the candidate and inspect the rendered documentation there, since the build regenerates files.
 
 ## TestPyPI release
 
@@ -124,7 +132,7 @@ Record each item in the release issue. Hold publication until all checks pass or
 
 - [ ] Two human reviewers approved the final candidate. Unit Tests and All Tests passed on the latest release PR revision and on `develop`. Link the approvals and runs.
 - [ ] Record the TestPyPI version, hashes and clean-environment smoke-test result.
-- [ ] A maintainer merged the approved candidate into `master` with a merge commit. Verify the tested source tree and both push workflows below.
+- [ ] After both checks above pass, a maintainer merges the candidate into `master` with a merge commit. The release lead then lifts the `develop` freeze and verifies the source tree and both push workflows below.
 
 ```bash
 git fetch origin master
