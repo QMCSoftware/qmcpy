@@ -87,7 +87,7 @@ class TestReleaseCI(TestCase):
             ("ubuntu", "3.12"), ("macos", "3.11"), ("windows", "3.10"), ("macos", "3.14")
         )]
         self.all_tests = [job("All Tests", f"{os}-latest", "3.13") for os in ("ubuntu", "macos", "windows")]
-        self.all_tests.append(dict(name="Notebook and reference quality gates", conclusion="success"))
+        self.all_tests.append(dict(name="Notebook and reference quality gates", conclusion="success", run_attempt=1))
         self.sha = "a" * 40
         self.branch = "master"
         run = dict(head_branch=self.branch, head_sha=self.sha, event="push",
@@ -98,7 +98,9 @@ class TestReleaseCI(TestCase):
             self.responses[f"actions/workflows/{workflow}.yml/runs?{query}"] = {
                 "workflow_runs": [dict(run, id=workflow)]
             }
-            self.responses[f"actions/runs/{workflow}/jobs?per_page=100"] = {"jobs": jobs}
+            path = f"actions/runs/{workflow}/jobs"
+            self.responses[f"{path}?per_page=100"] = {"jobs": jobs}
+            self.responses[f"{path}?filter=all&per_page=100&page=1"] = {"jobs": jobs}
         self.report = dict(name="all-coverage-Linux-py3.13-1", expired=False,
                            size_in_bytes=128, workflow_run={"head_sha": self.sha})
         self.responses[f"actions/runs/alltests/artifacts?name={self.report['name']}"] = {
@@ -106,14 +108,27 @@ class TestReleaseCI(TestCase):
         }
         self.responses["git/ref/heads/master"] = {"object": {"sha": self.sha}}
         mock = patch("scripts.check_release_ci.get", side_effect=self.responses.__getitem__)
-        mock.start()
+        self.get = mock.start()
         self.addCleanup(mock.stop)
 
     def test_partial_rerun(self):
-        self.unit.append(dict(name="Core Unit Tests (Python 3.15.0-rc.1, pre-release)", conclusion="failure"))
-        self.all_tests[1]["run_attempt"] = 2  # macOS retried, Linux report still from attempt 1
+        self.unit.append(dict(self.unit[0], name="Core Unit Tests (Python 3.15.0-rc.1, pre-release)",
+                              conclusion="failure"))
+        mac = self.all_tests[1]
+        mac["conclusion"] = "failure"
+        retry = dict(mac, run_attempt=2, conclusion="success")
+        self.responses["actions/runs/alltests/jobs?per_page=100"] = {"jobs": [retry]}
         self.all_tests.insert(0, dict(self.all_tests[0], name="All Tests on ubuntu-latest (Python 3.12)"))
+        self.all_tests.insert(0, retry)
         check(self.branch, self.sha)
+        self.get.assert_any_call("actions/runs/alltests/artifacts?name=all-coverage-Linux-py3.13-1")
+
+    def test_failed_retry(self):
+        self.all_tests.extend(dict(self.all_tests[0], name=f"extra {i}") for i in range(100 - len(self.all_tests)))
+        retry = dict(self.all_tests[1], run_attempt=2, conclusion="failure")
+        self.responses["actions/runs/alltests/jobs?filter=all&per_page=100&page=2"] = {"jobs": [retry]}
+        with self.assertRaisesRegex(ValueError, "macos.*failure"):
+            check(self.branch, self.sha)
 
     def test_wrong_python(self):
         for job in self.unit + self.all_tests[:-1]:

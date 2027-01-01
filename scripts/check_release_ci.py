@@ -1,6 +1,7 @@
 """Check the public QMCPy push runs for an exact release candidate. Read only."""
 
 import argparse
+from itertools import count
 import json
 import re
 from urllib.request import urlopen
@@ -28,8 +29,21 @@ def get(path):
         return json.load(response)
 
 
+def latest_jobs(path):
+    """Keep each job's newest attempt, including jobs omitted from a partial rerun."""
+    latest = {}
+    for page in count(1):
+        jobs = get(f"{path}/jobs?filter=all&per_page=100&page={page}")["jobs"]
+        for job in jobs:
+            name = job["name"]
+            if name not in latest or job["run_attempt"] > latest[name]["run_attempt"]:
+                latest[name] = job
+        if len(jobs) < 100:
+            return latest
+
+
 def passed_jobs(workflow, branch, sha):
-    """Check the latest push attempt, including jobs hidden by a green workflow."""
+    """Check the latest push run, including jobs hidden by a green workflow."""
     query = f"branch={branch}&event=push&head_sha={sha}&per_page=1"
     runs = get(f"actions/workflows/{workflow}.yml/runs?{query}")["workflow_runs"]
     if not runs:
@@ -41,14 +55,14 @@ def passed_jobs(workflow, branch, sha):
     if run["conclusion"] != "success":
         raise ValueError(f"{workflow} is {run['conclusion'] or run['status']}")
     path = f"actions/runs/{run['id']}"
-    jobs = get(f"{path}/jobs?per_page=100")["jobs"]
-    for job in jobs:
+    jobs = latest_jobs(path)
+    for job in jobs.values():
         if job["conclusion"] != "success" and not job["name"].endswith(", pre-release)"):
             status = job["conclusion"] or job["status"]
             if "${{ matrix." in job["name"]:
                 raise ValueError(f"{workflow} matrix is {status}")
             raise ValueError(f"{job['name']} is {status}")
-    missing = REQUIRED_JOBS[workflow] - {job["name"] for job in jobs}
+    missing = REQUIRED_JOBS[workflow] - jobs.keys()
     if missing:
         raise ValueError(f"Missing {', '.join(sorted(missing))}")
     return path, jobs
@@ -62,7 +76,7 @@ def check(branch, sha):
     path, jobs = passed_jobs("alltests", branch, sha)
 
     # A partial rerun can leave a successful Linux job from an earlier attempt.
-    linux = next(j for j in jobs if j["name"] == ALL_JOBS["ubuntu"])
+    linux = jobs[ALL_JOBS["ubuntu"]]
     name = f"all-coverage-Linux-py{ALL_PYTHON}-{linux['run_attempt']}"
     reports = get(f"{path}/artifacts?name={name}")["artifacts"]
     if not any(a["name"] == name and not a["expired"] and a["size_in_bytes"] > 0
