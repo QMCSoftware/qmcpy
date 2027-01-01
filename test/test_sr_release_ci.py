@@ -4,6 +4,7 @@ from contextlib import redirect_stdout
 from io import StringIO
 import json
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
@@ -69,24 +70,27 @@ class TestUnitHealth(TestCase):
 
 class TestReleaseCI(TestCase):
     def setUp(self):
+        def job(suite, runner, python):
+            return dict(name=f"{suite} on {runner} (Python {python})", conclusion="success", run_attempt=1)
+
+        self.unit = [job("Core Unit Tests", runner, "3.9")
+                     for runner in ("ubuntu-24.04", "macos-latest", "windows-latest")]
+        self.unit += [job("Unit Tests", f"{os}-latest", version) for os, version in (
+            ("ubuntu", "3.12"), ("macos", "3.11"), ("windows", "3.10"), ("macos", "3.14")
+        )]
+        self.all_tests = [job("All Tests", f"{os}-latest", "3.13") for os in ("ubuntu", "macos", "windows")]
+        self.all_tests.append(dict(name="Notebook and reference quality gates", conclusion="success"))
         self.sha = "a" * 40
         self.branch = "master"
         run = dict(head_branch=self.branch, head_sha=self.sha, event="push",
                    html_url="run", conclusion="success", run_attempt=2)
         self.responses = {}
-        for workflow in ("unittests", "alltests"):
+        for workflow, jobs in (("unittests", self.unit), ("alltests", self.all_tests)):
             query = f"branch={self.branch}&event=push&head_sha={self.sha}&per_page=1"
             self.responses[f"actions/workflows/{workflow}.yml/runs?{query}"] = {
                 "workflow_runs": [dict(run, id=workflow)]
             }
-            suites = ("Unit Tests", "Core Unit Tests") if workflow == "unittests" else ("All Tests",)
-            jobs = [dict(name=f"{suite} on {os}-latest (Python 3.13)", conclusion="success", run_attempt=1)
-                    for suite in suites for os in ("ubuntu", "macos", "windows")]
             self.responses[f"actions/runs/{workflow}/jobs?per_page=100"] = {"jobs": jobs}
-        self.unit = self.responses["actions/runs/unittests/jobs?per_page=100"]["jobs"]
-        self.all_tests = self.responses["actions/runs/alltests/jobs?per_page=100"]["jobs"]
-        self.unit.append(dict(name="Unit Tests on macos-latest (Python 3.14)", conclusion="success"))
-        self.all_tests.append(dict(name="Notebook and reference quality gates", conclusion="success"))
         self.report = dict(name="all-coverage-Linux-py3.13-1", expired=False,
                            size_in_bytes=128, workflow_run={"head_sha": self.sha})
         self.responses[f"actions/runs/alltests/artifacts?name={self.report['name']}"] = {
@@ -98,9 +102,19 @@ class TestReleaseCI(TestCase):
         self.addCleanup(mock.stop)
 
     def test_partial_rerun(self):
-        self.unit.append(dict(name="Core Unit Tests (Python 3.15, pre-release)", conclusion="failure"))
+        self.unit.append(dict(name="Core Unit Tests (Python 3.15.0-rc.1, pre-release)", conclusion="failure"))
         self.all_tests[1]["run_attempt"] = 2  # macOS retried, Linux report still from attempt 1
+        self.all_tests.insert(0, dict(self.all_tests[0], name="All Tests on ubuntu-latest (Python 3.12)"))
         check(self.branch, self.sha)
+
+    def test_wrong_python(self):
+        for job in self.unit + self.all_tests[:-1]:
+            name = job["name"]
+            version = "3.11" if name.endswith("3.12)") else "3.12"
+            wrong = f"{name.split(' (Python')[0]} (Python {version})"
+            with self.subTest(job=name), patch.dict(job, name=wrong):
+                with self.assertRaisesRegex(ValueError, re.escape(name)):
+                    check(self.branch, self.sha)
 
     def test_incomplete(self):
         for job in (self.unit[1], self.all_tests[1]):

@@ -5,6 +5,22 @@ import json
 import re
 from urllib.request import urlopen
 
+# Match the blocking push matrices in unittests.yml and alltests.yml.
+ALL_PYTHON = "3.13"
+ALL_JOBS = {os: f"All Tests on {os}-latest (Python {ALL_PYTHON})" for os in ("ubuntu", "macos", "windows")}
+REQUIRED_JOBS = {
+    "unittests": {
+        "Unit Tests on macos-latest (Python 3.11)",
+        "Unit Tests on macos-latest (Python 3.14)",
+        "Unit Tests on ubuntu-latest (Python 3.12)",
+        "Unit Tests on windows-latest (Python 3.10)",
+        "Core Unit Tests on ubuntu-24.04 (Python 3.9)",
+        "Core Unit Tests on macos-latest (Python 3.9)",
+        "Core Unit Tests on windows-latest (Python 3.9)",
+    },
+    "alltests": {"Notebook and reference quality gates", *ALL_JOBS.values()},
+}
+
 
 def get(path):
     """Read public GitHub metadata without using release credentials."""
@@ -32,16 +48,9 @@ def passed_jobs(workflow, branch, sha):
             if "${{ matrix." in job["name"]:
                 raise ValueError(f"{workflow} matrix is {status}")
             raise ValueError(f"{job['name']} is {status}")
-    names = {job["name"] for job in jobs}
-    if workflow == "alltests" and "Notebook and reference quality gates" not in names:
-        raise ValueError("Missing notebook and reference quality gates")
-    suites = ("Unit Tests", "Core Unit Tests") if workflow == "unittests" else ("All Tests",)
-    for suite in suites:
-        for os in ("ubuntu", "macos", "windows"):
-            # The standard unit matrix tests two Python versions on macOS.
-            count = 2 if (suite, os) == ("Unit Tests", "macos") else 1
-            if sum(name.startswith(f"{suite} on {os}-") for name in names) < count:
-                raise ValueError(f"Missing {suite} on {os}")
+    missing = REQUIRED_JOBS[workflow] - {job["name"] for job in jobs}
+    if missing:
+        raise ValueError(f"Missing {', '.join(sorted(missing))}")
     return path, jobs
 
 
@@ -53,11 +62,8 @@ def check(branch, sha):
     path, jobs = passed_jobs("alltests", branch, sha)
 
     # A partial rerun can leave a successful Linux job from an earlier attempt.
-    linux = next(j for j in jobs if j["name"].startswith("All Tests on ubuntu-"))
-    version = re.search(r"\(Python ([0-9.]+)\)", linux["name"])
-    if not version:
-        raise ValueError("Cannot identify Python version for Linux coverage.")
-    name = f"all-coverage-Linux-py{version[1]}-{linux['run_attempt']}"
+    linux = next(j for j in jobs if j["name"] == ALL_JOBS["ubuntu"])
+    name = f"all-coverage-Linux-py{ALL_PYTHON}-{linux['run_attempt']}"
     reports = get(f"{path}/artifacts?name={name}")["artifacts"]
     if not any(a["name"] == name and not a["expired"] and a["size_in_bytes"] > 0
                and a["workflow_run"]["head_sha"] == sha for a in reports):
