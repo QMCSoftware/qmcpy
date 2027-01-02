@@ -33,7 +33,8 @@ class MPMC(AbstractLDDiscreteDistribution):
     Requires PyTorch and PyTorch Geometric. Install with:
 
         python -m pip install "qmcpy[mpmc]"
-        qmcpy-install-mpmc
+
+    Run `qmcpy-install-mpmc` to install the optional `pyg_lib` accelerator.
 
     For GPU support or platform-specific details, see
     https://pytorch.org/get-started/locally/

@@ -1,11 +1,7 @@
 #!/usr/bin/env python3
-"""Nudge check: does each demo notebook changed relative to develop end with
-a References section?
+"""Suggest adding references to changed demos without a bibliography heading.
 
-This is deliberately not a style check (see check_ref_style.py for that) and
-never fails the build -- a demo genuinely has nothing to cite is not an
-error. It only prints a prompt for changed notebooks with no References
-heading near the end, so an author can decide whether to add one.
+The reminder is advisory. The citation style checks live in check_ref_style.py.
 
 Usage:
     python scripts/check_demo_references.py [--diff REF]
@@ -19,26 +15,23 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_ref_style import _MD_BOLD_HEADING, _MD_HEADING, _changed_files, _display_path
+from check_ref_style import (
+    _changed_files, _display_path, _find_sections_in_lines, _mask_fences,
+    _notebook_markdown_cells, _notebook_source_lines,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEMOS_DIR = REPO_ROOT / "demos"
 PROMPT = "Any references worth citing? Consider adding them at the end of the notebook."
 
 
-def _has_references_near_end(path, tail=5):
-    """True if a References-type markdown heading appears in the last
-    `tail` cells (generous, since a short closing note or output cell may
-    sit between the real content and the References section)."""
-    cells = json.loads(path.read_text(encoding="utf-8")).get("cells", [])
-    for cell in cells[-tail:]:
-        if cell.get("cell_type") != "markdown":
-            continue
-        for line in cell.get("source", []):
-            stripped = line.strip()
-            if _MD_HEADING.match(stripped) or _MD_BOLD_HEADING.match(stripped):
-                return True
-    return False
+def _has_references(path):
+    """Look for a References or Bibliography heading in any Markdown cell."""
+    notebook = json.loads(path.read_text(encoding="utf-8"))
+    return any(
+        _find_sections_in_lines(_mask_fences(_notebook_source_lines(cell)), is_docstring=False)
+        for _, cell in _notebook_markdown_cells(notebook)
+    )
 
 
 def _parse_diff_flag(argv):
@@ -59,7 +52,7 @@ def main(argv):
         return 0
 
     demo_notebooks = sorted(p for p in changed if p.suffix == ".ipynb" and DEMOS_DIR in p.parents)
-    missing = [p for p in demo_notebooks if not _has_references_near_end(p)]
+    missing = [p for p in demo_notebooks if not _has_references(p)]
 
     if missing:
         print(f"  - {PROMPT}")

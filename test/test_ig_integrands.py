@@ -1,6 +1,7 @@
 from qmcpy import (
     BayesianLRCoeffs,
     BoxIntegral,
+    CubQMCNetG,
     CustomFun,
     DigitalNetB2,
     FinancialOption,
@@ -14,11 +15,14 @@ from qmcpy import (
     Kumaraswamy,
     Linear0,
     Multimodal2d,
+    SensitivityIndices,
     Sin1d,
+    stopping_criterion,
     Uniform,
 )
 from qmcpy.util import ParameterError
 import numpy as np
+from functools import partial
 import sys
 import types
 import unittest
@@ -27,6 +31,39 @@ from unittest.mock import Mock, patch
 
 class TestIntegrand(unittest.TestCase):
     """General tests for Integrand"""
+
+    def test_dependency_keyword(self):
+        sampler = DigitalNetB2(2, seed=7)
+        flags = np.array([True, False])
+        custom = CustomFun(Uniform(sampler), lambda x: x.T, dimension_indv=(2,))
+        for integrand in (custom, BoxIntegral(sampler, s=[1, 2])):
+            with self.subTest(integrand=type(integrand).__name__):
+                np.testing.assert_array_equal(integrand.dependency(comb_flags=flags), flags)
+                np.testing.assert_array_equal(integrand.dependency(is_converged=flags), flags)
+
+    def test_dependency_bad_input_raises(self):
+        sampler = DigitalNetB2(2, seed=7)
+        flags = np.array([True, False])
+        custom = CustomFun(Uniform(sampler), lambda x: x.T, dimension_indv=(2,))
+        bayeslrcoeffs = BayesianLRCoeffs(
+            DigitalNetB2(3, seed=7),
+            feature_array=np.arange(8).reshape((4, 2)),
+            response_vector=[0, 0, 1, 1],
+        )
+        for integrand in (custom, BoxIntegral(sampler, s=[1, 2]),
+                          SensitivityIndices(custom), bayeslrcoeffs):
+            with self.subTest(integrand=type(integrand).__name__+" no input"):
+                with self.assertRaisesRegex(TypeError, "convergence flags missing"):
+                    integrand.dependency()
+            with self.subTest(integrand=type(integrand).__name__+" misspelled input"):
+                with self.assertRaisesRegex(ParameterError, "not supported"):
+                    integrand.dependency(is_convereged=flags)
+            with self.subTest(integrand=type(integrand).__name__+" both given"):
+                with self.assertRaisesRegex(TypeError, "Cannot specify both"):
+                    integrand.dependency(is_converged=flags, comb_flags=flags)
+            with self.subTest(integrand=type(integrand).__name__+" both given w misspell"):
+                with self.assertRaisesRegex(ParameterError, "not supported"):
+                    integrand.dependency(is_converged=flags, is_convereged=flags)
 
     def test_chained_true_measure_uses_full_recursive_transform(self):
         inner = Uniform(DigitalNetB2(1, seed=7), 0.25, 0.75)
@@ -330,6 +367,206 @@ class TestIntegrandExamples(unittest.TestCase):
             asian_mean_quadrature_rule="BAD",
         )
 
+class TestCustomVector(unittest.TestCase):
+    """Tests CustomFun vector integration."""
+    def setUp(self):
+        self.true_measure = Gaussian(DigitalNetB2(2, seed=7, replications=2**5))
+        self.true_measure_scalar = Gaussian(DigitalNetB2(1, seed=7))
+        self.true_measure_e2e = Gaussian(DigitalNetB2(2, seed=7))
+        # compute covariance matrix integrals
+        self.integrands = lambda x: np.stack([x[..., 0],
+                                              x[..., 1],
+                                              x[...,0]**2,
+                                              x[...,1]**2,
+                                              x[...,0]*x[...,1],
+                                              ])
+        self.scalar_integrands = lambda x: x.ravel() # just the scalar itself
+        # compute correlation matrix and means
+        def comb_func(bad: bool, ys):
+            mean0 = ys[:,0]
+            mean1 = ys[:,1]
+            var0 = ys[:,2] - mean0**2
+            var1 = ys[:,3] - mean1**2
+            cov = ys[:,4] - mean0 * mean1
+            corr = cov / np.sqrt(var0*var1)
+            axis = 0 if bad else 1
+            return np.stack([mean0, var1, corr], axis=axis) # return subset so that d_indv != d_comb
+        self.comb_func = partial(comb_func, False)
+        self.bad_comb_func = partial(comb_func, True)
+        self.scalar_comb_func = lambda x: x
+
+        def uniform():
+            return Uniform(DigitalNetB2(1, seed=7))
+        self.uniform = uniform
+        # Zero means and unit variances make correlation equal to covariance.
+        self.box = np.array([[0., 0., 1., 1., -.5], [0., 0., 1., 1., .5]])
+
+        # compute bounds on combinations
+        def bound_fun(ymin,ymax):
+            mean0_ub = ymax[0]
+            mean0_lb = ymin[0]
+            mean1_ub = ymax[1]
+            mean1_lb = ymin[1]
+            # upper bound explanation
+            # if mean_ub > 0 and mean_lb < 0, then mean = 0 value gives the maximum for variance.
+            # if they are both the same sign, then use the one with minimum magnitude (closest to zero) to get the upper bound
+            # in any case, the variance cannot be negative, so take maximum with 0
+            var0_ub, var1_ub = np.maximum(ymax[2:4] - np.clip(0, ymin[:2], ymax[:2])**2, 0)
+            # here take the combination with minimum value, giving the upper bound
+            cov_ub = ymax[4] - np.min(np.array([mean0_lb * mean1_lb,
+                                                mean0_lb * mean1_ub,
+                                                mean0_ub * mean1_lb,
+                                                mean0_ub * mean1_ub]))
+
+            # lower bound explanation
+            # use mean in interval with maximum magnitude to get the lower bound
+            # in any case, the variance cannot be negative, so take maximum with 0
+            var0_lb, var1_lb = np.maximum(ymin[2:4] - np.maximum(ymin[:2]**2, ymax[:2]**2), 0)
+            # here take the combination with maximum value, giving the lower bound
+            cov_lb = ymin[4] - np.max(np.array([mean0_lb * mean1_lb,
+                                                mean0_lb * mean1_ub,
+                                                mean0_ub * mean1_lb,
+                                                mean0_ub * mean1_ub]))
+
+            den_lo, den_hi = np.sqrt(var0_lb*var1_lb), np.sqrt(var0_ub*var1_ub)
+            corr_lb = cov_lb / (den_lo if cov_lb < 0 else den_hi) if den_lo else -1.
+            corr_ub = cov_ub / (den_lo if cov_ub > 0 else den_hi) if den_lo else 1.
+            lower_bounds = np.stack([mean0_lb, var1_lb, corr_lb]) # return subset to test case of d_indv != d_comb
+            upper_bounds = np.stack([mean0_ub, var1_ub, corr_ub]) # return subset to test case of d_indv != d_comb
+            return lower_bounds, upper_bounds
+        self.bound_fun = bound_fun
+
+    def _sampled(self, *args, **kwargs):
+        with self.assertWarnsRegex(UserWarning, "sampling `comb_fun`.*approximate"):
+            return CustomFun(*args, **kwargs)
+
+    def test_construction(self):
+        """ tests for initialization of CustomFunc where comb_func is supplied
+        """
+        with self.assertRaisesRegex(ValueError, "dimension_comb"):
+            CustomFun(self.true_measure, self.integrands,
+                    dimension_indv=(5,),
+                    comb_fun=self.comb_func,
+                    dimension_comb=None,
+                    bound_fun=self.bound_fun)
+
+    def test_spawn(self):
+        with self.assertWarnsRegex(UserWarning, "`comb_fun` is ignored"):
+            f = CustomFun(self.true_measure, self.integrands, (5,), dimension_comb=(3,),
+                          comb_fun=self.comb_func, bound_fun=self.bound_fun)
+            spawned = f.spawn(np.arange(5))
+        self.assertIsInstance(spawned, list)
+        self.assertEqual(len(spawned), 5)
+
+    def test_default_bounds(self):
+        """ tests to verify expected results of bound_fun
+        """
+        integrand_exact_bounds = CustomFun(self.true_measure, self.integrands,
+                                    dimension_indv=(5,),
+                                    dimension_comb=(3,),
+                                    bound_fun=self.bound_fun)
+        integrand_approx_bounds = self._sampled(self.true_measure, self.integrands,
+                                    dimension_indv=(5,),
+                                    comb_fun=self.comb_func,
+                                    dimension_comb=(3,),
+                                    comb_fun_n_samples=2**17)
+        exact = integrand_exact_bounds.bound_fun(*self.box)
+        sampled = integrand_approx_bounds.bound_fun(*self.box)
+        np.testing.assert_allclose(sampled, exact, atol=1e-5)
+
+    def test_raises_on_bad_comb_fun(self):
+        integrand_approx_bounds = self._sampled(self.true_measure, self.integrands,
+                                            dimension_indv=(5,),
+                                            comb_fun=self.bad_comb_func,
+                                            dimension_comb=(3,))
+        with self.assertRaisesRegex(ValueError, ".*output shape.*"):
+            integrand_approx_bounds.bound_fun(*self.box)
+
+    def test_dependency_fun_default(self):
+        """
+        Regression test: the default dependency fun gives the correct result even in the
+        case of `d_ind==d_comb` which previously was an edge case
+        """
+        g = lambda t: np.stack([np.exp(t[..., 0]), np.ones_like(t[..., 0])])
+        for dep in (None, lambda flags: flags[::-1]):
+            f = CustomFun(self.uniform(), g, dimension_indv=(2,), dimension_comb=(2,),
+                            bound_fun=lambda lo, hi: (lo[::-1], hi[::-1]), dependency=dep)
+
+            with self.subTest(default=dep is None):
+                result, data = CubQMCNetG(f, abs_tol=1e-6, n_limit=2**17).integrate()
+                self.assertTrue(data.comb_flags.all())
+                np.testing.assert_allclose(result, np.array([1.0, np.exp(1)-1]))
+
+    def test_results_e2e(self):
+        """ tests to verify integration results against analytical integrals"""
+        integrand = CustomFun(self.true_measure_e2e, self.integrands,
+                        dimension_indv=(5,),
+                        dimension_comb=(3,),
+                        bound_fun=self.bound_fun)
+        sr = stopping_criterion.CubQMCDigitalNetB2G(integrand, 1e-5, 1e-5)
+        results, data = sr.integrate()
+        self.assertEqual(data.comb_bounds_heuristic, False)
+        np.testing.assert_allclose(results, np.array([0,1,0]), 1e-4, 1e-4)
+
+        # same with default bound fun
+        integrand = self._sampled(self.true_measure_e2e, self.integrands,
+                        dimension_indv=(5,),
+                        dimension_comb=(3,),
+                        comb_fun=self.comb_func)
+        sr = stopping_criterion.CubQMCDigitalNetB2G(integrand, 1e-5, 1e-5)
+        results, data = sr.integrate()
+        self.assertEqual(data.comb_bounds_heuristic, True)
+        np.testing.assert_allclose(results, np.array([0,1,0]), 1e-4, 1e-4)
+
+        # test case with dimension_indv=()
+        integrand = self._sampled(self.true_measure_scalar, self.scalar_integrands,
+                        dimension_indv=(),
+                        comb_fun=self.scalar_comb_func,
+                        dimension_comb=(),
+                        )
+        sr = stopping_criterion.CubQMCDigitalNetB2G(integrand, 1e-5, 1e-5)
+        results, data = sr.integrate()
+        self.assertEqual(data.comb_bounds_heuristic, True)
+        np.testing.assert_allclose(results, np.array(0), 1e-4, 1e-4)
+
+    def test_vector_integrand_combines_to_scalar(self):
+        measure = Uniform(DigitalNetB2(2, seed=7))
+        integrand = self._sampled(
+            measure,
+            lambda x: np.stack((x[..., 0], 2 * x[..., 1])),
+            dimension_indv=(2,),
+            dimension_comb=(),
+            comb_fun=lambda estimates: estimates.sum(axis=1),
+        )
+        rule = stopping_criterion.CubQMCDigitalNetB2G(integrand, abs_tol=1e-5, rel_tol=1e-5)
+        result, data = rule.integrate()
+        self.assertEqual(np.shape(result), ())
+        self.assertTrue(data.comb_bounds_heuristic)
+        self.assertTrue(data.comb_flags)
+        np.testing.assert_allclose(result, 0.5 + 1.0, rtol=0, atol=1e-4)
+
+    def test_matrix_integrand_combines_to_nonzero_trace(self):
+        def matrix_entries(samples):
+            matrices = samples.reshape(*samples.shape[:-1], 2, 2)
+            return np.moveaxis(matrices, (-2, -1), (0, 1))
+
+        # Distinct entry means make mixing the sample and matrix axes detectable.
+        measure = Uniform(
+            DigitalNetB2(4, seed=7), lower_bound=[0, 1, 2, 4], upper_bound=[1, 2, 3, 5]
+        )
+        integrand = self._sampled(
+            measure,
+            matrix_entries,
+            dimension_indv=(2, 2),
+            dimension_comb=(),
+            comb_fun=np.linalg.trace,
+        )
+        rule = stopping_criterion.CubQMCDigitalNetB2G(integrand, abs_tol=1e-5, rel_tol=1e-5)
+        result, data = rule.integrate()
+        self.assertEqual(np.shape(result), ())
+        self.assertTrue(data.comb_bounds_heuristic)
+        self.assertTrue(data.comb_flags)
+        np.testing.assert_allclose(result, 0.5 + 4.5, rtol=0, atol=1e-4)
 
 class TestBayesianLRCoeffs(unittest.TestCase):
     """Tests for BayesianLRCoeffs methods not covered by unit tests."""

@@ -62,6 +62,8 @@ def _local_href(href: str, site_url: str | None) -> str | None:
     prefix = site.path.rstrip("/") if site is not None else ""
     if prefix and (path == prefix or path.startswith(f"{prefix}/")):
         path = path[len(prefix) :] or "/"
+    elif prefix and parsed.scheme:
+        return None  # Same host, outside the documentation site (e.g. /blogs/).
 
     return urlunparse(("", "", path, "", parsed.query, parsed.fragment))
 

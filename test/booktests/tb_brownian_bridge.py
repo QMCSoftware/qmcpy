@@ -1,17 +1,18 @@
 import unittest
 from pathlib import Path
 
-from testbook import testbook
-from __init__ import TB_TIMEOUT, BaseNotebookTest
+from __init__ import BaseNotebookTest
 
 NOTEBOOK = Path(__file__).resolve().parents[2] / "demos" / "brownian_bridge.ipynb"
 
 
 class NotebookTests(BaseNotebookTest):
 
-    @testbook(NOTEBOOK.as_posix(), execute=True, timeout=TB_TIMEOUT)
-    def test_brownian_bridge_notebook(self, tb):
-        pass
+    def test_brownian_bridge_notebook(self):
+        # Shorten only the timing sweep. Exercise all three decompositions and the Asian option.
+        dims = "dims = [4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048]"
+        self.assertIn(dims, NOTEBOOK.read_text(encoding="utf-8"))
+        self.run_notebook(NOTEBOOK, {dims: "dims = [4, 8, 16, 32, 64, 128, 256]"})
 
 
 if __name__ == "__main__":

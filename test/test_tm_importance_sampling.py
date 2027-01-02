@@ -105,7 +105,7 @@ class TestImportanceSampling(unittest.TestCase):
         sampler = DigitalNetB2(1, seed=7)
         for name in ("initial_value", "drift", "diffusion", "t_final"):
             for value in (10**400, 2**53 + 1, np.uint64(2**64 - 1), np.nan, inf, -inf):
-                with self.subTest(name=name, value=value), self.assertRaisesRegex(ParameterError, name):
+                with self.subTest(name=name, value=repr(value)), self.assertRaisesRegex(ParameterError, name):
                     GeometricBrownianMotion(sampler, **{name: value})
             law = GeometricBrownianMotion(sampler, **{name: np.uint64(2**53 + 2)})
             self.assertEqual(getattr(law, "t" if name == "t_final" else name), 2**53 + 2)
@@ -198,7 +198,7 @@ class TestImportanceSampling(unittest.TestCase):
         sampler = DigitalNetB2(1, seed=7)
         for v in (5e-324, 1e-310, np.finfo(float).max):
             for lazy in (False, True):
-                with self.subTest(v=v, lazy=lazy), np.errstate(all="raise"):
+                with self.subTest(v=float(v), lazy=lazy), np.errstate(all="raise"):
                     p = GeometricBrownianMotion(
                         sampler, diffusion=v, drift=float(v)/2, lazy_decomp=lazy,
                     )
@@ -305,7 +305,7 @@ class TestImportanceSampling(unittest.TestCase):
     def test_gbm_scalar_inputs(self):
         sampler = DigitalNetB2(1, seed=7)
         for value in ("0.02", 0.02j, np.array([0.02])):
-            with self.subTest(value=value), self.assertRaises(TypeError):
+            with self.subTest(value=repr(value)), self.assertRaises(TypeError):
                 GeometricBrownianMotion(sampler, drift=value)
         # A wider value must not silently become another law's parameter.
         with self.assertRaisesRegex(ParameterError, "initial_value"):
@@ -449,7 +449,7 @@ class TestImportanceSampling(unittest.TestCase):
             proposal = GeometricBrownianMotion(sampler, drift=-value, t_final=1e-306)
             importance = ImportanceSampling(target, proposal)
             for settings in ({"all": "warn", "under": "ignore"}, {"all": "raise"}):
-                with self.subTest(value=value, settings=settings), np.errstate(**settings):
+                with self.subTest(value=float(value), settings=settings), np.errstate(**settings):
                     previous = np.geterr()
                     with self.assertRaisesRegex(ParameterError, "GBM importance weight"):
                         importance(2, return_weights=True)
@@ -505,7 +505,7 @@ class TestImportanceSampling(unittest.TestCase):
             (dict(diffusion=np.float32(0.04)), dict(diffusion=0.04)),
             (dict(drift=0.5, diffusion=0.25), dict(drift=1e20, diffusion=2.5e19, t_final=1e-20)),
         ):
-            with self.subTest(proposal=p_args, target=t_args):
+            with self.subTest(proposal=repr(p_args), target=t_args):
                 p = GeometricBrownianMotion(sampler, **p_args)
                 t = GeometricBrownianMotion(sampler, **t_args)
                 vp, vt = float(p.diffusion) * p.t, float(t.diffusion) * t.t

@@ -1,5 +1,6 @@
 """Diagnostics helpers for stopping-criterion iteration tracing."""
 from __future__ import annotations
+from ..util.data import Data
 
 from typing import TYPE_CHECKING, Union
 import io
@@ -25,6 +26,7 @@ _ITERATION_HISTORY_COLUMNS = (
     "bias_estimate",
     "rmse_estimate",
     "rmse_tol",
+    "non_conv_ind",
     "n_min",
     "n_total",
     "m",
@@ -33,16 +35,39 @@ _ITERATION_HISTORY_COLUMNS = (
     "printed",
 )
 
+_ERROR_FIELDS = ["bound_diff", "comb_bound_diff", "bound_half_width", "rmse_estimate"]
+
+
+def _get_nonconvergent_index(data: Data, sc: AbstractStoppingCriterion) -> int:
+    """Rank combined outputs by interval width relative to the solver's allowance."""
+    width = getattr(data, "comb_bound_diff", None)
+    if width is None or np.size(width) == 1:
+        return 0
+    width = width.ravel()
+    invalid = ~np.isfinite(width)
+    if invalid.any():
+        return int(invalid.argmax())
+    tols = sc.abs_tols.ravel(), sc.rel_tols.ravel()
+    allowed = sc.error_fun(data.comb_bound_low.ravel(), *tols) + sc.error_fun(data.comb_bound_high.ravel(), *tols)
+    ratio = np.divide(width, allowed, out=np.where(width == 0, 0.0, np.inf), where=allowed > 0)
+    return int(np.argmax(ratio))
+
 
 class _IterationHistoryTable(object):
     """Column-oriented storage for iteration trace rows."""
 
     __slots__ = ("_columns", "visible_columns", "context")
 
-    def __init__(self):
+    def __init__(self, history=None):
         self._columns = {column: [] for column in _ITERATION_HISTORY_COLUMNS}
         self.visible_columns = None
         self.context = None
+        # copy constructor
+        if history is not None and \
+           hasattr(history, "_columns") and \
+           isinstance(getattr(history, "_columns"), dict):
+            for column in self._columns:
+                self._columns[column] = history._columns.get(column, [None] * len(history))
 
     @property
     def _column_names(self):
@@ -82,6 +107,7 @@ class _IterationHistoryTable(object):
         self._columns["bias_estimate"].append(row.get("bias_estimate"))
         self._columns["rmse_estimate"].append(row.get("rmse_estimate"))
         self._columns["rmse_tol"].append(row.get("rmse_tol"))
+        self._columns["non_conv_ind"].append(row.get("non_conv_ind"))
         self._columns["n_min"].append(row.get("n_min"))
         self._columns["n_total"].append(row.get("n_total"))
         self._columns["m"].append(row.get("m"))
@@ -96,7 +122,7 @@ class _IterationHistoryTable(object):
 
     def _row(self, index):
         """Return one row as a dictionary."""
-        return {column: self._columns[column][index] for column in self._column_names}
+        return {c: self._columns[c][index] if c in self._columns else None for c in self._column_names}
 
     def _rows(self):
         """Return all rows as dictionaries."""
@@ -106,21 +132,22 @@ class _IterationHistoryTable(object):
         """Return a column-oriented copy of the stored data."""
         return {column: list(values) for column, values in self._columns.items()}
 
-
-def _safe_get_first_element(obj):
+def _safe_getindex(obj, i):
+    if i is None:
+        return _safe_getindex(obj, 0) # same as develop
     try:
         if isinstance(obj, (list, tuple, np.ndarray)) and obj is not None:
-            if hasattr(obj, "shape") and obj.shape == ():
-                return obj
-            if len(obj) > 0:
-                return obj[0]
+            if isinstance(obj, np.ndarray) and np.prod(obj.shape) > i:
+                return obj.ravel()[i]
+            if len(obj) > i:
+                return obj[i]
         return obj
     except (TypeError, AttributeError):
         return obj
 
 
 def _positive_float(value):
-    value = _safe_get_first_element(value)
+    value = _safe_getindex(value, 0)
     if value is None:
         return None
     try:
@@ -138,50 +165,50 @@ def _extract_diagnostic_row(data):
     iter_count = getattr(data, "_iter_count", None)
     n_min = getattr(data, "n_min", None)
     n_total = getattr(data, "n_total", None)
+    # index of non convergent integral
+    ind = getattr(data, "non_conv_ind", None)
     return {
         "iter": int(iter_count) if iter_count is not None else None,
-        "solution": _safe_get_first_element(getattr(data, "solution", None)),
-        "abs_tol": _safe_get_first_element(getattr(data, "abs_tol", None)),
-        "bound_diff": _safe_get_first_element(getattr(data, "bound_diff", None)),
-        "comb_bound_diff": _safe_get_first_element(
-            getattr(data, "comb_bound_diff", None)
+        "solution": _safe_getindex(getattr(data, "solution", None), ind),
+        "abs_tol": _safe_getindex(getattr(data, "abs_tol", None), ind),
+        "bound_diff": _safe_getindex(getattr(data, "bound_diff", None), ind),
+        "comb_bound_diff": _safe_getindex(
+            getattr(data, "comb_bound_diff", None), ind
         ),
-        "bound_half_width": _safe_get_first_element(
-            getattr(data, "bound_half_width", None)
+        "bound_half_width": _safe_getindex(
+            getattr(data, "bound_half_width", None), ind
         ),
-        "bias_estimate": _safe_get_first_element(
-            getattr(data, "bias_estimate", None)
+        "bias_estimate": _safe_getindex(
+            getattr(data, "bias_estimate", None), ind
         ),
-        "rmse_estimate": _safe_get_first_element(
-            getattr(data, "rmse_estimate", None)
+        "rmse_estimate": _safe_getindex(
+            getattr(data, "rmse_estimate", None), ind
         ),
-        "rmse_tol": _safe_get_first_element(getattr(data, "rmse_tol", None)),
+        "rmse_tol": _safe_getindex(getattr(data, "rmse_tol", None), ind),
+        "non_conv_ind": ind,
         "n_min": int(n_min) if n_min is not None else None,
         "n_total": int(n_total) if n_total is not None else None,
-        "m": int(_safe_get_first_element(m)) if m is not None else None,
+        "m": int(_safe_getindex(m, 0)) if m is not None else None,
         "xfull.shape": getattr(xfull, "shape", None),
-        "elapsed_time": _safe_get_first_element(
-            getattr(data, "elapsed_time", getattr(data, "time_integrate_total", None))
+        "elapsed_time": _safe_getindex(
+            getattr(data, "elapsed_time", getattr(data, "time_integrate_total", None)), ind
         ),
     }
 
 
-def _fill_row_tolerances_from_stopping_criterion(row, stopping_criterion):
+def _fill_data_from_stopping_criterion(data, stopping_criterion):
     if stopping_criterion is None:
-        return row
-    if row.get("abs_tol") is None:
-        row["abs_tol"] = _safe_get_first_element(
-            getattr(stopping_criterion, "abs_tol", None)
+        return data
+    if hasattr(stopping_criterion, "abs_tol"):
+        setattr(data, "abs_tol",
+            getattr(stopping_criterion, "abs_tol")
         )
-    if row.get("rmse_tol") is None:
-        row["rmse_tol"] = _safe_get_first_element(
-            getattr(
-                stopping_criterion,
-                "target_rmse_tol",
-                getattr(stopping_criterion, "rmse_tol", None),
-            )
-        )
-    return row
+    if getattr(data, "rmse_tol", None) is None and hasattr(stopping_criterion, "rmse_tol"):
+        data.rmse_tol = stopping_criterion.rmse_tol
+    for attr in _ERROR_FIELDS:
+        if getattr(data, attr, None) is None and hasattr(stopping_criterion, attr):
+            setattr(data, attr, getattr(stopping_criterion, attr))
+    return data
 
 
 def _visible_columns_from_row(row, include_n_min=False):
@@ -194,10 +221,11 @@ def _visible_columns_from_row(row, include_n_min=False):
         visible_columns.append("bound_half_width")
     if row["bias_estimate"] is not None:
         visible_columns.append("bias_estimate")
-    if row["rmse_estimate"] is not None:
+    if row["rmse_estimate"] is not None or row["rmse_tol"] is not None:
         visible_columns.append("rmse_estimate")
     if row["rmse_tol"] is not None:
         visible_columns.append("rmse_tol")
+    visible_columns.append("non_conv_ind")  # May be missing on legacy RESUME rows.
     if include_n_min or row["n_min"] is not None:
         visible_columns.append("n_min")
     visible_columns.append("n_total")
@@ -246,6 +274,7 @@ def _build_history_data(history, index, stopping_criterion=None):
         if row["rmse_tol"] is not None
         else context.get("rmse_tol", context.get("target_rmse_tol"))
     )
+    data.non_conv_ind = row.get("non_conv_ind", None)
     data.n_min = row["n_min"]
     data.n_total = row["n_total"]
     data.m = row["m"]
@@ -317,6 +346,7 @@ def _format_diagnostic_display_values(label, data, row=None):
         "bias_estimate": _format_bound_text(row["bias_estimate"]),
         "rmse_estimate": _format_bound_text(row["rmse_estimate"]),
         "rmse_tol": _format_bound_text(row["rmse_tol"]),
+        "non_conv_ind": "None" if row.get("non_conv_ind") is None else str(int(row["non_conv_ind"])),
         "n_min": "None" if row["n_min"] is None else str(int(row["n_min"])),
         "n_total": "None" if row["n_total"] is None else str(int(row["n_total"])),
         "elapsed_time": _format_bound_text(row.get("elapsed_time")),
@@ -337,6 +367,7 @@ def _diagnostic_column_widths(solution_width):
         "bias_estimate": 15,
         "rmse_estimate": 15,
         "rmse_tol": 15,
+        "non_conv_ind": 15,
         "n_min": 10,
         "n_total": 10,
         "elapsed_time": 15,
@@ -536,7 +567,7 @@ class _IterationTraceLogger(object):
             data (object): Integration state object.
 
         Returns:
-            tuple: ``(n_min, n_total, m, xfull.shape)``.
+            tuple: Sample state, RMSE estimate and active tolerance.
         """
         xfull = getattr(data, "xfull", None)
         return (
@@ -544,6 +575,8 @@ class _IterationTraceLogger(object):
             getattr(data, "n_total", None),
             getattr(data, "m", None),
             getattr(xfull, "shape", None),
+            getattr(data, "rmse_estimate", None),
+            getattr(data, "rmse_tol", None),
         )
 
     def _print_header_once(self):
@@ -593,6 +626,7 @@ class _IterationTraceLogger(object):
         Returns:
             None
         """
+        data = _fill_data_from_stopping_criterion(data, self.stopping_criterion)
         if not self.enabled:
             return
         self._print_header_once()
@@ -606,9 +640,6 @@ class _IterationTraceLogger(object):
         if step_value is not None:
             data.m = int(step_value)
         row = _extract_diagnostic_row(data)
-        row = _fill_row_tolerances_from_stopping_criterion(
-            row, self.stopping_criterion
-        )
         visible_columns = self._get_visible_columns(data, row=row)
         printed = stage != "ITER" or not self._would_be_throttled(row["iter"])
         history_index = None
@@ -673,8 +704,7 @@ class _IterationTraceLogger(object):
         if resume_history is None or len(self.history) > 0:
             self._resume_seeded = True
             return
-        self.history = resume_history
-        self.visible_columns = getattr(resume_history, "visible_columns", None)
+        self.history = _IterationHistoryTable(resume_history)
         self.history.context = _history_context_from_stopping_criterion(
             self.stopping_criterion
         )
@@ -684,9 +714,7 @@ class _IterationTraceLogger(object):
     def iteration(self, data: object, step_value: Union[None, int] = None):
         """Emit an ITER row, unless state is unchanged since the last resume.
 
-        If :meth:`resume` was just called and the data state has not changed
-        (same ``n_total``, ``n_min``, ``m``, and ``xfull.shape``), the row is
-        suppressed to avoid a duplicate log entry.
+        A new RMSE estimate or tolerance warrants a row even without new samples.
 
         Args:
             data (object): Current integration state object.
@@ -696,6 +724,7 @@ class _IterationTraceLogger(object):
         Returns:
             None
         """
+        data.non_conv_ind = _get_nonconvergent_index(data, self.stopping_criterion)
         current_signature = self._state_signature(data)
         if (
             self.pending_resume_signature is not None

@@ -7,7 +7,7 @@ PYTEST_XDIST ?= $(shell $(PYTHON) scripts/pytest_xdist.py 2>/dev/null)
 PYTEST ?=
 SMOKE_CODE_CELLS ?= 2
 WITH_MPMC ?= 0
-HAS_MPMC ?= $(shell $(PYTHON) -c "import importlib.util; mods=('torch','pyg_lib','torch_geometric'); print(int(all(importlib.util.find_spec(m) is not None for m in mods)))" 2>/dev/null || echo 0)
+HAS_MPMC ?= $(shell $(PYTHON) -c "import importlib.util; mods=('torch','torch_geometric'); print(int(all(importlib.util.find_spec(m) is not None for m in mods)))" 2>/dev/null || echo 0)
 
 # set environment variable for documentation
 export JUPYTER_PLATFORM_DIRS=1
@@ -147,17 +147,35 @@ REFERENCES_STYLE_ARGS ?=
 # order. See scripts/check_ref_style.py's module docstring for
 # exact scope (generated docs/ copies and paper/ are excluded) and for
 # what each finding category means.
-# Informational by default; pass --strict (STRICT=--strict make
-# check_ref_style) to make it fail the build.
+# STRICT=--strict fails the build on all issues except unused references.
 check_ref_style:
 	@$(PYTHON) scripts/check_ref_style.py $(REFERENCES_STYLE_PATH) $(REFERENCES_STYLE_ARGS) $(STRICT)
 
-# Nudge, not a style check: does each demo notebook changed relative to
-# develop end with a References section at all? Always exits 0: a demo
-# genuinely has nothing to cite is not an error, just a question worth
-# asking the author. See scripts/check_demo_references.py.
+# Remind authors when a changed demo has no References section.
 check_demo_references:
-	@$(PYTHON) scripts/check_demo_references.py --diff develop
+	@$(PYTHON) scripts/check_demo_references.py --diff "$(QUALITY_DIFF_BASE)"
+
+NOTEBOOK_EXECUTION_PATH ?=
+NOTEBOOK_EXECUTION_ARGS ?=
+# Prefer the fetched target when the local develop branch is stale or absent.
+QUALITY_DIFF_BASE = $(shell git rev-parse --verify refs/remotes/origin/develop 2>/dev/null || echo develop)
+NOTEBOOK_EXECUTION_DIFF_BASE ?= $(QUALITY_DIFF_BASE)
+
+# Check that every code cell in demos/**/*.ipynb has a sequential
+# execution_count (1, 2, 3, ... with no gaps or out-of-order numbers) and no
+# cell has a saved error output: evidence the notebook was actually run
+# top-to-bottom in one pass before saving, not edited/reordered after a
+# partial run. See scripts/check_notebook_execution.py's module docstring.
+# Informational by default; pass --strict (STRICT=--strict make
+# check_notebook_execution) to make it fail the build.
+check_notebook_execution:
+	@$(PYTHON) scripts/check_notebook_execution.py $(NOTEBOOK_EXECUTION_PATH) $(NOTEBOOK_EXECUTION_ARGS) $(STRICT)
+
+# Same check as check_notebook_execution, but only on notebooks that changed
+# relative to NOTEBOOK_EXECUTION_DIFF_BASE (committed on the branch, modified
+# in the working tree, or untracked).
+check_notebook_execution_changed:
+	@$(PYTHON) scripts/check_notebook_execution.py --diff "$(NOTEBOOK_EXECUTION_DIFF_BASE)" $(NOTEBOOK_EXECUTION_ARGS) $(STRICT)
 
 # Applies only the unambiguous, purely mechanical fixes that
 # check_ref_style flags (a docstring's `**References**` header
@@ -167,7 +185,7 @@ check_demo_references:
 fix_ref_style:
 	$(PYTHON) scripts/check_ref_style.py $(REFERENCES_STYLE_PATH) --fix $(REFERENCES_STYLE_ARGS)
 
-REFERENCES_STYLE_DIFF_BASE ?= develop
+REFERENCES_STYLE_DIFF_BASE ?= $(QUALITY_DIFF_BASE)
 
 # Same check as check_ref_style, but only on qmcpy/*.py, *.md, and
 # demos/**/*.ipynb files that changed relative to REFERENCES_STYLE_DIFF_BASE
@@ -282,6 +300,9 @@ check_docstring_changed: check_pydoclint_dependency
 ##########################################################
 # Doctests
 ##########################################################
+# Each of these targets collects one test. Avoid starting a pool of idle workers.
+doctests_gpytorch doctests_botorch doctests_mpmc: PYTEST_XDIST =
+
 doctests_minimal: ensure_artifacts
 	@mkdir -p $(DOCTEST_COV_DIR)/minimal
 	COVERAGE_FILE=$(DOCTEST_COV_DIR)/minimal/.coverage \
@@ -294,6 +315,7 @@ doctests_minimal: ensure_artifacts
 		--ignore qmcpy/util/shift_invar_ops.py \
 		--ignore qmcpy/util/exact_gpytorch_regression_model.py \
 		--ignore qmcpy/integrand/umbridge_wrapper.py \
+		--ignore qmcpy/true_measure/pymc_wrapper.py \
 		--ignore qmcpy/integrand/hartmann6d.py \
 		--ignore qmcpy/discrete_distribution/mpmc/ \
 
@@ -318,6 +340,12 @@ doctests_botorch: ensure_artifacts
 	$(PYTHON) -m pytest $(PYTEST_XDIST) -x --cov qmcpy/ --cov-report term --cov-report json:$(DOCTEST_COV_DIR)/botorch/coverage.json --no-header --cov-append \
 		--doctest-modules qmcpy/integrand/hartmann6d.py \
 
+doctests_pymc: ensure_artifacts
+	@mkdir -p $(DOCTEST_COV_DIR)/pymc
+	COVERAGE_FILE=$(DOCTEST_COV_DIR)/pymc/.coverage \
+	$(PYTHON) -m pytest $(PYTEST_XDIST) -x --cov qmcpy/ --cov-report term --cov-report json:$(DOCTEST_COV_DIR)/pymc/coverage.json --no-header --cov-append \
+		--doctest-modules qmcpy/true_measure/pymc_wrapper.py \
+
 doctests_mpmc:
 	@mkdir -p $(DOCTEST_COV_DIR)/mpmc
 	COVERAGE_FILE=$(DOCTEST_COV_DIR)/mpmc/.coverage \
@@ -335,17 +363,33 @@ doctests_markdown:
 	@phmutest docs/*.md --replmode --log -c
 
 
-doctests_no_docker_no_mpmc: doctests_minimal doctests_torch doctests_gpytorch doctests_botorch
+# Include the PyMC examples in local aggregates when the optional stack is installed.
+PYMC_DOCTEST_TARGET := $(shell $(PYTHON) -c "from importlib.util import find_spec; print('doctests_pymc' if find_spec('pymc') and find_spec('pytensor') else '')" 2>/dev/null)
 
-doctests_no_docker: doctests_minimal doctests_torch doctests_gpytorch doctests_botorch doctests_mpmc
+doctests_no_docker_no_mpmc: doctests_minimal doctests_torch doctests_gpytorch doctests_botorch $(PYMC_DOCTEST_TARGET)
 
-doctests_no_mpmc: doctests_minimal doctests_torch doctests_gpytorch doctests_botorch doctests_umbridge
+doctests_no_docker: doctests_minimal doctests_torch doctests_gpytorch doctests_botorch $(PYMC_DOCTEST_TARGET) doctests_mpmc
 
-doctests: doctests_markdown doctests_minimal doctests_torch doctests_gpytorch doctests_botorch doctests_umbridge doctests_mpmc
+doctests_no_mpmc: doctests_minimal doctests_torch doctests_gpytorch doctests_botorch $(PYMC_DOCTEST_TARGET) doctests_umbridge
+
+doctests: doctests_markdown doctests_minimal doctests_torch doctests_gpytorch doctests_botorch $(PYMC_DOCTEST_TARGET) doctests_umbridge doctests_mpmc
+
+# Opt-in workflow checks on macOS or Linux. See docs/ci-testing.md.
+.PHONY: lint_ci simulate_ci
+lint_ci:
+	@PATH="$(dir $(PYTHON)):$$PATH" actionlint .github/workflows/alltests.yml .github/workflows/unittests.yml
+
+simulate_ci:
+	@$(PYTHON) test/ci/simulate.py -v
+
+simulate_ci_%:
+	@$(PYTHON) test/ci/simulate.py -v WorkflowTests.test_$*
 
 ##########################################################
 # Unit Tests in `test/` folder (OFFICIAL coverage)
 ##########################################################
+# To report the 20 slowest pytest phases (setup, call, or teardown), run
+#   make unittests PYTEST_EXTRA_ARGS=--durations=20
 unittests: ensure_artifacts
 	@mkdir -p $(UNIT_COV_DIR)
 	@COVERAGE_FILE=$(UNIT_COV_DIR)/.coverage \
@@ -383,8 +427,21 @@ generate_booktests:
 check_colab_notebooks:  # faster
 	$(PYTHON) -m scripts.check_colab_notebooks --strict
 
+.PHONY: qmcpy_bib
+qmcpy_bib:  # update cite_qmcpy.bib and the README JOSS citation (docs/citing.md), options in BIB_ARGS
+	$(PYTHON) scripts/make_qmcpy_bib.py --cite-file cite_qmcpy.bib --readme README.md $(BIB_ARGS)
+
 check_colab_notebooks_smoke:  # slower; executes bootstrap + a few cells of every enabled notebook
 	$(PYTHON) -m scripts.smoke_test_colab_notebooks --cells-after-bootstrap $(SMOKE_CODE_CELLS)
+
+# Preview first. RUN=1 executes full demos, including their external commands.
+.PHONY: refresh_notebooks refresh_notebooks_changed compare_notebook_outputs
+refresh_notebooks refresh_notebooks_changed compare_notebook_outputs:
+	@$(PYTHON) -m scripts.refresh_notebooks \
+		$(if $(filter refresh_notebooks_changed,$@),--changed) \
+		$(if $(JOBS),--jobs "$(JOBS)") \
+		$(if $(filter compare_notebook_outputs,$@),--compare $(if $(filter 1,$(DETAILS)),--details),$(if $(filter 1,$(RUN)),--run)) \
+		$(if $(NOTEBOOK),--notebook "$(NOTEBOOK)") $(if $(NOTEBOOK_BASE),--base "$(NOTEBOOK_BASE)")
 
 harden_colab_notebook:  # Add Colab setup using the manifest git_ref by default
 	@if [ -n "$(NOTEBOOK)" ]; then \
@@ -427,9 +484,9 @@ open_colab_notebook:  # Open NOTEBOOK in Colab from the current branch, but only
 	elif ! git ls-tree -r --name-only "origin/$$base" | grep -qxF "$$nb"; then \
 		ref="$$branch"; echo "'$$nb' is new (not on origin/$$base): opening the '$$branch' version."; \
 	elif git diff --quiet "origin/$$base" "origin/$$branch" -- "$$nb"; then \
-		ref="$$base"; echo "'$$nb' is unchanged vs origin/$$base -- the standard badge covers it; opening the $$base version."; \
+		ref="$$base"; echo "'$$nb' is unchanged vs origin/$$base: the standard badge covers it; opening the $$base version."; \
 	else \
-		ref="$$branch"; echo "'$$nb' differs from origin/$$base -- opening the '$$branch' version."; \
+		ref="$$branch"; echo "'$$nb' differs from origin/$$base: opening the '$$branch' version."; \
 	fi; \
 	url="https://colab.research.google.com/github/$$slug/blob/$$ref/$$nb"; \
 	echo "$$url"; \
@@ -611,8 +668,13 @@ delcoverage:
 ##########################################################
 # Make UML class diagrams
 ##########################################################
+# Look up pyreverse alongside the selected Python only when building diagrams.
+uml: parent_path := $(PATH)
+uml: export PATH = $(dir $(shell command -v "$(PYTHON)")):$(parent_path)
 uml:
 	# UML Diagrams
+	@command -v dot >/dev/null 2>&1 || { \
+		echo "Install Graphviz and add 'dot' to PATH to build UML diagrams." >&2; exit 127; }
 	#	Discrete Distributions
 	@pyreverse -k qmcpy/discrete_distribution/ -o svg 1>/dev/null && mv classes.svg docs/api/umls/discrete_distribution_overview.svg
 	#	Discrete Distribution Specific
@@ -680,7 +742,7 @@ copydocs:  # mkdocs only looks for content in the docs/ folder, so we have to co
 	@cp community.md docs/community.md
 	@cp -r demos docs
 	@find docs/demos -mindepth 2 -name README.md -delete
-	@# Editor/kernel artifacts, not real demo content -- and the same source of
+	@# Editor/kernel artifacts, not real demo content, and the same source of
 	@# the ENOTEMPTY race this target's own rm -rf above retries around.
 	@find docs/demos -name ".ipynb_checkpoints" -type d -exec rm -rf {} +
 	@cp -r paper docs
@@ -708,16 +770,16 @@ doc: uml copydocs runmkdocserve
 
 docnouml: copydocs runmkdocserve
 
-check_links: copydocs  # internal links + anchors only; fast, no network, safe for CI
+check_links: uml copydocs  # internal links + anchors only; no network
 	@NO_MKDOCS_2_WARNING=1 $(MKDOCS) build -q -d site
 	@$(PYTHON) scripts/check_links.py site
 
-check_links_external: copydocs  # also checks http/https links; slow and network-flaky, run locally
+check_links_external: uml copydocs  # also checks http/https links; slow and network-flaky, run locally
 	@NO_MKDOCS_2_WARNING=1 $(MKDOCS) build -q -d site
 	@$(PYTHON) scripts/check_links.py site --external
 
 # The targets above check links inside the new site; these check the other
-# direction -- already-published URLs that would 404 after the next deploy.
+# direction: already-published URLs that would 404 after the next deploy.
 check_removed_urls: copydocs  # fetches the deployed sitemap.xml; needs network
 	@$(PYTHON) scripts/check_removed_urls.py
 
@@ -765,16 +827,22 @@ update_pep8_badge:
 FORMAT_PATH ?= .
 MARKDOWN_UNWRAP_PATH ?= $(FORMAT_PATH)
 
+# Only an explicit `make format REFRESH=1` may execute notebooks.
+ifneq ($(origin REFRESH),command line)
+override REFRESH := 0
+endif
+
 RULE := ==========================================================================
 RULE2 := $(subst =,-,$(RULE))
 
-# `make format` rewrites files in place. Every step ends with one summary line:
-#     <tool>: clean         (0/N files)   -- nothing changed
-#     <tool>: 3 changed     (3/N files)   -- 3 files were rewritten
+# `make format` rewrites files in place, then rebuilds the docs to check links.
+# Each formatting step ends with one summary line:
+#     <tool>: clean         (0/N files)   : nothing changed
+#     <tool>: 3 changed     (3/N files)   : 3 files were rewritten
 # Review the result with `git diff` before committing.
 format:
 	@echo "$(RULE)"
-	@echo "make format: rewriting files in place -- review with 'git diff' afterwards"
+	@echo "make format: rewriting files in place, review with 'git diff' afterwards"
 	@echo "$(RULE)"
 	@echo
 	@echo "> flatten_qmcpy_imports"
@@ -804,9 +872,13 @@ format:
 	@echo "> fix_docstring_indent"
 	@$(MAKE) fix_docstring_indent
 	@echo
+	@echo "> refresh_notebooks_changed"
+	@$(MAKE) refresh_notebooks_changed RUN=$(if $(filter 1,$(REFRESH)),1,0)
 	@echo
+	@echo "> check_links"
+	@$(MAKE) check_links
 	@echo
-	@echo "make format: done -- a 'clean' line for every step means nothing changed"
+	@echo "make format: done. Review changes with 'git diff'."
 	@echo "$(RULE2)"
 	@echo
 	@# No third-party docstring reformatter here on purpose: format-docstring
@@ -815,15 +887,29 @@ format:
 	@# `**References: **`. Wrapping/whitespace-only tools like docformatter are
 	@# safe to add later if wanted; a full reflow pass is not.
 
-# `make check` only reads -- it never edits the tree. Every step ends with one
-# summary line:
-#     <tool>: clean         (0/N files)   -- nothing to fix
-#     <tool>: 2 problem(s)  (2/N files)   -- 2 files need attention
+# Read-only counterparts for the mechanical steps in make format.
+check_format:
+	@echo "$(RULE)"
+	@echo "make check_format: verifying formatting without editing the tree"
+	@echo "$(RULE)"
+	@$(PYTHON) scripts/flatten_qmcpy_imports.py --check
+	@$(PYTHON) scripts/unwrap_markdown.py --check "$(MARKDOWN_UNWRAP_PATH)"
+	@$(PYTHON) scripts/remove_trailing_whitespace.py --check "$(FORMAT_PATH)"
+	@$(PYTHON) scripts/strip_notebook_execution_metadata.py --check "$(FORMAT_PATH)"
+	@$(MAKE) check_colab_notebooks
+	@$(MAKE) check_asserts_changed
+	@$(MAKE) check_docstring_arg_types_changed
+	@$(MAKE) check_docstring_indent_changed STRICT=--strict
+
+# `make check` is read-only. Each step ends with a summary line:
+#     <tool>: clean         (0/N files)   : nothing to fix
+#     <tool>: 2 problem(s)  (2/N files)   : 2 files need attention
 # Same conventions as alltests.yml's "Check test-suite conventions" step. It
 # stops at the first step that fails; fix that step and rerun.
+check: export PYTHONDONTWRITEBYTECODE = 1
 check:
 	@echo "$(RULE)"
-	@echo "make check: read-only, same rules as CI -- nothing here edits the tree"
+	@echo "make check: read-only checks"
 	@echo "$(RULE)"
 	@echo
 	@echo "> check_test_style"
@@ -832,8 +918,11 @@ check:
 	@echo "> check_docstring_changed"
 	@$(MAKE) check_docstring_changed
 	@echo
-	@echo "> check_ref_style"
-	@$(MAKE) check_ref_style
+	@echo "> check_ref_style_changed"
+	@$(MAKE) check_ref_style_changed
+	@echo
+	@echo "> check_notebook_execution_changed"
+	@$(MAKE) check_notebook_execution_changed #STRICT=--strict
 	@echo
 	@echo "> check_demo_references"
 	@$(MAKE) check_demo_references
@@ -850,17 +939,12 @@ check:
 	@echo "> check_asserts_changed"
 	@$(MAKE) check_asserts_changed
 	@echo
-	@echo "> check_links"
-	@$(MAKE) check_links
-	@echo
-	@echo
-	@echo
-	@echo "make check: done -- check_ref_style and check_demo_references are"
-	@echo "informational only and never fail the build; re-read their output above"
+	@echo "make check: done. STRICT=--strict enforces notebook execution and citation checks."
+	@echo "Unused references and check_demo_references reminders remain advisory."
 	@echo "$(RULE2)"
 	@echo
 	@# check_links_external deliberately NOT included: its own comment already
-	@# says "slow and network-flaky, run locally" -- not something `check`
+	@# says "slow and network-flaky, run locally", not something `check`
 	@# should depend on. check_pep8_changed also deliberately excluded: 664
 	@# existing violations in currently-changed files would break `check`
 	@# immediately (same shape as F9/F10's docstring backlog; would need the
@@ -877,3 +961,30 @@ rm_trailing_whitespace:
 
 strip_notebook_execution_metadata:
 	@$(PYTHON) scripts/strip_notebook_execution_metadata.py "$(FORMAT_PATH)"
+
+##########################################################
+# Prepush: the subset of `make check` that's safe to enforce
+##########################################################
+
+# `make check`'s own checks are whole-repo and informational on purpose:
+# e.g. check_ref_style's citation-key matching currently flags findings in
+# dozens of pre-existing files nobody's touching, so making that strict
+# repo-wide would block every future push regardless of what changed. This
+# instead runs read-only formatting checks and the two strict checks that
+# catch incomplete notebook runs and undefined citations in changed files.
+# Unused references remain warnings. The hook supplies the
+# outgoing comparison base. `make check` then gives whole-repo feedback.
+# Static checks run first (seconds) so a doc mistake fails fast before paying
+# for the slower test suite below.
+prepush:
+	@$(MAKE) check_format
+	@echo
+	@echo "$(RULE)"
+	@echo "make prepush: enforcing on changed notebooks and references"
+	@echo "$(RULE)"
+	@$(MAKE) check_notebook_execution_changed STRICT=--strict
+	@$(MAKE) check_ref_style_changed STRICT=--strict
+	@$(MAKE) check
+	@$(MAKE) tests_fast
+	@echo
+	@echo "make prepush: done, nothing blocking found. Safe to push."

@@ -104,7 +104,7 @@ class TestFinancialOptionImportanceSampling(unittest.TestCase):
             "start_price", "strike_price", "volatility", "interest_rate", "barrier_price", "digital_payout",
         ):
             for value in (np.complex64(1 + 2j), np.array([1.])):
-                with self.subTest(field=field, value=value), self.assertRaisesRegex(TypeError, field):
+                with self.subTest(field=field, value=repr(value)), self.assertRaisesRegex(TypeError, field):
                     FinancialOption(sampler, **{field: value})
             with self.subTest(field=field), self.assertRaisesRegex(ParameterError, field):
                 FinancialOption(sampler, **{field: 10**400})
@@ -125,7 +125,7 @@ class TestFinancialOptionImportanceSampling(unittest.TestCase):
         sampler = DigitalNetB2(4, seed=7, replications=2)
         for dtype in (np.float16, np.float32, np.float64):
             for method in ("PCA", "Cholesky", "BrownianBridge"):
-                with self.subTest(dtype=dtype, method=method), np.errstate(all="raise"):
+                with self.subTest(dtype=dtype.__name__, method=method), np.errstate(all="raise"):
                     args = dict(
                         start_price=dtype(30.1), interest_rate=dtype(0.075),
                         volatility=dtype(0.5), t_final=dtype(0.7),
@@ -520,11 +520,11 @@ class TestFinancialOptionImportanceSampling(unittest.TestCase):
             adjacent = np.nextafter(target_diffusion, direction)
             farther = np.nextafter(adjacent, direction)
             for diffusion in (target_diffusion, adjacent):
-                with self.subTest(diffusion=diffusion):
+                with self.subTest(diffusion=float(diffusion)):
                     proposal = self.make_proposal(sampler, diffusion=diffusion)
                     option = FinancialOption(sampler, proposal=proposal, **self.model)
                     self.assertEqual(option.proposal.diffusion, diffusion)
-            with self.subTest(diffusion=farther):
+            with self.subTest(diffusion=float(farther)):
                 proposal = self.make_proposal(sampler, diffusion=farther)
                 with self.assertRaisesRegex(ParameterError, "one floating-point step"):
                     FinancialOption(sampler, proposal=proposal, **self.model)

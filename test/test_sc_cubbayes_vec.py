@@ -37,8 +37,6 @@ class TestCubBayesVec(unittest.TestCase):
     def test_bayesian_opt(self):
         # Bayesian Optimization using q-Expected Improvement
         f = lambda x: np.cos(10 * x) * np.exp(0.2 * x) + np.exp(-5 * (x - 0.4) ** 2)
-        xplt = np.linspace(0, 1, 100)
-        yplt = f(xplt)
         x = np.array([0.1, 0.2, 0.4, 0.7, 0.9])
         y = f(x)
         ymax = y.max()
@@ -46,33 +44,25 @@ class TestCubBayesVec(unittest.TestCase):
         gp = GaussianProcessRegressor(
             kernel=kernels.RBF(length_scale=1.0, length_scale_bounds=(1e-2, 1e2)),
             n_restarts_optimizer=16,
+            random_state=7,
         ).fit(x[:, None], y)
-        yhatplt, stdhatplt = gp.predict(xplt[:, None], return_std=True)
 
         tpax = 32
-        x0mesh, x1mesh = np.meshgrid(np.linspace(0, 1, tpax), np.linspace(0, 1, tpax))
-        post_mus = np.zeros((tpax, tpax, 2), dtype=float)
+        grid = np.linspace(0, 1, tpax)
+        mu, cov = gp.predict(grid[:, None], return_cov=True)
+        post_mus = np.stack(np.meshgrid(mu, mu), axis=-1)
         post_sqrtcovs = np.zeros((tpax, tpax, 2, 2), dtype=float)
-        for j0 in range(tpax):
-            for j1 in range(tpax):
-                candidate = np.array([[x0mesh[j0, j1]], [x1mesh[j0, j1]]])
-                post_mus[j0, j1], post_cov = gp.predict(candidate, return_cov=True)
-                evals, evecs = scipy.linalg.eig(post_cov)
-                post_sqrtcovs[j0, j1] = np.sqrt(np.maximum(evals.real, 0)) * evecs
+        for row, col in np.ndindex(tpax, tpax):
+            pair = [col, row]  # meshgrid puts the first candidate on the horizontal axis.
+            evals, evecs = scipy.linalg.eig(cov[np.ix_(pair, pair)])
+            post_sqrtcovs[row, col] = np.sqrt(np.maximum(evals.real, 0)) * evecs
 
         def qei_acq_vec(x, compute_flags):
-            xgauss = scipy.stats.norm.ppf(x)
-            n = len(x)
-            qei_vals = np.zeros((tpax, tpax, n), dtype=float)
-            for j0 in range(tpax):
-                for j1 in range(tpax):
-                    if compute_flags[j0, j1] == False:
-                        continue
-                    sqrt_cov = post_sqrtcovs[j0, j1]
-                    mu_post = post_mus[j0, j1]
-                    for i in range(len(x)):
-                        yij = sqrt_cov @ xgauss[i] + mu_post
-                        qei_vals[j0, j1, i] = max((yij - ymax).max(), 0)
+            # Evaluate both candidates for every sample of each active pair.
+            draws = post_sqrtcovs[compute_flags] @ scipy.stats.norm.ppf(x).T
+            draws += post_mus[compute_flags, :, None]
+            qei_vals = np.zeros((tpax, tpax, len(x)))
+            qei_vals[compute_flags] = np.maximum(draws.max(axis=1) - ymax, 0)
             return qei_vals
 
         qei_acq_vec_qmcpy = qp.CustomFun(
@@ -81,19 +71,14 @@ class TestCubBayesVec(unittest.TestCase):
             dimension_indv=(tpax, tpax),
             parallel=False,
         )
-        qei_vals_true, qei_data_true = qp.CubQMCNetG(
+        qei_vals_true, _ = qp.CubQMCNetG(
             qei_acq_vec_qmcpy, abs_tol=0.025, rel_tol=0
-        ).integrate()  # .0005
-        # print(qei_data_true)
+        ).integrate()
 
-        qei_vals, qei_data = qp.CubBayesNetG(
+        qei_vals, _ = qp.CubBayesNetG(
             qei_acq_vec_qmcpy, abs_tol=0.025, rel_tol=0
-        ).integrate()  # .0005
-        # print(qei_vals)
+        ).integrate()
 
-        a = np.unravel_index(np.argmax(qei_vals, axis=None), qei_vals.shape)
-        xnext = np.array([x0mesh[a[0], a[1]], x1mesh[a[0], a[1]]])
-        fnext = f(xnext)
         self.assertTrue((abs(qei_vals_true - qei_vals) < 0.005).all())
 
     def test_ishigami_func(self):

@@ -5,6 +5,7 @@ Can be called from the Makefile or used standalone.
 """
 
 import os
+import re
 import argparse
 from pathlib import Path
 
@@ -21,6 +22,14 @@ def generate_test_file(notebook_path, output_dir=None):
     Returns:
         str: Path to the generated test file
     """
+    test_file_path, test_content = _test_stub(notebook_path, output_dir)
+    test_file_path.write_text(test_content, encoding="utf-8")
+    print(f"Generated test file: {test_file_path}")
+    return str(test_file_path)
+
+
+def _test_stub(notebook_path, output_dir):
+    """Return the path and source of the generated test."""
     # Get notebook name and convert to test file name
     notebook_name = Path(notebook_path).stem
     test_name = notebook_name.replace("-", "_")  # .replace('.', '_')
@@ -64,13 +73,7 @@ class NotebookTests(BaseNotebookTest):
 if __name__ == '__main__':
     unittest.main()
 """
-
-    # Write the test file
-    with open(test_file_path, "w") as f:
-        f.write(test_content)
-
-    print(f"Generated test file: {test_file_path}")
-    return str(test_file_path)
+    return test_file_path, test_content
 
 
 def generate_missing_tests(demos_dir="../../demos", output_dir=None):
@@ -111,6 +114,13 @@ def generate_missing_tests(demos_dir="../../demos", output_dir=None):
         if "tmp" in notebook_path.name or notebook_path.name.startswith("sc_"):
             continue
 
+        # Skip scratch copies (e.g. _RUN_tmp.ipynb): generating and executing
+        # a tb_*.py for a transient working file is never wanted, and the
+        # resulting tb_*_tmp*.py would itself get picked up by the pytest
+        # runner's tb_*.py glob.
+        if "tmp" in notebook_name.lower():
+            continue
+
         # Convert notebook name to test file name
         test_name = notebook_name.replace("-", "_")  # .replace('.', '_')
         test_file_path = output_dir / f"tb_{test_name}.py"
@@ -128,7 +138,30 @@ def generate_missing_tests(demos_dir="../../demos", output_dir=None):
             generated_file = generate_test_file(rel_notebook_path, output_dir)
             generated_files.append(generated_file)
 
+    remove_orphaned_tests(output_dir)
     return generated_files
+
+
+def remove_orphaned_tests(output_dir):
+    """Delete a generated scratch tb_*tmp*.py whose notebook no longer exists.
+
+    Leftover from a scratch notebook copy (e.g. _RUN_tmp3.ipynb) that was
+    generated against, then deleted: without this, the dangling tb_*.py
+    keeps failing with FileNotFoundError on every run instead of just
+    vanishing along with the notebook it was generated for.
+    """
+    for test_file_path in Path(output_dir).glob("tb_*.py"):
+        if "tmp" not in test_file_path.stem.lower():
+            continue
+        source = test_file_path.read_text(encoding="utf-8")
+        match = re.search(r"@testbook\('([^']+)'", source)
+        if not match:
+            continue
+        rel_path = match.group(1)
+        expected = _test_stub(rel_path, test_file_path.parent)
+        if expected == (test_file_path, source) and not (test_file_path.parent / rel_path).exists():
+            print(f"Removing orphaned test (notebook no longer exists): {test_file_path}")
+            test_file_path.unlink()
 
 
 def main():

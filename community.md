@@ -56,25 +56,46 @@ Contributors are individuals who actively participate in the development of the 
 
 The contributors to our GitHub are:
 
-<a href="https://github.com/QMCSoftware/QMCSoftware/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=QMCSoftware/QMCSoftware" width=600/>
+<a href="https://github.com/QMCSoftware/qmcpy/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=QMCSoftware/qmcpy" width=600/>
 </a>
 
 For a list of contributors to [QMCPY.org](https://qmcpy.org), please refer to [https://qmcpy.org/contributors/](https://qmcpy.org/contributors/).
+
+### Credit for non-commit contributions
+
+A review, issue report, or discussion can earn release credit. The examples below are proposals for v2.5. Maintainers will publish the agreed thresholds here and name the approvers for each form of credit in the [release issue](https://github.com/QMCSoftware/qmcpy/issues/662).
+
+| Form of credit | Example for discussion |
+| --- | --- |
+| Release-note acknowledgment | A reproducible issue report or review finding leads to a fix in the release. |
+| Zenodo contributor | A reviewer independently validates a feature and supplies results the team uses to decide whether to release it. |
+| Software citation author (Zenodo creator) | A participant develops a method or design adopted in the release and takes responsibility for that contribution. |
+
+Once the thresholds and approvers are in place, anyone may nominate themselves or someone else in the release issue. Describe the contribution and its outcome, with a link or a summary of an offline discussion. The approvers record the decision and reason, and confirm the person's preferred name and consent. Request corrections in the same issue. [Zenodo contributor guide](https://help.zenodo.org/docs/deposit/describe-records/contributors/)
 
 ## Sponsors
 
 - **[Illinois Tech](https://www.iit.edu)**
 
-  <img src="https://raw.githubusercontent.com/QMCSoftware/QMCSoftware/refs/heads/gh-pages/assets/logos/illinois-institute-of-technology-vector-logo.jpg?raw=true" width="300" height="150">
+  <img src="https://raw.githubusercontent.com/QMCSoftware/qmcpy/refs/heads/gh-pages/assets/logos/illinois-institute-of-technology-vector-logo.jpg?raw=true" width="300" height="150">
 
 - **[Kamakura Corporation](http://www.kamakuraco.com), acquired by [SAS Institute Inc.](https://www.sas.com) in June 2022**
 
-  <img src="https://raw.githubusercontent.com/QMCSoftware/QMCSoftware/refs/heads/gh-pages/assets/logos/kamakura-corporation-vector-logo.png?raw=true" width="300" height="150"/>
+  <img src="https://raw.githubusercontent.com/QMCSoftware/qmcpy/refs/heads/gh-pages/assets/logos/kamakura-corporation-vector-logo.png?raw=true" width="300" height="150"/>
 
 - **[SigOpt, Inc.](https://sigopt.com)**
 
-  <img src="https://raw.githubusercontent.com/QMCSoftware/QMCSoftware/refs/heads/gh-pages/assets/logos/SigOpt_Logo_Files/Horz/Blue/SigoOpt-Horz-Blue.jpg?raw=true" width="300" height="100"/>
+  <img src="https://raw.githubusercontent.com/QMCSoftware/qmcpy/refs/heads/gh-pages/assets/logos/SigOpt_Logo_Files/Horz/Blue/SigoOpt-Horz-Blue.jpg?raw=true" width="300" height="100"/>
+
+## Reading Guide
+
+**REMARK.** For additional references, see Owen on Monte Carlo methods [30] and Fang and Wang on number-theoretic methods [7], also listed as [10].
+
+- **Error control.** See [2] and [8] for Monte Carlo guarantees, [9] for adaptive lattice rules, [11] for digital sequences, and [28] for control variates.
+- **Point generation.** Compare randomized generators [12, 17], Sobol' constructions [13, 21, 22, 24, 25], and multiple recursive generators [20]. For tools to construct point sets, see [19] and [26].
+- **Examples and applications.** See [18] and [29] for test integrals, [27] for bounded distributions, [1] for elliptic PDEs, and [14, 15, 16] for multilevel path simulation.
+- **Scientific software.** See [3] for GAIL, [23] for PyTorch, and [4, 5, 6] for software reliability, reproducibility, and sustainability.
 
 ## Select References
 

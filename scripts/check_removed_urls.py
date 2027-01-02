@@ -33,6 +33,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 MKDOCS_CONFIG = ROOT / "mkdocs.yml"
 DOCS_DIR = ROOT / "docs"
+LEGACY_SITE = "https://qmcsoftware.github.io/QMCSoftware/"
 LOC_RE = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>")
 # Same browser UA as check_links.py: some hosts reject scripted-looking requests.
 BROWSER_UA = (
@@ -105,6 +106,8 @@ def published_paths(sitemap_xml: str, base: str) -> tuple[list[str], list[str]]:
     for loc in LOC_RE.findall(sitemap_xml):
         if loc.startswith(base):
             local.append(loc[len(base):])
+        elif base == "https://qmcsoftware.org/qmcpy/" and loc.startswith(LEGACY_SITE):
+            local.append(loc[len(LEGACY_SITE):])
         elif urlparse(loc).scheme in ("http", "https"):
             foreign.append(loc)
     return local, foreign

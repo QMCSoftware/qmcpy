@@ -28,6 +28,10 @@ jupyter:
 
 ::: qmcpy.discrete_distribution.korobov.KorobovLattice
 
+## `lattice_vector_wssd_search`
+
+::: qmcpy.discrete_distribution.lattice.lattice_vector_wssd_search.lattice_vector_wssd_search
+
 ## `Halton`
 
 ::: qmcpy.discrete_distribution.digital_net_any_bases.halton.Halton
@@ -52,6 +56,10 @@ jupyter:
 
 ::: qmcpy.discrete_distribution.latin_hypercube.LatinHypercube
 
+## `kronecker_vector_search_mobius_transform`
+
+::: qmcpy.discrete_distribution.kronecker.kronecker_search_methods.kronecker_vector_search_mobius_transform
+
 ## `DummySampler`
 
 ::: qmcpy.discrete_distribution.dummy_sampler.DummySampler
@@ -67,10 +75,16 @@ MPMC requires PyTorch and PyTorch Geometric. Install with:
 
 ```bash
 python -m pip install "qmcpy[mpmc]"
+# Optional compiled accelerator
 qmcpy-install-mpmc
 ```
 
-The second command selects the `pyg_lib` wheel page matching the installed PyTorch and accelerator builds. For GPU support or platform-specific wheels, see the [PyTorch installation guide](https://pytorch.org/get-started/locally/) and the [PyTorch Geometric installation guide](https://pytorch-geometric.readthedocs.io/en/latest/install/installation.html).
+The second command attempts to install the optional `pyg_lib` accelerator.
+MPMC uses a native PyTorch radius graph when the compiled operator is unavailable.
+See [MPMC compatibility](../mpmc-compatibility.md) for installation and neighbor
+selection details. For GPU support or platform-specific wheels, see the
+[PyTorch installation guide](https://pytorch.org/get-started/locally/) and the
+[PyTorch Geometric installation guide](https://pytorch-geometric.readthedocs.io/en/latest/install/installation.html).
 
 ::: qmcpy.discrete_distribution.mpmc.mpmc.MPMC
 

@@ -42,7 +42,7 @@ Runnable examples remain in this repository. For every article backed by a noteb
 
 1. Keep the executable notebook under `demos/` as the reproducible source and link the article to that exact repository path. Moving the article prose to the website is not a reason to delete its notebook.
 2. Edit and execute the notebook in the QMCPy development environment, from its containing directory when it uses relative imports or helper files.
-3. Add or update the matching `test/booktests/tb_*.py` test and run that focused test before updating the website article. See [`test/booktests/README.md`](https://github.com/QMCSoftware/QMCSoftware/blob/develop/test/booktests/README.md) for commands.
+3. Add or update the matching `test/booktests/tb_*.py` test and run that focused test before updating the website article. See [`test/booktests/README.md`](https://github.com/QMCSoftware/qmcpy/blob/develop/test/booktests/README.md) for commands.
 4. Update the website article separately, then verify that its source-notebook link still resolves.
 5. If the article had a page on this repository's MkDocs site, do not just delete it: add a `redirect_maps` entry for its old path under the `redirects` plugin in `mkdocs.yml`, then confirm with `make check_removed_urls`.
 
@@ -52,8 +52,8 @@ Runnable examples remain in this repository. For every article backed by a noteb
 In a git enabled terminal (e.g. [bash](https://gitforwindows.org/) for Windows) with [miniconda](https://docs.conda.io/en/latest/miniconda.html) installed and C compilers enabled (Windows users may need to install [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)), run
 
 ~~~bash
-git clone https://github.com/QMCSoftware/QMCSoftware.git
-cd QMCSoftware
+git clone https://github.com/QMCSoftware/qmcpy.git
+cd qmcpy
 git checkout develop
 conda create --name qmcpy python=3.13
 conda activate qmcpy
@@ -66,7 +66,11 @@ While `dev` contains the most complete set of install dependencies, a number of 
 pip install -e ".[dev]"
 ~~~
 
-The `dev` extra includes QMCPy's PyPI-hosted MPMC dependencies. MPMC additionally requires a platform-specific `pyg_lib` wheel that is not available from PyPI. After installing `dev`, let the QMCPy installer select the wheel page matching the installed PyTorch build:
+The `dev` extra includes PyTorch and PyTorch Geometric, which MPMC requires.
+For the optional `pyg_lib` accelerator, the installer tries wheels matching
+the installed PyTorch and accelerator builds, then a pinned source release.
+It warns and continues if neither installation succeeds. MPMC uses a native
+PyTorch radius graph when the compiled operator is unavailable.
 
 ~~~bash
 qmcpy-install-mpmc
@@ -76,8 +80,15 @@ For an MPMC installation without the complete development environment, use:
 
 ~~~bash
 pip install -e ".[mpmc]"
-qmcpy-install-mpmc
 ~~~
+
+The `dev` extra also includes QMCPy's `PyMCWrapper` true measure dependencies (`pymc`, `pytensor`), with no extra post-install step. For a PyMC installation without the complete development environment, use:
+
+~~~bash
+pip install -e ".[pymc]"
+~~~
+
+PyMCWrapper requires PyMC 6 and Python 3.12+. The `docs` and `dev` extras also require Python 3.12+ because they include PyMC. On macOS, the PyMC extras require PyTensor 3.3.4 or newer for compatibility with Apple Clang 21+.
 
 ### Minimum Python Version by Role
 
@@ -87,18 +98,18 @@ qmcpy-install-mpmc
 |---|---|---|---|
 | Application user | `pip install qmcpy` | QMCPy support policy | 3.9 |
 | + torch / GP features | `pip install "qmcpy[torch,gpytorch]"` | inherits the QMCPy floor | 3.9 |
-| + MPMC | `pip install "qmcpy[mpmc]"`, then `qmcpy-install-mpmc` | `torch >= 2.10.0` | 3.10 |
+| + MPMC | `pip install "qmcpy[mpmc]"` | `torch >= 2.10.0` | 3.10 |
 | + Bayesian optimization | `pip install "qmcpy[botorch]"` | `botorch >= 0.10.0` | 3.9 |
 | Course instructor (`class`) | `pip install -e ".[class]"` | `arviz >= 0.17`, `matplotlib >= 3.9.0`, `statsmodels >= 0.14.3` | 3.9 |
 | Test developer | `pip install -e ".[test]"` | `pytest >= 9.0.3`, `parsl >= 2026.01.05` | 3.10 |
-| Documentation developer | `pip install -e ".[docs]"` | inherits `test`; `pylint >= 4.0.5` | 3.10 |
-| Release / core developer | `pip install -e ".[dev]"` | inherits `docs` / `test` | 3.10 |
+| Documentation developer | `pip install -e ".[docs]"` | `pymc >= 6.0.1, < 7` | 3.12 |
+| Release / core developer | `pip install -e ".[dev]"` | inherits `docs` | 3.12 |
 
-Using `qmcpy` needs Python **3.9+**; contributing code, running tests, or building docs needs **3.10+**. We recommend 3.13 for development.
+The base `qmcpy` install requires Python **3.9+**. The `test` extra requires **3.10+**, and the `docs` and `dev` extras require **3.12+**. We recommend 3.13 for development.
 
 Python 3.9 is a deliberate QMCPy **support-policy floor**, not a claim about source syntax or `qmctoolscl`'s declared floor. It is the oldest interpreter whose current runtime stack QMCPy commits to support and test; earlier versions are outside that policy even if a particular toolchain can install them.
 
-CI measures the lower tier rather than assuming it: `unittests.yml`'s `core-tests` job builds the QMCPy wheel on Python 3.9 on Linux, macOS, and Windows, installs it with no extras, checks its dependencies, and imports it from outside the source tree. The 3.9 claim is OS-independent, and `qmctoolscl` ships only one wheel (cp312, `win_amd64`), so every leg builds it from its source distribution. It then runs `make unittests_core` with the slim `test_core` extra and no notebook stack. Its main `tests` job runs the full suite on 3.10-3.14, each version on one operating system. Every conda matrix asserts the running interpreter before any test runs. Test modules self-skip via `pytest.importorskip` when an optional stack (torch, gpytorch, PyG) is absent, so each interpreter runs what applies to it.
+CI measures the lower tier rather than assuming it: `unittests.yml`'s `core-tests` job builds the QMCPy wheel on Python 3.9 on Linux, macOS, and Windows, installs it with no extras, checks its dependencies, and imports it from outside the source tree. The 3.9 claim is OS-independent, and `qmctoolscl` ships only one wheel (cp312, `win_amd64`), so every leg builds it from its source distribution. It then runs `make unittests_core` with the slim `test_core` extra and no notebook stack. Its main `tests` job covers 3.10-3.12 and 3.14. `alltests.yml` runs the 3.13 suite on all three operating systems. Both workflows verify the running interpreter. Test modules self-skip via `pytest.importorskip` when an optional stack (torch, gpytorch, PyG) is absent, so each interpreter runs what applies to it.
 
 ## 📚 Using `qmcpy` In Courses (`class` Extra)
 
@@ -106,8 +117,8 @@ CI measures the lower tier rather than assuming it: `unittests.yml`'s `core-test
 
 For a typical course setup, you can do:
 ```bash
-git clone https://github.com/QMCSoftware/QMCSoftware.git
-cd QMCSoftware
+git clone https://github.com/QMCSoftware/qmcpy.git
+cd qmcpy
 pip install -e ".[class]"
 ```
 
@@ -120,7 +131,7 @@ pip install -e ".[class,dev]"
 
 ### For Main Repository Collaborators
 
-Branch directly from `develop` inside the `QMCSoftware/` repository. This allows other team members to easily review your work by checking out your branch with
+Branch directly from `develop` inside the `QMCSoftware/qmcpy` repository. This allows other team members to easily review your work by checking out your branch with
 
 ```bash
 git fetch origin
@@ -129,11 +140,11 @@ git checkout <branch-name>
 
 ### For External Contributors (Forks)
 
-Fork the repository to your personal account and create your branch there. Main repository collaborators can review or test your forked branch without having to clone your repo. For example, say a main repository collaborator wants to check out the `develop` branch on the `git@github.com:MyGitHubUsername/QMCSoftware.git` fork. The main repository contributor may call this remote fork the `MyGitHubUsername-fork` and call the branch name `MyGitHubUsername-develop` within our repo to avoid conflict with the origin `develop` branch. The following commands accomplish this.
+Fork the repository to your personal account and create your branch there. Main repository collaborators can review or test your forked branch without having to clone your repo. For example, say a main repository collaborator wants to check out the `develop` branch on the `git@github.com:MyGitHubUsername/qmcpy.git` fork. The main repository contributor may call this remote fork the `MyGitHubUsername-fork` and call the branch name `MyGitHubUsername-develop` within our repo to avoid conflict with the origin `develop` branch. The following commands accomplish this.
 
 ```bash
 # Add the fork as a remote source
-git remote add MyGitHubUsername-fork git@github.com:MyGitHubUsername/QMCSoftware.git
+git remote add MyGitHubUsername-fork git@github.com:MyGitHubUsername/qmcpy.git
 
 # Download the fork's branch data
 git fetch MyGitHubUsername-fork
@@ -142,7 +153,7 @@ git fetch MyGitHubUsername-fork
 git checkout -b MyGitHubUsername-develop MyGitHubUsername-fork/develop
 ```
 
-When new changes are pushed to the `develop` branch on the fork `git@github.com:MyGitHubUsername/QMCSoftware.git`, the main repo collaborator may then run
+When new changes are pushed to the `develop` branch on the fork `git@github.com:MyGitHubUsername/qmcpy.git`, the main repo collaborator may then run
 
 ```bash
 # 1. Switch to the local branch tracking your fork
@@ -174,6 +185,8 @@ Please see the targets in the makefile for more granular control over tests.
 Unit tests live flat in `test/`, named `test_<area>_<topic>.py` where `<area>` is a short code for the `qmcpy` subpackage under test (`tm` true_measure, `dd` discrete_distribution, `sc` stopping_criterion, `ig` integrand, ...) or a cross-cutting bucket (`ee`, `sr`). So `pytest test/ -k test_tm_` runs every true-measure test. A test that spans two areas goes under the component actually under test, with the other named in `<topic>` (e.g. `test_sc_cubbayes_kernels.py`); use `ee` only when neither side is the clear subject, and never coin a new code — `STRICT=--strict` rejects anything outside the table. New files should also be written as a `unittest.TestCase` subclass rather than bare `def test_*` functions. `make check_test_style` lists any file that breaks either convention (informational; also runs inside `make format`; `STRICT=--strict` makes it fail). The full area table is in [`test/README.md`](test/README.md#test-file-organization).
 
 ## Documentation
+
+`make format` ends with `make check_links`, which rebuilds the UML diagrams and documentation site and checks internal links and anchors. This step requires [Graphviz](https://graphviz.org/download/) on `PATH` (verify with `dot -V`). Neither `make check` nor `make prepush` runs it.
 
 ### Ensure `pyreverse` Is On Your PATH
 

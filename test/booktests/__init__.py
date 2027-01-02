@@ -33,15 +33,14 @@ TB_TIMEOUT = 3600
 
 def pip_install(*packages):
     """Attempt to install packages with the active Python's pip without failing."""
-    if not packages:
-        return
-    # check if a package in input exists, take it out of the later installation
     packages_to_install = []
     for package in packages:
         try:
             __import__(package)
         except ImportError:
             packages_to_install.append(package)
+    if not packages_to_install:
+        return
     subprocess.run(
         [sys.executable, "-m", "pip", "install", "-q", *packages_to_install],
         check=False,

@@ -196,10 +196,7 @@ class TestColabNotebooks(unittest.TestCase):
         self._setattr(harden, "REPO_ROOT", tmp_path)
         notebook_path = tmp_path / "demos" / "example.ipynb"
         notebook_path.parent.mkdir()
-        manifest = {
-            "repo": "QMCSoftware/QMCSoftware",
-            "git_ref": "develop",
-        }
+        manifest = json.loads(check.DEFAULT_MANIFEST.read_text(encoding="utf-8"))
 
         plain_source = "".join(
             harden.bootstrap_cell_source(notebook_path, manifest, plain_cells)
@@ -220,7 +217,7 @@ class TestColabNotebooks(unittest.TestCase):
         self.assertNotIn("!pip install -q qmcpy\n", marked_source)
         self.assertIn("!git clone", marked_source)  # editable install needs the clone
         self.assertTrue(check.installs_qmcpy(marked_source))
-        self.assertIn("--branch develop", marked_source)
+        self.assertIn("--branch develop https://github.com/QMCSoftware/qmcpy ", marked_source)
         compile(smoke.rewrite_shell_magics(marked_source), "<bootstrap>", "exec")
 
     def test_source_install_ref_pins_branch(self):
