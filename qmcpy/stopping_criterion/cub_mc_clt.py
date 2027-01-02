@@ -254,7 +254,8 @@ class CubMCCLT(AbstractStoppingCriterion):
         data.solution0 = y0.mean()
         temp_b = temp_a * data.sighat0
         tol_up = np.maximum(self.abs_tol, abs(data.solution0) * self.rel_tol)
-        n_mu_temp = np.ceil(
+        # Keep the minimum second batch for a constant pilot, even when tol_up is zero.
+        n_mu_temp = 0 if data.sighat0 == 0 else np.ceil(
             temp_b
             * (data.sighat0 / temp_a)
             * (self.z_star * self.inflate / tol_up) ** 2

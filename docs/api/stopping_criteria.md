@@ -38,6 +38,10 @@ jupyter:
 
 ::: qmcpy.stopping_criterion.cub_qmc_rep_student_t.CubQMCRepStudentT
 
+### `CubQMCAmericanG`
+
+::: qmcpy.stopping_criterion.cub_qmc_american_g.CubQMCAmericanG
+
 ## IID MC
 
 ### `CubMCCLTVec`
