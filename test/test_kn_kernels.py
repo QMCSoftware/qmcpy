@@ -3,6 +3,7 @@ from qmcpy import (
     KernelDigShiftInvarAdaptiveAlpha,
     KernelDigShiftInvarCombined,
     KernelGaussian,
+    KernelMultiTask,
     KernelShiftInvar,
     KernelShiftInvarCombined,
 )
@@ -65,6 +66,42 @@ class KernelsTest(unittest.TestCase):
                     requires_grad_weights = True,
                     requires_grad_lengthscales = True,
                 )
+
+    def test_shift_invariance(self):
+        """A common shift preserves the Gram matrix, modulo one or by XOR."""
+        bits = np.array([[0, 15], [9, 6], [4, 3], [10, 1]], dtype=np.uint64)
+        shift = np.array([12, 4], dtype=np.uint64)
+        for cls in (KernelShiftInvar, KernelDigShiftInvar, KernelDigShiftInvarCombined,
+                    KernelDigShiftInvarAdaptiveAlpha):
+            with self.subTest(kernel=cls.__name__):
+                if cls is KernelShiftInvar:
+                    kernel, x, shifted = cls(d=2), bits / 16, ((bits + shift) % 16) / 16
+                else:
+                    kernel, x, shifted = cls(d=2, t=4), bits, bits ^ shift
+                gram = kernel(x[:, None], x)
+                self.assertEqual(gram.shape, (4, 4))
+                self.assertLess(gram[0, 1], gram[0, 0])
+                np.testing.assert_allclose(gram, gram.T)
+                self.assertGreaterEqual(np.linalg.eigvalsh(gram).min(), -1e-12)
+                np.testing.assert_allclose(kernel(shifted[:, None], shifted), gram, atol=1e-12)
+                np.testing.assert_allclose(kernel(x[:, None], x, stable=True), gram, atol=1e-12)
+
+    def test_multitask_covariance(self):
+        """Check both task factorizations against the Gaussian covariance blocks."""
+        x = np.array([[0.0], [0.5], [1.0]])
+        task = np.arange(2)
+        gaussian = np.exp(-0.5 * ((x - x.T) / 0.5) ** 2)
+        for method, factor, expected in (
+            ("LOW RANK", [[1.0], [-2.0]], [[2, -2], [-2, 6]]),
+            ("CHOLESKY", [-2.0], [[1, -2], [-2, 8]]),
+        ):
+            with self.subTest(method=method):
+                kernel = KernelMultiTask(
+                    KernelGaussian(d=1, lengthscales=0.5), num_tasks=2,
+                    method=method, factor=np.array(factor), diag=[1.0, 2.0],
+                )
+                gram = kernel(task[:, None, None, None], task[None, :, None, None], x[:, None], x)
+                np.testing.assert_allclose(gram, np.array(expected)[:, :, None, None] * gaussian)
 
     def test_gaussian_kernel_torchify_matches_numpy_backend(self):
         """KernelGaussian.parsed_single_integral_01d has a torch branch (self.npt.distributions.Normal)
