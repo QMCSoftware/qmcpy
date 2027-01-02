@@ -41,16 +41,161 @@ class CubQMCAmericanG(AbstractStoppingCriterion):
         interval also sets `data.comb_flags` to False when the European price is positive.
 
     Examples:
-        >>> from qmcpy import FinancialOption, Sobol, CubQMCAmericanG
+        >>> from qmcpy import FinancialOption, IIDStdUniform, Lattice, Sobol, CubQMCAmericanG
         >>> opt = FinancialOption(Sobol(10, seed=7), option="AMERICAN", call_put="PUT")
         >>> sc = CubQMCAmericanG(opt, abs_tol=0.05, n_train=2**11)
         >>> solution, data = sc.integrate()
         >>> solution
-        array(9.19...)
+        array(9.19720676)
         >>> data  # doctest: +ELLIPSIS, +NORMALIZE_WHITESPACE
         Data (Data)
-            solution        9.19...
-            ...
+            solution        9.197
+            comb_bound_low  9.172
+            comb_bound_high 9.223
+            comb_bound_diff 0.051
+            comb_flags      1
+            n_total         32768
+            n               32768
+            n_rep           2^(10)
+            time_integrate  ...
+        CubQMCAmericanG (AbstractStoppingCriterion)
+            abs_tol         0.050
+            rel_tol         0
+            n_init          2^(10)
+            n_limit         2^(30)
+            n_train         2^(11)
+        FinancialOption (AbstractIntegrand)
+            option          AMERICAN
+            call_put        PUT
+            volatility      2^(-1)
+            start_price     30
+            strike_price    35
+            interest_rate   0
+            t_final         1
+        GeometricBrownianMotion (AbstractTrueMeasure)
+            time_vec        [0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1. ]
+            drift           0
+            diffusion       2^(-2)
+            mean_gbm        [30. 30. 30. 30. 30. 30. 30. 30. 30. 30.]
+            covariance_gbm  [[ 22.784  22.784  22.784 ...  22.784  22.784  22.784]
+                             [ 22.784  46.144  46.144 ...  46.144  46.144  46.144]
+                             [ 22.784  46.144  70.096 ...  70.096  70.096  70.096]
+                             ...
+                             [ 22.784  46.144  70.096 ... 199.262 199.262 199.262]
+                             [ 22.784  46.144  70.096 ... 199.262 227.09  227.09 ]
+                             [ 22.784  46.144  70.096 ... 199.262 227.09  255.623]]
+            decomp_type     PCA
+        DigitalNetB2 (AbstractLDDiscreteDistribution)
+            d               10
+            replications    2^(5)
+            randomize       LMS DS
+            gen_mats_source joe_kuo.6.21201.txt
+            order           RADICAL INVERSE
+            t               63
+            alpha           1
+            n_limit         2^(32)
+            entropy         7
+
+        With explicit replications
+
+        >>> opt_rep = FinancialOption(Lattice(10, seed=7, replications=16), option="AMERICAN", call_put="PUT")
+        >>> sc_rep = CubQMCAmericanG(opt_rep, abs_tol=0.05, n_train=2**11)
+        >>> solution_rep, data_rep = sc_rep.integrate()
+        >>> solution_rep
+        array(9.20030919)
+        >>> data_rep  # doctest: +ELLIPSIS, +NORMALIZE_WHITESPACE
+        Data (Data)
+            solution        9.200
+            comb_bound_low  9.169
+            comb_bound_high 9.232
+            comb_bound_diff 0.063
+            comb_flags      1
+            n_total         16384
+            n               16384
+            n_rep           2^(10)
+            time_integrate  ...
+        CubQMCAmericanG (AbstractStoppingCriterion)
+            abs_tol         0.050
+            rel_tol         0
+            n_init          2^(10)
+            n_limit         2^(30)
+            n_train         2^(11)
+        FinancialOption (AbstractIntegrand)
+            option          AMERICAN
+            call_put        PUT
+            volatility      2^(-1)
+            start_price     30
+            strike_price    35
+            interest_rate   0
+            t_final         1
+        GeometricBrownianMotion (AbstractTrueMeasure)
+            time_vec        [0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1. ]
+            drift           0
+            diffusion       2^(-2)
+            mean_gbm        [30. 30. 30. 30. 30. 30. 30. 30. 30. 30.]
+            covariance_gbm  [[ 22.784  22.784  22.784 ...  22.784  22.784  22.784]
+                             [ 22.784  46.144  46.144 ...  46.144  46.144  46.144]
+                             [ 22.784  46.144  70.096 ...  70.096  70.096  70.096]
+                             ...
+                             [ 22.784  46.144  70.096 ... 199.262 199.262 199.262]
+                             [ 22.784  46.144  70.096 ... 199.262 227.09  227.09 ]
+                             [ 22.784  46.144  70.096 ... 199.262 227.09  255.623]]
+            decomp_type     PCA
+        Lattice (AbstractLDDiscreteDistribution)
+            d               10
+            replications    2^(4)
+            randomize       SHIFT
+            gen_vec_source  kuo.lattice-33002-1024-1048576.9125.txt
+            order           RADICAL INVERSE
+            n_limit         2^(20)
+            entropy         7
+
+        With IID sampling
+
+        >>> opt_iid = FinancialOption(IIDStdUniform(10, seed=7), option="AMERICAN", call_put="PUT")
+        >>> sc_iid = CubQMCAmericanG(opt_iid, abs_tol=0.1, n_train=2**11)
+        >>> solution_iid, data_iid = sc_iid.integrate()
+        >>> round(float(solution_iid), 6)
+        9.240278
+        >>> data_iid  # doctest: +ELLIPSIS, +NORMALIZE_WHITESPACE
+        Data (Data)
+            solution        9.240
+            bound_low       9.140
+            bound_high      9.340
+            bound_diff      0.200
+            n_total         66311
+            time_integrate  ...
+        CubQMCAmericanG (AbstractStoppingCriterion)
+            abs_tol         0.100
+            rel_tol         0
+            n_init          2^(10)
+            n_limit         2^(30)
+            n_train         2^(11)
+        FinancialOption (AbstractIntegrand)
+            option          AMERICAN
+            call_put        PUT
+            volatility      2^(-1)
+            start_price     30
+            strike_price    35
+            interest_rate   0
+            t_final         1
+        GeometricBrownianMotion (AbstractTrueMeasure)
+            time_vec        [0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1. ]
+            drift           0
+            diffusion       2^(-2)
+            mean_gbm        [30. 30. 30. 30. 30. 30. 30. 30. 30. 30.]
+            covariance_gbm  [[ 22.784  22.784  22.784 ...  22.784  22.784  22.784]
+                             [ 22.784  46.144  46.144 ...  46.144  46.144  46.144]
+                             [ 22.784  46.144  70.096 ...  70.096  70.096  70.096]
+                             ...
+                             [ 22.784  46.144  70.096 ... 199.262 199.262 199.262]
+                             [ 22.784  46.144  70.096 ... 199.262 227.09  227.09 ]
+                             [ 22.784  46.144  70.096 ... 199.262 227.09  255.623]]
+            decomp_type     PCA
+        IIDStdUniform (AbstractIIDDiscreteDistribution)
+            d               10
+            replications    1
+            entropy         7
     """
 
     def __init__(
