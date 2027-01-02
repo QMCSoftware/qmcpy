@@ -28,44 +28,28 @@ The distinction is intentional:
 
 ## CI Policy
 
-All Tests installs the MPMC stack and runs MPMC doctests and unit tests on
-Python `3.13`. Feature-branch push runs use Ubuntu, and full sweeps use all
-three operating systems. Radius-graph tests force the fallback on every selected runner.
-On Ubuntu, `MPMC_REQUIRE_COMPILED=1` also requires the real compiled operator
-to pass the targeted graph tests.
+All Tests installs the MPMC stack and runs MPMC doctests and unit tests on Python `3.13`. Feature-branch push runs use Ubuntu, and full sweeps use all three operating systems. Radius-graph tests force the fallback on every selected runner. On Ubuntu, `MPMC_REQUIRE_COMPILED=1` also requires the real compiled operator to pass the targeted graph tests.
 
-Unit Tests uses extras that omit the MPMC stack. MPMC tests skip when PyTorch or
-PyTorch Geometric is unavailable.
+Unit Tests uses extras that omit the MPMC stack. MPMC tests skip when PyTorch or PyTorch Geometric is unavailable.
 
 See [MPMC Coverage by OS](ci-testing.md#mpmc-coverage-by-os) for the per-operating-system breakdown.
 
 ## Radius graph
 
-MPMC uses PyG's compiled radius-graph operator when available and falls back to
-native PyTorch otherwise. Both paths limit each target to 32 incoming edges.
-The fallback selects the nearest sources within the radius in the same batch
-and breaks equal-distance ties by input order. When self-loops are enabled, it
-reserves one of the 32 slots for the target itself. It computes distances in
-blocks of target nodes to limit peak memory.
+MPMC uses PyG's compiled radius-graph operator when available and falls back to native PyTorch otherwise. Both paths limit each target to 32 incoming edges. The fallback selects the nearest sources within the radius in the same batch and breaks equal-distance ties by input order. When self-loops are enabled, it reserves one of the 32 slots for the target itself. It computes distances in blocks of target nodes to limit peak memory.
 
-When more than 32 candidates are in range, PyG can select a different subset
-than the fallback. Backend availability can therefore change the training graph
-and the newly trained point set.
+When more than 32 candidates are in range, PyG can select a different subset than the fallback. Backend availability can therefore change the training graph and the newly trained point set.
 
 ## Local Developer Commands
 
-Install the usual test and MPMC extras, then try the compiled accelerator with
-QMCPy's installed helper command:
+Install the usual test and MPMC extras, then try the compiled accelerator with QMCPy's installed helper command:
 
 ```bash
 python -m pip install -e ".[test,test_torch,test_gpytorch,test_botorch,mpmc]"
 qmcpy-install-mpmc
 ```
 
-The `mpmc` extra includes PyTorch and PyTorch Geometric from PyPI. The helper
-tries `pyg_lib` wheels that match the installed PyTorch and accelerator builds,
-then the pinned source release. If neither installation succeeds, the helper
-warns and continues.
+The `mpmc` extra includes PyTorch and PyTorch Geometric from PyPI. The helper tries `pyg_lib` wheels that match the installed PyTorch and accelerator builds, then the pinned source release. If neither installation succeeds, the helper warns and continues.
 
 Then run the MPMC-specific checks:
 
@@ -75,8 +59,7 @@ python -m pytest -q test/test_dd_mpmc_radius_graph.py
 WITH_MPMC=1 make tests_no_docker
 ```
 
-Set `MPMC_REQUIRE_COMPILED=1` for the targeted graph tests to require a working
-compiled operator, as on hosted Ubuntu runners.
+Set `MPMC_REQUIRE_COMPILED=1` for the targeted graph tests to require a working compiled operator, as on hosted Ubuntu runners.
 
 ## Why `pyg_lib` Instead of `torch-cluster`?
 
